@@ -8,7 +8,7 @@
 
 | 维度 | Swift 层（UI / macOS Native Shell） | Rust 层（`sololab-core` 业务内核） |
 | --- | --- | --- |
-| **核心职责** | 窗口融合壳、材质与色彩、排版、弹簧动效、中文 IME 输入框、快捷键与交互态 | ACP JSON-RPC 2.0 协议、本机 CLI 子进程池、事件流合批、权限状态机、SQLite/FTS5 存储、文件与 Git 索引 |
+| **核心职责** | 窗口、材质、排版、动效、IME 与交互态 | ACP JSON-RPC、会话独占进程、事件合批、权限状态机、SQLite/FTS5、文件与 Git 索引 |
 | **核心优势** | 原生 120Hz ProMotion、AppKit 精准控制（红绿灯/材质/NSTextView）、零 WebView 内存负担 | 极低内存与零 GC 抖动、Tokio 高并发异步 I/O、安全可靠的进程/管道生命周期控制、天然可复用与可测试 |
 | **演进红利** | 可以长期独立打磨 UI/UX 与 Design Lab，不被底层协议细节污染 | 核心能力与 UI 完全解耦，未来可扩展出 CLI、Raycast/MCP 桥接或跨端复用 |
 
@@ -33,13 +33,13 @@ flowchart TB
         Facade["WorkbenchEngine Facade\nSession Lifecycle / Command Dispatch"]
         ACP["ACP Protocol Runtime\nJSON-RPC 2.0 NDJSON Codec / Permission State Machine"]
         Proc["Subprocess Manager\nProcess Group (setpgid) / Login Shell PATH / Stderr RingBuffer"]
-        Coalescer["Event Coalescer\n~16ms Frame-Aligned Token Batching"]
+        Coalescer["Event Coalescer\n~16ms Delta Batching"]
         Storage["Persistence Layer\nSQLite (rusqlite) + FTS5 Search"]
         Workspace["Workspace Intelligence\nignore Walker / notify FSEvents / Git Status & Diff"]
     end
 
     subgraph Local["Local Environment"]
-        CLIs["Local ACP CLIs\nclaude-code-acp · codex-acp · gemini · opencode · custom"]
+        CLIs["ACP entry points: agy acp · codex-acp · grok agent stdio · pi-acp"]
         Repo["User Git Repositories & Files"]
     end
 
@@ -78,27 +78,30 @@ flowchart TB
 #[uniffi::export(async_runtime = "tokio")]
 impl SololabEngine {
     // 生命周期与配置
-    pub fn list_agent_profiles(&self) -> Vec<AgentProfile>;
-    pub fn upsert_agent_profile(&self, profile: AgentProfile) -> Result<(), CoreError>;
+    pub async fn list_agent_profiles(&self) -> Vec<AgentProfile>;
+    pub async fn upsert_agent_profile(&self, profile: AgentProfile) -> Result<(), CoreError>;
     pub async fn probe_agent_cli(&self, profile_id: String) -> CliHealthReport;
 
     // 工作区与会话
-    pub fn list_workspaces(&self) -> Vec<WorkspaceSummary>;
-    pub fn create_session(&self, workspace_id: String, agent_id: String) -> Result<SessionSnapshot, CoreError>;
-    pub fn load_session(&self, session_id: String) -> Result<SessionDetail, CoreError>;
+    pub async fn list_workspaces(&self) -> Vec<WorkspaceSummary>;
+    pub async fn create_session(&self, workspace_id: String, agent_id: String) -> Result<SessionSnapshot, CoreError>;
+    pub async fn read_local_history(&self, session_id: String) -> Result<SessionDetail, CoreError>;
+    pub async fn reconnect_session(&self, session_id: String) -> Result<SessionSnapshot, CoreError>;
+    pub async fn close_session(&self, session_id: String) -> Result<(), CoreError>;
+    pub fn subscribe(&self, session_id: String, sink: Box<dyn EventSink>) -> Result<Subscription, CoreError>;
 
     // ACP 对话交互
     pub async fn send_prompt(&self, input: PromptRequest) -> Result<TurnHandle, CoreError>;
     pub async fn cancel_turn(&self, session_id: String) -> Result<(), CoreError>;
-    pub async fn resolve_permission(&self, request_id: String, decision: PermissionDecision) -> Result<(), CoreError>;
+    pub async fn resolve_permission(&self, token: String, option_id: String) -> Result<(), CoreError>;
 
     // 检索与 @ 上下文补全
-    pub fn search_sessions(&self, query: String, limit: u32) -> Vec<SearchHit>;
-    pub fn fuzzy_find_files(&self, workspace_id: String, query: String, limit: u32) -> Vec<FileCandidate>;
+    pub async fn search_sessions(&self, query: String, limit: u32) -> Vec<SearchHit>;
+    pub async fn fuzzy_find_files(&self, workspace_id: String, query: String, limit: u32) -> Vec<FileCandidate>;
 }
 ```
 
-> **重要设计**：在 UI/UX 打磨阶段（Phase 0），Swift 侧定义一个同构的 `protocol CoreEngineClient`，先由轻量 `PreviewMockEngine` 实现；待 Phase 1 接通 `sololab-ffi` 时直接无缝切换为 `RustCoreEngineClient`，**UI 代码零重构**。
+> Phase 0 的 PreviewMockEngine 与 Phase 1 的 RustCoreEngineClient 遵循同一份[引擎契约](engine-contract.md)。通过相同场景测试验证两者行为。
 
 ---
 
@@ -107,37 +110,37 @@ impl SololabEngine {
 ### 4.1 ACP 协议与本地 CLI 进程运行时 (`sololab-acp`)
 
 1. **NDJSON JSON-RPC 2.0 双向信道**
-   - 完整实现 ACP 握手与会话生命周期：`initialize` → `session/new` / `session/load` → `session/prompt` → `session/update`（流式增量）→ `session/request_permission`（反向请求挂起）→ `session/cancel`。
-   - 严格区分 stdout（协议帧）与 stderr（诊断日志），stderr 写入固定容量环形缓冲区，支持 UI 侧查看完整故障上下文。
+   - initialize 后协商版本、认证与能力。新建走 session/new，续接按能力走 session/load。session/prompt 期间可交错收到更新和反向请求。正常结束以 prompt 响应为准，停止时才发送 session/cancel。
+   - 严格区分 stdout（协议帧）与 stderr（诊断日志），stderr 写入固定容量环形缓冲区，支持 UI 侧查看脱敏后的近期故障上下文。
 
 2. **macOS 登录 Shell 环境变量解析**
    - 从 Finder / Dock 启动的 macOS App 不具备终端里的 `PATH`（常缺失 `/opt/homebrew/bin`、`~/.nvm`、`~/.local/bin`、`~/.cargo/bin`）。
-   - Rust 引擎初始化时异步执行一次受超时保护的登录 Shell 探测（读取用户默认 Shell 的 `env -0` 并缓存），确保所有本机 CLI 无需用户手填绝对路径即可运行，同时支持在每个 Agent Profile 上覆盖环境变量。
+   - 异步限时探测登录 Shell 的 PATH，允许手动指定四组程序路径。只缓存必要路径，不保存完整环境快照。
 
-3. **进程池、隔离与安全清理**
+3. **每个活跃会话独占一个 ACP 入口进程**
    - 每个活跃子进程通过 `pre_exec` 创建独立进程组（`setpgid(0, 0)`）。
-   - 取消任务时先发 ACP `session/cancel`，超时（400ms）后向进程组发 `SIGTERM`，再超时发 `SIGKILL`。
-   - 应用退出或引擎 Drop 时统一清场，杜绝后台残留子进程。
+   - 停止先取消当前轮次、回复所有未决审批并等待原 prompt 终态。超时后只对本会话进程组升级信号，具体见[生命周期](engine-contract.md)。
+   - 正常退出时显式异步关闭并回收；Drop 仅作兜底。共享服务不属于清理范围。
 
 4. **权限审批状态机**
-   - 收到 `session/request_permission` 时在 Rust 侧挂起对应的 `tokio::sync::oneshot::Sender<PermissionDecision>`。
-   - 支持会话级白名单策略（`Allow Once` / `Allow Session` / `Deny`），并在取消 turn 时自动安全释放挂起状态。
+   - 按连接和原始 JSON-RPC ID 关联待办，独立等待用户选择，持续读取其他消息。
+   - 按[四家权限契约](acp-compatibility.md)动态返回 selected 或 cancelled。禁止固定三按钮和客户端自动记忆授权。
 
-### 4.2 高频流式背压与帧对齐合批 (`EventCoalescer`)
+### 4.2 高频流式背压与事件合批 (`EventCoalescer`)
 
 - 本地 CLI（尤其是 fast model 或批量 tool output）可能以每秒数千次小 chunk 推送 `session/update`。
 - Rust 侧维护每会话独立的聚合器：
   - 将 16ms 窗口内连续的 `message_delta` 合并为一条字符串增量、`thought_delta` 合并为一条增量。
   - 状态跃迁事件（`tool_started`、`permission_requested`、`turn_completed`）**立即刷新**不等待窗口。
-- 效果：无论后台并发跑几个 CLI，跨越 FFI 进入 Swift `@MainActor` 的频率稳定收敛在 ≤60Hz/120Hz 帧预算内，杜绝主线程卡顿。
+- 全局调度器统一向 Swift 投递。限制待处理批次和字节数，积压时合并增量或用包含待办的最新快照重同步，不丢终态。16ms 是内容合批目标，120Hz 显示每帧约 8.33ms，两项分别测量。
 
 ### 4.3 持久化存储 (`sololab-storage`)
 
 - 使用 **SQLite（`rusqlite` + WAL 模式）** 存储在 `~/Library/Application Support/Sololab/sololab.db`：
   - `workspaces`：项目路径、展示名、上次打开时间、偏好设置。
-  - `agent_profiles`：通用本地 ACP CLI 注册表（命令、参数、环境变量、语义色、启用状态）。
-  - `sessions`：会话元数据、置顶状态、关联 Agent、未发送草稿、累计 Token/耗时统计。
-  - `messages` & `tool_calls`：完整对话历史、思考链、工具调用输入输出与 Diff 摘要。
+  - `agent_profiles`：四家配置、可执行文件路径、非敏感参数与 Keychain 引用。
+  - `sessions`：本地 ID、工作区与配置、可选 ACP 会话 ID、检查点、草稿和统计。
+  - `messages` 与 `tool_calls`：可见消息、Agent 提供的思考摘要、脱敏工具记录和 Diff 摘要。回放与本地历史按[引擎契约](engine-contract.md)对齐。
   - `messages_fts`（FTS5 虚拟表）：支撑 `⌘K` 毫秒级全库历史检索。
 
 ### 4.4 工作区与 Git 感知 (`sololab-workspace`)
@@ -184,7 +187,7 @@ Sololab-Swift/
 │           ├── FocusSession/      # Focus 单会话流、内联工具时间线、权限审批
 │           ├── Composer/          # 悬浮输入框 + @上下文补全
 │           ├── CommandPalette/    # ⌘K 零延迟命令面板
-│           └── AgentRegistry/     # 通用 ACP CLI 注册表设置
+│           └── AgentRegistry/     # 四家配置与健康检查
 └── scripts/
     ├── build-rust-xcframework.sh  # 编译 Rust arm64/universal 库并生成 Swift 绑定
     └── run-app.sh                 # 本地快速构建并启动 Sololab.app

@@ -1,6 +1,6 @@
 # Sololab 分阶段实施路线图
 
-> 原则：**先立审美与手感，再接真实协议内核，最后做多 Agent 规模化编排**。每个阶段都有可独立验证的交付标准，避免半成品堆砌。
+> 优先验证 Focus 核心体验，再接入真实 CLI。各阶段必须记录[验收场景](acceptance-criteria.md)的环境、结果和失败原因。首批始终限定四家，后续并行视图不扩大 CLI 名单。
 
 ---
 
@@ -15,10 +15,11 @@
 4. **Focus 单会话流**：单行极简顶栏、柔和左对齐用户提问块、无边框内联思考链与工具调用时间线、建筑感权限审批卡、Craft 级 Markdown 与代码块。
 5. **雕塑感悬浮输入框**：AppKit 中文 IME 安全多行编辑器、按需展开的 `@` 上下文轻胶囊、Agent 源定位切换 Popover、Send ↔ Stop 丝滑形变按钮。
 6. **Design Lab 沙盒（`⌘⇧D`）**：全组件平铺 + 慢放动效滑块（1× / 0.5× / 0.25×）+ Light/Dark 双主题对照。
+7. **Mock 引擎**：覆盖四家询问、异常、停止和只读历史。搜索、配置和附件使用模拟数据。
 
 ### 阶段验收标准
 - Light 与 Dark 两种模式下，连续审视真实截图无视觉刺点、无多余边框与拥挤感。
-- 侧边栏折叠、思考链/工具详情展开、审批卡决策、输入框高度伸缩、流式滚底均可随时打断且稳定 120fps。
+- 侧边栏、工具详情、审批、输入框与滚动均可打断。在 120Hz 设备上以 120fps 为目标，按验收清单记录实测数据。
 - 模拟高密度流式对话（思考 + 多工具 + 权限审批 + 长代码块）体验自然流畅。
 
 ---
@@ -29,16 +30,16 @@
 
 ### 关键交付物
 1. **`sololab-acp` Crate**：
-   - 完整实现 ACP JSON-RPC 2.0 NDJSON 协议（`initialize` / `session/new` / `session/prompt` / `session/update` / `session/request_permission` / `session/cancel`）。
+   - 实现 ACP v1 握手、认证状态、能力协商、新建、多轮对话、反向请求和取消。用临时会话 ID 验证 session/load，跨重启恢复在 Phase 2 交付。
    - macOS 登录 Shell `$PATH` 与环境变量自动探测与缓存。
-   - 独立进程组（`setpgid`）托管、优雅取消（`session/cancel` → `SIGTERM` → `SIGKILL`）、stderr 环形诊断日志。
-2. **帧对齐事件合批器（`EventCoalescer`）**：后台 16ms 合批 delta，跨 UniFFI 推送至 Swift `@MainActor`。
+   - 每个活跃会话独占一个 ACP 入口进程及独立进程组，按引擎契约停止和回收。
+2. **事件合批器**：后台按约 16ms 合并相邻增量，全局有界队列向 Swift 投递，审批和终态及时刷新。
 3. **`sololab-ffi` & Swift 桥接**：通过 `uniffi-rs` 自动生成强类型 Swift 绑定与 `SololabCore.xcframework` 构建脚本。
-4. **通用 ACP CLI 注册表界面**：支持配置、探测与一键健康检查 `claude-code-acp`、`codex-acp`、`gemini --experimental-acp`、`opencode acp` 及任意自定义本机 CLI。
+4. **四家配置与健康检查**：仅支持 [Google Antigravity、Codex、Grok Build 与 Pi](acp-compatibility.md)，分别报告 CLI、适配器、协议及认证状态。
 
 ### 阶段验收标准
-- 至少实测跑通 2 个本机真实 ACP CLI 的完整多轮对话、思考流、工具调用与权限审批。
-- 强制中止会话或关闭 App 后无任何残留后台 CLI 进程。
+- 四家逐一跑通真实多轮对话、工具事件、停止和各自支持的询问路径。思考流按能力验证，不能以其他 CLI 通过替代。
+- 关闭会话后无本会话专属进程残留，其他会话可继续；正常退出应用后回收所有专属进程。
 
 ---
 
@@ -47,10 +48,12 @@
 **目标**：让 Sololab 成为每天可稳定信赖的主力桌面工具。
 
 ### 关键交付物
-1. **`sololab-storage`（SQLite + WAL + FTS5）**：会话、消息、工具调用、草稿与 Agent 注册表全量落盘，重启秒级无损恢复。
-2. **`⌘K` 零延迟命令面板**：接入 Rust FTS5 毫秒级全历史会话检索 + 快捷切换工作区/会话/新建 Agent。
+1. **本地持久化**：SQLite + WAL + FTS5 保存历史、草稿和配置引用。按[产品规格](product-spec.md)区分原生续接、历史带入新会话和只读浏览。
+2. **⌘K 命令面板**：FTS5 全文检索与工作区、会话切换。
 3. **`sololab-workspace`**：基于 `ignore` 的极速 `@` 文件路径模糊补全（严格遵循 `.gitignore`），基于 `notify` (FSEvents) 的工作区变更与 Git 分支/Diff 感知。
-4. **增量 Markdown / 代码高亮缓存**：已闭合段落冻结缓存，超长对话（100+ 轮）依然零卡顿。
+4. **增量 Markdown / 代码高亮缓存**：冻结已完成内容块，验证 100 轮以上对话。
+
+**验收**见[历史恢复与检索](acceptance-criteria.md#phase-2)。
 
 ---
 
@@ -61,7 +64,9 @@
 ### 关键交付物
 1. **Split 并排对比模式**：2–3 个 Agent 同屏并排运行 + 同步广播提问（Broadcast Prompt）。
 2. **Mission Grid 并行监控**：后台多 Agent 实时状态卡片、跨会话一键权限审批与动态状态胶囊。
-3. **Agent 接力与内嵌审查**：将 Agent A 的产出/Diff 一键作为上下文转交给 Agent B 评审；内嵌代码 Diff 查看与按会话持久化的权限策略。
+3. **Agent 接力与内嵌审查**：预览并确认交接的 Diff 和上下文。跨会话审批始终绑定原请求，禁止批量放行。
+
+**验收**见[并行协作](acceptance-criteria.md#phase-3)。
 
 ---
 
@@ -70,3 +75,5 @@
 - 标准 Xcode 工程整合（AppIcon、签名、公证、Instruments 内存与帧率剖析）。
 - 长会话压力测试（多 CLI 并发高频流式输出下的 CPU/内存与 120fps 稳定性验证）。
 - 自动更新（Sparkle）与诊断日志导出。
+
+**验收**见[发布检查](acceptance-criteria.md#phase-4)。
