@@ -141,6 +141,7 @@ impl SololabEngine {
   - `agent_profiles`：四家配置、可执行文件路径、非敏感参数与 Keychain 引用。
   - `sessions`：本地 ID、工作区与配置、可选 ACP 会话 ID、检查点、草稿和统计。
   - `messages` 与 `tool_calls`：可见消息、Agent 提供的思考摘要、脱敏工具记录和 Diff 摘要。回放与本地历史按[引擎契约](engine-contract.md)对齐。
+  - `cli_session_links`：按[外部历史命令](engine-contract.md)关联 CLI 配置、历史存储范围、原生 ID、ACP ID、原目录与本地会话。列表按需查询，只有已保存到 Sololab 的正文进入全文索引。
   - `messages_fts`（FTS5 虚拟表）：支撑 `⌘K` 毫秒级全库历史检索。
 
 ### 4.4 工作区与 Git 感知 (`sololab-workspace`)

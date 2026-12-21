@@ -1,0 +1,13 @@
+{"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "agy-demo", "update": {"sessionUpdate": "tool_call", "toolCallId": "edit1", "kind": "edit", "title": "编辑 a.txt", "status": "pending"}}}
+{"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "agy-demo", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "edit1", "status": "in_progress", "content": [{"type": "diff", "path": "/demo/a.txt", "oldText": "原文", "newText": "预览"}]}}}
+{"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "agy-demo", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "edit1", "status": "completed", "content": [{"type": "diff", "path": "/demo/a.txt", "oldText": "原文", "newText": "完成"}]}}}
+{"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "codex-demo", "update": {"sessionUpdate": "plan_update", "plan": {"type": "markdown", "planId": "p1", "content": "# 计划\n读取"}}}}
+{"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "codex-demo", "update": {"sessionUpdate": "plan_update", "plan": {"type": "markdown", "planId": "p1", "content": "# 计划\n读取、验证"}}}}
+{"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "codex-demo", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "```swi"}}}}
+{"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "codex-demo", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "ft\nprint(1)\n```"}}}}
+{"jsonrpc": "2.0", "method": "_x.ai/settings/update", "params": {}}
+{"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "grok-demo", "update": {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "检查测试结果。"}}}}
+{"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "grok-demo", "update": {"sessionUpdate": "plan", "entries": [{"content": "读取", "priority": "medium", "status": "completed"}, {"content": "验证", "priority": "medium", "status": "completed"}]}}}
+{"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "grok-demo", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "验证通过。"}}}}
+{"jsonrpc": "2.0", "method": "session/request_permission", "id": 7, "params": {"sessionId": "pi-demo", "toolCall": {"toolCallId": "q1", "title": "选择输出格式", "rawInput": {"method": "select"}}, "options": [{"optionId": "0", "name": "表格", "kind": "allow_once"}, {"optionId": "1", "name": "列表", "kind": "allow_once"}]}}
+{"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "pi-demo", "update": {"sessionUpdate": "usage_update", "used": 250, "size": 1000}}}

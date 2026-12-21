@@ -15,6 +15,14 @@
 
 探测时分别报告 CLI 与适配器的路径、版本、握手结果及认证状态。只看到可执行文件或握手成功时，不能标记为已登录。适配器缺失时提示安装对应包，禁止将普通交互 CLI 当作 ACP 进程启动。文件附件按实际能力发送，不支持时保留草稿并提示用户选择是否转为可预览的文本。
 
+## 终端历史的发现与恢复
+
+上述四组握手均声明 `sessionCapabilities.list` 与 `loadSession`。这两项分别表示可以请求列表和加载，是否能访问独立终端创建的记录仍需逐家验证。
+
+- 按 [ACP Session List](https://agentclientprotocol.com/protocol/v1/session-list) 协商列表能力。以项目绝对路径作为 cwd，按 nextCursor 分页。按 [Session Setup](https://agentclientprotocol.com/protocol/v1/session-setup) 使用原 sessionId 和 cwd 调用 session/load，接收回放。禁止用“最近一次会话”替代用户选中的 ID。
+- 对 Antigravity、Grok Build 验证原生入口与终端共享历史范围。对 Codex、Pi 额外核对适配器与底层 CLI 使用同一配置和历史目录，验证原生 ID 与 ACP ID 的对应关系。
+- 列表缺失或覆盖不全时，优先使用该 CLI 支持的历史查询或导出接口，必要时按版本实现只读本地解析。只访问对应配置的会话目录。无法可靠映射 ID 时仅预览。若四家中任何一家无法读取或续接正常保存的终端会话，记录为该家验收阻塞。
+
 ## 四种权限路径
 
 ### Google Antigravity
