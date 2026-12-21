@@ -5,7 +5,7 @@ let package = Package(
     name: "Sololab",
     platforms: [.macOS("27.0")],
     targets: [
-        .executableTarget(name: "Sololab"),
+        .executableTarget(name: "Sololab", path: "Sources"),
         .testTarget(name: "SololabTests", dependencies: ["Sololab"])
     ]
 )

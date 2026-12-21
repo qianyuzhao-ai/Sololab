@@ -1,49 +1,5 @@
 import SwiftUI
 
-struct ConversationView: View {
-    let chat: Conversation
-    let engine: any CoreEngineClient
-    let selectAgent: (Agent) -> Void
-    @State private var follow = true
-    var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    if chat.blocks.isEmpty {
-                        ContentUnavailableView("新会话", systemImage: "text.bubble",
-                            description: Text("在 \(chat.project) 中预览 \(chat.agent.rawValue) 的模拟回复"))
-                            .padding(.top, 100)
-                    }
-                    ForEach(chat.blocks.indices, id: \.self) { i in
-                        BlockView(block: chat.blocks[i]) { engine.answer($0, in: chat) }
-                    }
-                    Color.clear.frame(height: 22).id("bottom")
-                }
-                .frame(maxWidth: 704, alignment: .leading)
-                .padding(.horizontal, 32).frame(maxWidth: .infinity)
-            }
-            .onScrollPhaseChange { _, phase, context in
-                if phase == .interacting { follow = false }
-                if phase == .idle {
-                    follow = context.geometry.visibleRect.maxY >= context.geometry.contentSize.height - 24
-                }
-            }
-            .onChange(of: chat.blocks.last) {
-                if follow { proxy.scrollTo("bottom", anchor: .bottom) }
-            }
-            .overlay(alignment: .bottom) {
-                if !follow {
-                    Button("回到最新", systemImage: "arrow.down") {
-                        follow = true; proxy.scrollTo("bottom", anchor: .bottom)
-                    }.buttonStyle(.bordered).padding(6)
-                }
-            }
-        }
-        Composer(chat: chat, engine: engine, selectAgent: selectAgent)
-            .frame(maxWidth: 704).padding(.horizontal, 32).padding(.top, 8).padding(.bottom, 22)
-    }
-}
-
 struct BlockView: View {
     let block: Block
     let answer: (String) -> Void
@@ -65,7 +21,7 @@ struct BlockView: View {
                 .padding(.vertical, 15)
         case let .activity(icon, title, duration, detail):
             Button {
-                withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 1)) { expanded.toggle() }
+                withAnimation(reduceMotion ? nil : WorkbenchStyle.detailMotion) { expanded.toggle() }
             } label: {
                 HStack(spacing: 9) {
                     Image(systemName: icon).frame(width: 16)
@@ -116,29 +72,5 @@ struct BlockView: View {
         case let .note(text):
             Text(text).font(.callout).foregroundStyle(.secondary).padding(.top, 14)
         }
-    }
-}
-
-struct DesignLab: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var examples = Samples.chats()
-    @State private var engine = PreviewMockEngine()
-    @State private var index = 1
-    var body: some View {
-        VStack {
-            HStack {
-                Text("Design Lab").font(.headline)
-                Spacer()
-                Picker("样本", selection: $index) {
-                    ForEach(examples.indices.prefix(4), id: \.self) { i in Text(examples[i].agent.rawValue).tag(i) }
-                }.labelsHidden().pickerStyle(.segmented).fixedSize()
-                Spacer()
-                Button("重置") { examples.forEach(engine.stop); examples = Samples.chats() }
-                Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
-            }.padding()
-            ConversationView(chat: examples[index], engine: engine) { agent in
-                index = examples.firstIndex { $0.agent == agent } ?? 0
-            }.id(examples[index].id)
-        }.frame(width: 780, height: 590)
     }
 }
