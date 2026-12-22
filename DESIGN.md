@@ -259,6 +259,8 @@ roles:
     icon-lg: 16
     editor-min-height: 24
     editor-max-height: 112
+    attachment-preview-width: 96
+    attachment-preview-height: 68
     accent-bar-width: 3
     guide-line-width: 2
     diff-gutter-width: 18
@@ -426,6 +428,7 @@ Follow Apple's macOS 27 Liquid Glass layering hierarchy strictly — never stack
 - **radius-full** (`999pt`): Use for pills (`Capsule`) and circular action buttons (`Circle`).
 - **space-xxs..space-xxxl** (`2, 4, 6, 8, 12, 16, 24, 32pt`): Use the 4pt macOS spacing grid for all stacks and paddings.
 - **size** (`DS.Size`): `control-sm` (`28pt`), `control-md` (`32pt`), `row-sidebar` (`34pt`), `bar-top` (`44pt`), `sidebar-width` (`240pt`), `reading-max-width` (`720pt`), `conversation-bottom-buffer` (`140pt`), `traffic-light-inset` (`76pt`), `agent-dot` (`7pt`), `icon-sm/md/lg` (`11/14/16pt`), `editor-min/max-height` (`24/112pt`), `accent-bar-width` (`3pt`).
+- **attachment-preview-width** (`96pt`), **attachment-preview-height** (`68pt`) define the thumbnail area in the composer.
 - **trend-height** (`56pt`), **metric-column** (`56pt`), **usage-table-min-width** (`496pt`): Compact trend plot and aligned numeric columns in settings.
 - **shadow-canvas** / **shadow-floating** (`DS.Shadow`): Use `shadow-canvas` on the framed main stage and `shadow-floating` on the floating composer and approval cards.
 - **motion-press** (`0.20s, d=1.0`), **motion-disclosure** (`0.24s, d=1.0`), **motion-panel** (`0.34s, d=0.94`): Interruptible springs via `DS.Motion.resolved(_:reduceMotion:)`, degrading to a `150ms` cross-fade when Reduce Motion is enabled.

@@ -24,19 +24,24 @@ struct DroppedFile: Transferable {
 
 struct ComposerAttachment {
     let name: String
+    private let type: UTType?
 
     init(_ path: String) {
         name = (path as NSString).lastPathComponent
+        type = UTType(filenameExtension: (name as NSString).pathExtension)
     }
+
+    var isImage: Bool { type?.conforms(to: .image) == true }
+    var isVideo: Bool { type?.conforms(to: .movie) == true || type?.conforms(to: .video) == true }
 
     var label: String {
         name.count <= 32 ? name : String(name.prefix(19)) + "…" + name.suffix(12)
     }
 
     var symbol: String {
-        guard let type = UTType(filenameExtension: (name as NSString).pathExtension) else { return "doc" }
-        if type.conforms(to: .image) { return "photo" }
-        if type.conforms(to: .movie) || type.conforms(to: .video) { return "film" }
+        guard let type else { return "doc" }
+        if isImage { return "photo" }
+        if isVideo { return "film" }
         if type.conforms(to: .audio) { return "waveform" }
         if type.conforms(to: .pdf) { return "doc.richtext" }
         if type.conforms(to: .archive) { return "doc.zipper" }

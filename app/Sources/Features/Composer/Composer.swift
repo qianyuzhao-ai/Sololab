@@ -63,7 +63,14 @@ struct Composer: View {
                 .transition(.opacity)
             }
 
-            attachmentStrip
+            if !chat.files.isEmpty {
+                AttachmentPreviewStrip(files: chat.files) { file in
+                    withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                        chat.files.removeAll { $0 == file }
+                    }
+                }
+                .id(chat.id)
+            }
 
             editor(skills: skills, selection: clampedSelection)
 
@@ -143,26 +150,6 @@ struct Composer: View {
             Button("好", role: .cancel) {}
         } message: {
             Text("请选择可读取的本地文件。已跳过「\(skippedFiles.joined(separator: "」、「"))」。")
-        }
-    }
-
-    @ViewBuilder private var attachmentStrip: some View {
-        if !chat.files.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: DS.Space.sm) {
-                    ForEach(chat.files, id: \.self) { file in
-                        let attachment = ComposerAttachment(file)
-                        ContextPill(attachment.label, systemImage: attachment.symbol) {
-                            withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
-                                chat.files.removeAll { $0 == file }
-                            }
-                        }
-                        .help(file)
-                        .accessibilityLabel("移除 \(attachment.name)")
-                    }
-                }
-                .padding(.horizontal, DS.Space.xs)
-            }
         }
     }
 

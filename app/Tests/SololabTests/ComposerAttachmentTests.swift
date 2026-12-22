@@ -4,6 +4,35 @@ import Testing
 @testable import Sololab
 
 @MainActor struct ComposerAttachmentTests {
+    @Test func previewDistinguishesMediaAndFormatsVideoTime() {
+        #expect(ComposerAttachment("截图.PNG").isImage)
+        #expect(ComposerAttachment("录屏.mov").isVideo)
+        #expect(!ComposerAttachment("示例.pdf").isVideo)
+        #expect(AttachmentPreview.durationLabel(seconds: 0.2) == "0:01")
+        #expect(AttachmentPreview.durationLabel(seconds: 76) == "1:16")
+        #expect(AttachmentPreview.durationLabel(seconds: 3601) == "1:00:01")
+        #expect(AttachmentPreview.durationLabel(seconds: .nan) == nil)
+        #expect(AttachmentPreview.durationLabel(seconds: .infinity) == nil)
+        #expect(AttachmentPreview.durationLabel(seconds: 0) == nil)
+    }
+
+    @Test func thumbnailUsesBoundedResolutionAndHandlesMissingFile() async throws {
+        let root = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("示例.png")
+        let bitmap = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 640, pixelsHigh: 320, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        let png = try #require(bitmap.representation(using: .png, properties: [:]))
+        try png.write(to: url)
+        let image = try #require(await AttachmentPreview.thumbnail(for: url, scale: 2))
+        #expect(image.width > 0 && image.width <= Int(DS.Size.attachmentPreviewWidth * 2))
+        #expect(image.height > 0 && image.height <= Int(DS.Size.attachmentPreviewHeight * 2))
+        let missing = root.appendingPathComponent("missing.png")
+        #expect(await AttachmentPreview.thumbnail(for: missing, scale: 2) == nil)
+    }
+
     @Test func composerImportsLocalFileURL() async throws {
         let root = try makeFolder()
         defer { try? FileManager.default.removeItem(at: root) }

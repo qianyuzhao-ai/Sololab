@@ -169,6 +169,8 @@ enum DS {
         static let iconLg: CGFloat = 16
         static let editorMinHeight: CGFloat = 24
         static let editorMaxHeight: CGFloat = 112
+        static let attachmentPreviewWidth: CGFloat = 96
+        static let attachmentPreviewHeight: CGFloat = 68
         static let accentBarWidth: CGFloat = 3
         static let guideLineWidth: CGFloat = 2
         static let diffGutterWidth: CGFloat = 18
