@@ -170,4 +170,116 @@ struct AgentPickerTests {
         #expect(log.contains("\"configId\":\"mode\""))
         #expect(log.contains("\"value\":\"workspace-write\""))
     }
+
+    @Test func antigravityFullAccessSpawnsWithSkipPermissionsFlagAndSwitchesCleanly() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let executable = root.appendingPathComponent("agy")
+        let script = #"""
+        #!/bin/sh
+        cd "$(dirname "$0")"
+        printf 'ARGS:%s\n' "$*" >> invocations
+        model="gemini-4-neon"
+        mode="default"
+        config_json() {
+            printf '[{"id":"model","category":"model","currentValue":"%s","options":[{"value":"gemini-4-neon","name":"Gemini Neon"}]},{"id":"mode","category":"mode","currentValue":"%s","options":[{"value":"default","name":"Default"},{"value":"accept-edits","name":"Accept edits"},{"value":"auto","name":"Auto"},{"value":"plan","name":"Plan"}]}]' "$model" "$mode"
+        }
+        while IFS= read -r line; do
+            printf '%s\n' "$line" >> frames
+            id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+            case "$line" in
+            *initialize*)
+                result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}}}' ;;
+            *session/list*)
+                if [ -f has_session ]; then
+                    sess_cwd=$(cat has_session)
+                    result='{"sessions":[{"sessionId":"sess-agy-1","cwd":"'"$sess_cwd"'","title":"test","updatedAt":"2026-12-22T12:00:00Z"}]}'
+                else
+                    result='{"sessions":[]}'
+                fi ;;
+            *session/new*)
+                sess_cwd=$(printf '%s' "$line" | sed -E 's/.*"cwd":"([^"]+)".*/\1/')
+                printf '%s' "$sess_cwd" > has_session
+                result='{"sessionId":"sess-agy-1","configOptions":'"$(config_json)"'}' ;;
+            *session/load*)
+                result='{"sessionId":"sess-agy-1","configOptions":'"$(config_json)"'}' ;;
+            *session/set_config_option*)
+                cfg=$(printf '%s' "$line" | sed -E 's/.*"configId":"([^"]+)".*/\1/')
+                val=$(printf '%s' "$line" | sed -E 's/.*"value":"([^"]+)".*/\1/')
+                if [ "$cfg" = "mode" ] && [ "$val" = "dangerously-skip-permissions" ]; then
+                    echo '{"jsonrpc":"2.0","id":'"$id"',"error":{"code":-32602,"message":"Unknown mode"}}'
+                    continue
+                fi
+                if [ "$cfg" = "model" ]; then model="$val"; fi
+                if [ "$cfg" = "mode" ]; then mode="$val"; fi
+                result='{"configOptions":'"$(config_json)"'}' ;;
+            *session/prompt*)
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-agy-1","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"ok"}}}}'
+                result='{"stopReason":"end_turn"}' ;;
+            *) exit 1 ;;
+            esac
+            echo '{"jsonrpc":"2.0","id":'"$id"',"result":'"$result"'}'
+        done
+        """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+
+        let chat = Conversation("新聊天", .agy, project: nil)
+        let store = WorkbenchStore(chats: [chat])
+        let engine = RustCoreEngineClient(store: store, endpoints: [.agy: executable])
+        defer { engine.shutdown() }
+
+        await engine.start(autoSync: false)
+
+        let catalog = try #require(store.agentCatalogs[.agy])
+        #expect(catalog.modes.map(\.localizedTitle) == ["默认权限", "自动允许编辑", "自动审批", "规划模式", "完全访问权限"])
+        #expect(chat.modeId == "default")
+
+        let target = AccessModeActionTarget(chat: chat)
+        let menu = AccessModePicker.buildMenu(chat: chat, catalog: catalog, summaryTitle: "默认权限", target: target)
+        #expect(menu.items.count == 5)
+        #expect(menu.items[4].title == "完全访问权限")
+
+        // Turn 1: Select Full Access -> should launch `agy acp --dangerously-skip-permissions`
+        target.selectMode(menu.items[4])
+        #expect(chat.modeId == "dangerously-skip-permissions")
+        chat.draft = "first turn"
+        engine.send(chat)
+        let deadline1 = Date().addingTimeInterval(5)
+        while chat.running && Date() < deadline1 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(!chat.running)
+        #expect(chat.modeId == "dangerously-skip-permissions")
+
+        // Turn 2: Switch back to Auto -> should launch `agy acp` without skip flag and set mode=auto
+        target.selectMode(menu.items[2])
+        #expect(chat.modeId == "auto")
+        chat.draft = "second turn"
+        engine.send(chat)
+        let deadline2 = Date().addingTimeInterval(5)
+        while chat.running && Date() < deadline2 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(!chat.running)
+        #expect(chat.modeId == "auto")
+
+        let invocations = try String(contentsOf: root.appendingPathComponent("invocations"), encoding: .utf8)
+            .split(separator: "\n")
+            .map(String.init)
+        // 1st invocation: read-only catalog probe (`ARGS:acp`)
+        // 2nd invocation: turn 1 with full access (`ARGS:acp --dangerously-skip-permissions`)
+        // 3rd invocation: turn 2 with auto (`ARGS:acp`)
+        #expect(invocations == [
+            "ARGS:acp",
+            "ARGS:acp --dangerously-skip-permissions",
+            "ARGS:acp"
+        ])
+
+        let frames = try String(contentsOf: root.appendingPathComponent("frames"), encoding: .utf8)
+        #expect(!frames.contains("\"value\":\"dangerously-skip-permissions\""))
+        #expect(frames.contains("\"value\":\"auto\""))
+    }
 }

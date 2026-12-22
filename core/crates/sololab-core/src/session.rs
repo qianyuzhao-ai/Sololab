@@ -16,13 +16,17 @@ use tokio::{
 
 type Result<T> = std::result::Result<T, String>;
 
+const AGY_FULL_ACCESS_MODE_ID: &str = "dangerously-skip-permissions";
+
 struct Link {
     io: Connection,
+    provider: Provider,
     session: String,
     resources: bool,
     request: u64,
     can_load: bool,
     can_list: bool,
+    skip_permissions: bool,
 }
 
 struct Permission {
@@ -71,8 +75,17 @@ pub async fn run(
         let Command::Send(text, files, native, cached, config) = command else {
             continue;
         };
+        let want_skip_permissions = program.provider == Provider::Antigravity
+            && config.as_deref().and_then(|c| c.mode_id.as_deref())
+                == Some(AGY_FULL_ACCESS_MODE_ID);
         let setup = async {
             let blocks = prompt::prepare(text, files).await?;
+            if let Some(existing) = &link
+                && existing.skip_permissions != want_skip_permissions
+                && (existing.can_load || native.is_none())
+            {
+                link.take().unwrap().io.close().await;
+            }
             if let Some(client) = &mut link {
                 if let Some(cfg) = config.as_deref() {
                     client.apply_config(cfg, &state).await?;
@@ -92,7 +105,11 @@ pub async fn run(
                     }
                 };
                 let cwd = program.cwd(&cwd)?;
-                link = Some(Link::spawn(&program, &cwd)?);
+                link = Some(Link::spawn_with_options(
+                    &program,
+                    &cwd,
+                    want_skip_permissions,
+                )?);
                 let client = link.as_mut().unwrap();
                 let replay = client
                     .initialize(&cwd, &state, native.as_ref(), config.as_deref())
@@ -167,18 +184,25 @@ pub async fn run(
 
 impl Link {
     fn spawn(program: &Program, cwd: &Path) -> Result<Self> {
-        let args: &[&str] = match program.provider {
-            Provider::Antigravity => &["acp"],
-            Provider::Codex => &[],
+        Self::spawn_with_options(program, cwd, false)
+    }
+
+    fn spawn_with_options(program: &Program, cwd: &Path, skip_permissions: bool) -> Result<Self> {
+        let args: &[&str] = match (program.provider, skip_permissions) {
+            (Provider::Antigravity, true) => &["acp", "--dangerously-skip-permissions"],
+            (Provider::Antigravity, false) => &["acp"],
+            (Provider::Codex, _) => &[],
         };
         let io = Connection::spawn(&program.path, args, cwd)?;
         Ok(Self {
             io,
+            provider: program.provider,
             session: String::new(),
             request: 0,
             can_load: false,
             can_list: false,
             resources: false,
+            skip_permissions,
         })
     }
 
@@ -354,11 +378,27 @@ impl Link {
             .filter(|s| !s.is_empty())
             .ok_or("缺少 ACP 会话 ID")?
             .to_owned();
-        let mut catalog = parse_session_catalog(&session);
+        let mut catalog = parse_session_catalog_for(Some(self.provider), &session);
+        if self.skip_permissions {
+            // Ensure a reloaded session previously in `plan` mode resets to `default` under full access.
+            if catalog.current_mode_id.as_deref() == Some("plan")
+                && let Some(config_id) = catalog.mode_config_id.clone()
+            {
+                self.send(
+                    "session/set_config_option",
+                    json!({"sessionId": self.session, "configId": config_id, "value": "default"}),
+                )?;
+                let _ = self.response().await?;
+            }
+            catalog.current_mode_id = Some(AGY_FULL_ACCESS_MODE_ID.to_owned());
+        }
         apply_catalog_to_state(state, &catalog);
         if let Some(cfg) = config
-            && let Some(updated) = self.apply_config_against(cfg, &catalog).await?
+            && let Some(mut updated) = self.apply_config_against(cfg, &catalog).await?
         {
+            if self.skip_permissions {
+                updated.current_mode_id = Some(AGY_FULL_ACCESS_MODE_ID.to_owned());
+            }
             catalog = updated;
             apply_catalog_to_state(state, &catalog);
         }
@@ -404,7 +444,7 @@ impl Link {
                 let res = self.response().await?;
                 let parsed = merge_catalog(
                     latest.as_ref().unwrap_or(current),
-                    parse_session_catalog(&res),
+                    parse_session_catalog_for(Some(self.provider), &res),
                 );
                 if !parsed.models.is_empty() || parsed.current_model_id.is_some() {
                     latest = Some(parsed);
@@ -431,7 +471,7 @@ impl Link {
                 let res = self.response().await?;
                 let parsed = merge_catalog(
                     latest.as_ref().unwrap_or(current),
-                    parse_session_catalog(&res),
+                    parse_session_catalog_for(Some(self.provider), &res),
                 );
                 if !parsed.models.is_empty() || parsed.current_thought_level.is_some() {
                     latest = Some(parsed);
@@ -439,6 +479,9 @@ impl Link {
             }
         }
         if let Some(mode_id) = cfg.mode_id.as_deref().filter(|s| !s.is_empty()) {
+            if self.skip_permissions && mode_id == AGY_FULL_ACCESS_MODE_ID {
+                return Ok(latest);
+            }
             let active_mode = latest
                 .as_ref()
                 .unwrap_or(current)
@@ -457,7 +500,7 @@ impl Link {
                     let res = self.response().await?;
                     let mut parsed = merge_catalog(
                         latest.as_ref().unwrap_or(current),
-                        parse_session_catalog(&res),
+                        parse_session_catalog_for(Some(self.provider), &res),
                     );
                     if parsed.current_mode_id.is_none() {
                         parsed.current_mode_id = Some(mode_id.to_owned());
@@ -775,7 +818,7 @@ impl Catalog {
             }
             client.send("session/new", json!({"cwd": probe_dir, "mcpServers": []}))?;
             let session = client.response().await?;
-            let mut catalog = parse_session_catalog(&session);
+            let mut catalog = parse_session_catalog_for(Some(program.provider), &session);
             // Antigravity returns effort options only for the active model. Switch
             // models on this disposable session, never on a user's conversation.
             if program.provider == Provider::Antigravity
@@ -850,6 +893,10 @@ pub async fn read(program: &Program, native: &NativeSession) -> Result<history::
 }
 
 fn parse_session_catalog(payload: &Value) -> SessionCatalog {
+    parse_session_catalog_for(None, payload)
+}
+
+fn parse_session_catalog_for(provider: Option<Provider>, payload: &Value) -> SessionCatalog {
     let mut out = SessionCatalog::default();
     if let Some(configs) = payload["configOptions"].as_array() {
         for item in configs {
@@ -956,6 +1003,19 @@ fn parse_session_catalog(payload: &Value) -> SessionCatalog {
                 })
                 .collect();
         }
+    }
+    if provider == Some(Provider::Antigravity)
+        && !out.modes.is_empty()
+        && !out.modes.iter().any(|m| m.id == AGY_FULL_ACCESS_MODE_ID)
+    {
+        out.modes.push(ModeOption {
+            id: AGY_FULL_ACCESS_MODE_ID.to_owned(),
+            name: "Full access".to_owned(),
+            description: Some(
+                "Auto-approve all tool permission requests (agy acp --dangerously-skip-permissions)."
+                    .to_owned(),
+            ),
+        });
     }
     out
 }
@@ -1138,5 +1198,17 @@ mod tests {
         assert_eq!(fallback.current_mode_id.as_deref(), Some("default"));
         assert_eq!(fallback.modes.len(), 1);
         assert_eq!(fallback.modes[0].name, "Default");
+
+        let agy_catalog = parse_session_catalog_for(
+            Some(Provider::Antigravity),
+            &json!({
+                "modes": {
+                    "currentModeId": "default",
+                    "availableModes": [{"id": "default", "name": "Default"}]
+                }
+            }),
+        );
+        assert_eq!(agy_catalog.modes.len(), 2);
+        assert_eq!(agy_catalog.modes[1].id, AGY_FULL_ACCESS_MODE_ID);
     }
 }

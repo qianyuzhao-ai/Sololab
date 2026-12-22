@@ -36,7 +36,7 @@
 
 ### Google Antigravity
 
-使用原生 ACP。命令或文件修改需要确认时，展示请求中的操作、目标和可选项。CLI 规则已允许或拒绝的操作可能没有审批帧，时间线只记 Agent 报告的结果。启动参数不加 `--dangerously-skip-permissions`。不要根据官方截图固化 Allow / Deny 的 ID 或数量。
+使用原生 ACP。命令或文件修改需要确认时，展示请求中的操作、目标和可选项。CLI 规则已允许或拒绝的操作可能没有审批帧，时间线只记 Agent 报告的结果。默认启动与只读探测不加 `--dangerously-skip-permissions`；仅当用户在会话访问权限中显式选择“完全访问权限”时，对该会话的独立 ACP 进程附加 `--dangerously-skip-permissions`。不要根据官方截图固化 Allow / Deny 的 ID 或数量。
 
 依据见 [Google ACP 接入说明](https://antigravity.google/docs/ide/extensions/acp/) 和[权限规则](https://antigravity.google/docs/permissions/)。
 

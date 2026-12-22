@@ -290,8 +290,8 @@ extension ModeOption {
             "允许编辑工作区文件；写入工作区外或访问网络前询问"
         case "agent":
             "仅对检测到潜在风险的操作请求确认"
-        case "agent-full-access":
-            "无限制访问互联网及本机任意文件"
+        case "agent-full-access", "dangerously-skip-permissions":
+            "无限制自动批准全部文件编辑、命令与工具权限请求"
         default:
             description
         }
@@ -306,7 +306,7 @@ extension ModeOption {
         case "read-only": "只读权限"
         case "workspace-write": "工作区读写"
         case "agent": "自动审查"
-        case "agent-full-access": "完全访问权限"
+        case "agent-full-access", "dangerously-skip-permissions": "完全访问权限"
         default:
             if let fallback, !fallback.isEmpty { fallback } else { id }
         }
