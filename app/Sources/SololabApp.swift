@@ -25,10 +25,9 @@ import SwiftUI
         store = workspace
         engine = RustCoreEngineClient(
             store: workspace,
-            endpoints: [
-                .agy: appSettings.executableURL(for: .agy),
-                .codex: appSettings.executableURL(for: .codex)
-            ]
+            endpoints: Dictionary(uniqueKeysWithValues: Agent.allCases.map {
+                ($0, appSettings.executableURL(for: $0))
+            })
         )
         quota = QuotaController(store: workspace, engine: engine)
         // SwiftPM launches a bare executable without the app bundle's activation policy.

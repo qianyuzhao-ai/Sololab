@@ -67,6 +67,13 @@ struct Composer: View {
         let clampedSelection = skills.isEmpty ? 0 : min(max(0, selectedSkillIndex), skills.count - 1)
 
         VStack(alignment: .leading, spacing: DS.Space.md) {
+            if chat.agent == .pi && chat.blocks.isEmpty {
+                Text("Pi 的工具审批由扩展控制。未配置审批扩展时，工具可能直接执行。")
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Color.contentSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             if isSkillPanelVisible {
                 SlashSkillPickerPanel(
                     skills: skills,
@@ -144,8 +151,10 @@ struct Composer: View {
                 ModelEffortPicker(chat: chat, catalog: catalog)
                     .disabled(busy)
 
-                AccessModePicker(chat: chat, catalog: catalog)
-                    .disabled(busy)
+                if chat.agent != .pi {
+                    AccessModePicker(chat: chat, catalog: catalog)
+                        .disabled(busy)
+                }
 
                 Spacer(minLength: DS.Space.md)
 

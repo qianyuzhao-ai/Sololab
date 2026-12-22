@@ -182,7 +182,7 @@ struct SettingsView: View {
             settingsGroup("对话与输入") {
                 SettingRow("新聊天默认 CLI", subtitle: "新建独立聊天或项目会话时默认使用的编码 CLI") {
                     Picker("新聊天默认 CLI", selection: $settings.defaultAgent) {
-                        ForEach([Agent.agy, .codex], id: \.self) { agent in
+                        ForEach(AgentPicker.orderedAgents, id: \.self) { agent in
                             Text(agent.rawValue).tag(agent)
                         }
                     }
@@ -222,7 +222,7 @@ struct SettingsView: View {
     // MARK: - Agents & ACP
 
     private var agentsSection: some View {
-        let orderedAgents: [Agent] = [.agy, .codex, .grok, .pi]
+        let orderedAgents = AgentPicker.orderedAgents
 
         return VStack(alignment: .leading, spacing: DS.Space.xl) {
             HStack(alignment: .top, spacing: DS.Space.md) {

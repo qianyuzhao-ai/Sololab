@@ -150,7 +150,7 @@ import SololabCore
     private static func restore(_ record: ChatRecord) -> Conversation? {
         guard let id = UUID(uuidString: record.id) else { return nil }
         let metadataOnly = record.native != nil && record.blocks.isEmpty && record.draft.isEmpty && record.files.isEmpty
-        let agent: Agent = record.provider == .codex ? .codex : .agy
+        let agent = Agent(provider: record.provider)
         let chat = Conversation(record.title, agent, record.blocks.map(Block.init),
             project: record.project, model: record.model,
             origin: record.interrupted ? .interrupted : (metadataOnly ? .cliHistory : .active), id: id)

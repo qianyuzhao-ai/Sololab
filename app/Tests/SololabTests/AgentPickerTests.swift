@@ -11,9 +11,9 @@ struct AgentPickerTests {
         let target = AgentMenuActionTarget { selected = $0 }
         let menu = AgentPicker.buildMenu(currentAgent: .codex, target: target)
 
-        #expect(menu.items.count == 2)
+        #expect(menu.items.count == 4)
         #expect(menu.items.allSatisfy { !$0.isSectionHeader })
-        #expect(menu.items.map(\.title) == ["Antigravity", "Codex"])
+        #expect(menu.items.map(\.title) == ["Antigravity", "Codex", "Grok Build", "Pi"])
         #expect(menu.items.allSatisfy { $0.attributedTitle == nil })
         #expect(menu.items.allSatisfy { $0.image != nil })
         #expect(menu.items.allSatisfy { $0.preferredImageVisibility == .visible })

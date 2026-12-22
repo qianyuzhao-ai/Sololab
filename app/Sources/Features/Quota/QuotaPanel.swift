@@ -2,7 +2,7 @@ import SololabCore
 import SwiftUI
 
 @MainActor @Observable final class QuotaModel {
-    static let agents = Agent.allCases.filter(\.isACPIntegrated)
+    private var agents: [Agent] { engine.configuredAgents }
     private let engine: RustCoreEngineClient
     private(set) var pools: [Agent: [QuotaPool]] = [:]
     private(set) var messages: [Agent: String] = [:]
@@ -10,11 +10,11 @@ import SwiftUI
     private(set) var updated: Date?
 
     var visibleAgents: [Agent] {
-        Self.agents.filter { pools[$0]?.isEmpty == false }
+        agents.filter { pools[$0]?.isEmpty == false }
     }
 
     var refreshHelp: String {
-        let reasons = Self.agents.compactMap { agent in
+        let reasons = agents.compactMap { agent in
             messages[agent].map { "\(agent.rawValue) · \($0)" }
         }
         return (["刷新额度与用量"] + reasons).joined(separator: "\n")
@@ -28,7 +28,7 @@ import SwiftUI
         guard !refreshing else { return }
         refreshing = true
         defer { refreshing = false }
-        let tasks = Self.agents.map { agent in
+        let tasks = agents.map { agent in
             Task {
                 do {
                     let result = try await engine.accountQuota(for: agent)
@@ -159,7 +159,7 @@ struct QuotaPanel: View {
         let name: String = switch (agent, label) {
         case (.agy, "Gemini Models"): "Gemini 模型"
         case (.agy, "Claude and GPT models"): "Claude 和 GPT"
-        case (.codex, _) where model.pools[agent]?.count == 1: agent.rawValue
+        case (_, _) where agent != .agy && model.pools[agent]?.count == 1: agent.rawValue
         default: label
         }
         return HStack(spacing: DS.Space.md) {

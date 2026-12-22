@@ -7,6 +7,8 @@ enum ArchivedChatFilter: String, CaseIterable, Identifiable, Sendable {
     case all = "全部"
     case codex = "Codex"
     case agy = "Antigravity"
+    case grok = "Grok Build"
+    case pi = "Pi"
 
     var id: String { rawValue }
 
@@ -15,6 +17,8 @@ enum ArchivedChatFilter: String, CaseIterable, Identifiable, Sendable {
         case .all: true
         case .codex: agent == .codex
         case .agy: agent == .agy
+        case .grok: agent == .grok
+        case .pi: agent == .pi
         }
     }
 }
@@ -41,7 +45,7 @@ struct ArchivedChatItem: Identifiable, Sendable {
         case let .native(agent, _):
             return agent
         case let .local(record):
-            return record.chat.provider == .codex ? .codex : .agy
+            return Agent(provider: record.chat.provider)
         }
     }
 

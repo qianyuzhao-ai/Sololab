@@ -20,7 +20,7 @@ import Testing
         #expect(offline.stage == .models)
     }
 
-    @Test(arguments: [Agent.agy, .codex])
+    @Test(arguments: Agent.allCases)
     func onlyChangedRecentSessionsReplayAcrossActivationsAndRestarts(agent: Agent) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -31,7 +31,8 @@ import Testing
         #!/bin/sh
         case "$(basename "$0")" in
             agy) [ "$#" -eq 1 ] && [ "$1" = "acp" ] || exit 64 ;;
-            codex-acp) [ "$#" -eq 0 ] || exit 64 ;;
+            grok) [ "$*" = "agent stdio" ] || exit 64 ;;
+            codex-acp|pi-acp) [ "$#" -eq 0 ] || exit 64 ;;
             *) exit 64 ;;
         esac
         cd "$(dirname "$0")"

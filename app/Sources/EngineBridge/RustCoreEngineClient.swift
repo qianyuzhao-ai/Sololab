@@ -4,6 +4,7 @@ import SololabCore
 /// Routes by conversation owner, never by the currently visible picker.
 @MainActor final class RustCoreEngineClient: CoreEngineClient {
     private let clients: [Agent: AgentConnection]
+    var configuredAgents: [Agent] { Agent.allCases.filter { clients[$0] != nil } }
     private var starting = false
     private weak var store: WorkbenchStore?
 
@@ -11,7 +12,7 @@ import SololabCore
         if let executable {
             self.init(store: store, endpoints: [.agy: executable])
         } else {
-            self.init(store: store, endpoints: [.agy: nil, .codex: nil])
+            self.init(store: store, endpoints: Dictionary(uniqueKeysWithValues: Agent.allCases.map { ($0, nil) }))
         }
     }
 

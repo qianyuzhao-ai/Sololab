@@ -39,6 +39,13 @@ struct UsageSettings: View {
                 .fixedSize()
                 Spacer(minLength: 0)
                 ViewThatFits(in: .horizontal) {
+                    Text("更新于 \(updated.formatted(date: .omitted, time: .standard))")
+                    Text(updated.formatted(date: .omitted, time: .shortened))
+                }
+                .font(DS.Typography.caption.monospacedDigit())
+                .foregroundStyle(DS.Color.contentSecondary)
+                .lineLimit(1)
+                ViewThatFits(in: .horizontal) {
                     ActionButton("刷新", systemImage: "arrow.clockwise") { refresh() }
                         .fixedSize()
                     IconButton("arrow.clockwise", label: "刷新用量") { refresh() }
@@ -71,13 +78,6 @@ struct UsageSettings: View {
                     .help(selected == [agent] ? "恢复全部 CLI" : "切换 \(agent.rawValue)")
                 }
                 Spacer(minLength: 0)
-                ViewThatFits(in: .horizontal) {
-                    Text("更新于 \(updated.formatted(date: .omitted, time: .standard))")
-                    Text(updated.formatted(date: .omitted, time: .shortened))
-                }
-                .font(DS.Typography.caption.monospacedDigit())
-                .foregroundStyle(DS.Color.contentSecondary)
-                .lineLimit(1)
             }
         }
     }

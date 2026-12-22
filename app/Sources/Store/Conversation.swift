@@ -9,17 +9,21 @@ enum Agent: String, CaseIterable, Sendable {
         switch self {
         case .agy: .antigravity
         case .codex: .codex
-        case .grok, .pi: nil
+        case .grok: .grok
+        case .pi: .pi
         }
     }
 
-    var defaultModel: String {
-        switch self {
-        case .codex, .agy: "CLI 默认模型"
-        case .grok: "grok-4"
-        case .pi: "pi-coding"
+    init(provider: Provider) {
+        switch provider {
+        case .antigravity: self = .agy
+        case .codex: self = .codex
+        case .grok: self = .grok
+        case .pi: self = .pi
         }
     }
+
+    var defaultModel: String { "CLI 默认模型" }
 }
 
 enum ProjectFolderTint: String, Codable, CaseIterable, Identifiable, Sendable {
