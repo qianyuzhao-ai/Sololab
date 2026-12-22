@@ -15,6 +15,7 @@ import SololabCore
     }
     var query = ""
     var refreshingHistory = false
+    var launchStatus: String? = "正在连接 Antigravity"
     var historyError: String?
     private var hiddenSessions = Set<String>()
     private var database: WorkspaceDb?
@@ -101,7 +102,8 @@ import SololabCore
                 native: chat.native,
                 draft: chat.draft.isEmpty ? pending?.text ?? "" : chat.draft,
                 files: chat.files.isEmpty ? pending?.files ?? [] : chat.files,
-                blocks: transcript.compactMap(\.stored), interrupted: chat.running && pending == nil
+                blocks: transcript.compactMap(\.stored), interrupted: chat.running && pending == nil,
+                syncedAt: chat.syncedAt, sourceTitle: chat.sourceTitle
             ))
         } catch { storageError = "无法保存聊天记录。\(error)" }
     }
@@ -113,6 +115,8 @@ import SololabCore
             project: record.project, model: record.model,
             origin: record.interrupted ? .interrupted : (metadataOnly ? .cliHistory : .active), id: id)
         chat.native = record.native
+        chat.syncedAt = record.syncedAt
+        chat.sourceTitle = record.sourceTitle
         chat.draft = record.draft
         chat.files = record.files
         return chat
@@ -123,15 +127,31 @@ import SololabCore
     }
 
     func mergeHistory(_ entries: [HistoryEntry]) throws {
-        var known = Set(chats.compactMap { $0.native?.sessionId }).union(hiddenSessions)
+        let existing = Dictionary(chats.compactMap { chat in
+            chat.native.map { ($0.sessionId, chat) }
+        }, uniquingKeysWith: { first, _ in first })
+        var known = hiddenSessions
         let folders = Dictionary(workspaceProjects.map { (canonicalPath($0.path), $0.name) },
                                  uniquingKeysWith: { first, _ in first })
         let rows: [ChatRecord] = entries.compactMap { entry in
             guard known.insert(entry.native.sessionId).inserted else { return nil }
             let title = entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            return ChatRecord(id: UUID().uuidString, title: title.isEmpty ? "未命名会话" : title,
+            if let chat = existing[entry.native.sessionId] {
+                // Only a title still following the CLI may change on refresh.
+                if !title.isEmpty, chat.native == entry.native, chat.sourceTitle != title {
+                    let followsCLI = chat.title == chat.sourceTitle
+                    chat.sourceTitle = title
+                    if followsCLI {
+                        chat.title = title
+                        persist(chat)
+                    }
+                }
+                return nil
+            }
+            let displayTitle = title.isEmpty ? "未命名会话" : title
+            return ChatRecord(id: UUID().uuidString, title: displayTitle,
                 project: folders[canonicalPath(entry.native.cwd)], model: Agent.agy.defaultModel,
-                native: entry.native, draft: "", files: [], blocks: [], interrupted: false)
+                native: entry.native, draft: "", files: [], blocks: [], interrupted: false, syncedAt: nil, sourceTitle: displayTitle)
         }
         guard !rows.isEmpty else { return }
         let added = try database?.cacheHistory(rows: rows) ?? rows

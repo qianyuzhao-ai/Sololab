@@ -9,7 +9,7 @@ struct Composer: View {
 
     private var busy: Bool { chat.running || chat.waiting }
     private var disabled: Bool {
-        !busy && chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        chat.syncing || !busy && chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {

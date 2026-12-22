@@ -16,6 +16,12 @@ pub struct HistoryEntry {
     pub updated_at: String,
 }
 
+#[derive(uniffi::Record)]
+pub struct HistoryReplay {
+    pub blocks: Vec<Output>,
+    pub model: Option<String>,
+}
+
 #[derive(Clone, uniffi::Record, Serialize, Deserialize)]
 pub struct ChatRecord {
     pub id: String,
@@ -27,6 +33,11 @@ pub struct ChatRecord {
     pub files: Vec<String>,
     pub blocks: Vec<Output>,
     pub interrupted: bool,
+    // Only commit the version after a complete, reconciled replay.
+    #[serde(default)]
+    pub synced_at: Option<String>,
+    #[serde(default)]
+    pub source_title: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
@@ -50,7 +61,8 @@ impl WorkspaceDb {
             .unwrap()
             .execute(
                 "INSERT INTO chats(id,native_id,record) VALUES(?1,?2,?3)
-             ON CONFLICT(id) DO UPDATE SET native_id=excluded.native_id, record=excluded.record",
+             ON CONFLICT(id) DO UPDATE SET native_id=excluded.native_id, record=excluded.record
+             WHERE chats.record <> excluded.record",
                 rusqlite::params![chat.id, remote, bytes],
             )
             .map_err(failure)?;
@@ -143,22 +155,30 @@ pub fn same_dir(a: &str, b: &str) -> bool {
     }
 }
 
-#[uniffi::export]
 impl Engine {
-    // Called off the main actor. A history reader never submits a prompt or grants permission.
-    pub fn list_history(&self) -> Result<Vec<HistoryEntry>, HistoryError> {
+    fn fetch_catalog(&self, list: bool) -> Result<Vec<HistoryEntry>, HistoryError> {
         let exe = self
             .executable
             .as_ref()
             .ok_or_else(|| failure("未找到 agy"))?;
-        self.runtime.block_on(async {
-            timeout(Duration::from_secs(45), session::list(exe))
-                .await
-                .map_err(|_| failure("读取 CLI 会话列表超时"))?
-                .map_err(failure)
-        })
+        self.runtime
+            .block_on(self.catalog.fetch(exe, list))
+            .map_err(failure)
     }
-    pub fn read_history(&self, native: NativeSession) -> Result<Vec<Output>, HistoryError> {
+}
+
+#[uniffi::export]
+impl Engine {
+    // Called off the main actor. A history reader never submits a prompt or grants permission.
+    pub fn prepare_cli(&self) -> Result<(), HistoryError> {
+        self.fetch_catalog(false).map(|_| ())
+    }
+
+    pub fn list_history(&self) -> Result<Vec<HistoryEntry>, HistoryError> {
+        self.fetch_catalog(true)
+    }
+
+    pub fn read_history(&self, native: NativeSession) -> Result<HistoryReplay, HistoryError> {
         let exe = self
             .executable
             .as_ref()

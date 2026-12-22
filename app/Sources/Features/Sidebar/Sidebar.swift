@@ -15,7 +15,6 @@ struct Sidebar: View {
     @Bindable var store: WorkbenchStore
     @Binding var theme: ColorScheme?
     var onOpenDesignLab: (() -> Void)?
-    var onRefreshHistory: (() -> Void)?
     var onOpenSettings: (() -> Void)?
 
     private var nextAppearanceIcon: String {
@@ -51,12 +50,16 @@ struct Sidebar: View {
             }
             .scrollEdgeEffectStyle(.soft, for: .all)
             .safeAreaInset(edge: .top, spacing: DS.Space.xs) {
-                if onRefreshHistory != nil {
-                    HStack {
-                        SearchField("搜索会话、目录或 ID", text: $store.query)
+                VStack(alignment: .leading, spacing: DS.Space.sm) {
+                    SearchField("搜索会话、目录或 ID", text: $store.query)
+                    if let error = store.historyError {
+                        Label("同步不可用，显示本地记录", systemImage: "exclamationmark.triangle")
+                            .font(DS.Typography.caption)
+                            .foregroundStyle(DS.Color.contentSecondary)
+                            .help(error)
                     }
-                    .padding(.horizontal, DS.Space.lg)
                 }
+                .padding(.horizontal, DS.Space.lg)
             }
             .onChange(of: store.current.id) {
                 withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
@@ -114,16 +117,6 @@ struct Sidebar: View {
                         theme = currentAppearance == .light ? .dark : .light
                     }
 
-                    if let onRefreshHistory {
-                        if store.refreshingHistory {
-                    ProgressView().controlSize(.small).accessibilityLabel("正在刷新会话列表")
-                } else if let error = store.historyError {
-                    IconButton("exclamationmark.triangle", label: "会话列表刷新失败，点击重试", action: onRefreshHistory)
-                        .help(error)
-                } else {
-                    IconButton("arrow.clockwise", label: "刷新 Antigravity 会话", action: onRefreshHistory)
-                }
-                    }
                     if let onOpenDesignLab {
                         IconButton("flask", label: "规范总览  ⇧⌘D", action: onOpenDesignLab)
                     }

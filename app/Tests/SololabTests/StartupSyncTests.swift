@@ -1,0 +1,100 @@
+import Foundation
+import Testing
+@testable import Sololab
+
+@MainActor struct StartupSyncTests {
+    @Test func onlyChangedRecentSessionsReplayAcrossActivationsAndRestarts() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = root.appendingPathComponent("agy")
+        let db = root.appendingPathComponent("state.db")
+        let script = #"""
+        #!/bin/sh
+        [ "$#" -eq 1 ] && [ "$1" = "acp" ] || exit 64
+        cd "$(dirname "$0")"
+        while IFS= read -r line; do
+            id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+            case "$line" in
+            *initialize*)
+                echo init >> log
+                result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}}}' ;;
+            *session/list*)
+                version=3
+                if test -f changed; then version=5; fi
+                result='{"sessions":['
+                for item in a:4 b:$version c:2 d:1; do
+                    result="$result"'{"sessionId":"'${item%:*}'","title":"'${item%:*}'","cwd":"'"$PWD"'","updatedAt":"'${item#*:}'"},'
+                done
+                result="${result%,}]}" ;;
+            *session/load*)
+                key=$(printf '%s' "$line" | sed -E 's/.*"sessionId":"([^"]+)".*/\1/')
+                echo "load $key" >> log
+                if test "$key" = b && test -f fail; then
+                    echo '{"jsonrpc":"2.0","id":'"$id"',"error":{"code":-32603,"message":"offline"}}'
+                    continue
+                fi
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"'"$key"'","update":{"sessionUpdate":"user_message_chunk","content":{"text":"first"}}}}'
+                if test "$key" = b && test -f changed; then
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"b","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"updated"}}}}'
+                fi
+                result='{"sessionId":"'"$key"'","models":{"currentModelId":"cached-model"}}' ;;
+            *) echo unexpected >> log; exit 1 ;;
+            esac
+            echo '{"jsonrpc":"2.0","id":'"$id"',"result":'"$result"'}'
+        done
+        """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        func events() throws -> [String] {
+            try String(contentsOf: root.appendingPathComponent("log"), encoding: .utf8)
+                .split(separator: "\n").map(String.init)
+        }
+        let store = WorkbenchStore.openWorkspace(at: db, legacy: nil)
+        let engine = RustCoreEngineClient(store: store, executable: executable)
+        await engine.start(autoSync: true)
+        try #require(store.historyError == nil && store.launchStatus == nil)
+        let initial = try events()
+        #expect(initial == ["init", "init", "load a", "init", "load b", "init", "load c"])
+        let chat = try #require(store.chats.first { $0.native?.sessionId == "b" })
+        #expect(chat.model == "cached-model" && chat.syncedAt == "3")
+        store.current = chat
+        chat.draft = "unsent"
+        store.beginRenamingChat(chat)
+        store.renamingChatDraft = "mine"
+        store.commitRenamingChat()
+        await engine.sync(chat)
+        await engine.synchronizeRecent()
+        #expect(try events() == initial)
+        engine.shutdown()
+
+        let restored = WorkbenchStore.openWorkspace(at: db, legacy: nil)
+        let second = RustCoreEngineClient(store: restored, executable: executable)
+        defer { second.shutdown() }
+        await second.start(autoSync: true)
+        #expect(try events() == initial + ["init"])
+        let current = restored.current
+        #expect(current.id == chat.id && current.draft == "unsent" && current.title == "mine")
+        try Data().write(to: root.appendingPathComponent("changed"))
+        try Data().write(to: root.appendingPathComponent("fail"))
+        await second.synchronizeRecent()
+        #expect(current.syncError != nil && current.syncedAt == "3")
+        try FileManager.default.removeItem(at: root.appendingPathComponent("fail"))
+        await second.synchronizeRecent()
+        await second.synchronizeRecent()
+        #expect(current.syncError == nil && current.syncedAt == "5")
+        #expect(current.blocks == [.prompt("first", []), .prose("updated")])
+        #expect(current.draft == "unsent" && current.title == "mine")
+        #expect(try events() == initial + ["init", "init", "load b", "init", "load b"])
+    }
+
+    @Test func unavailableCLIEndsLaunchAndPreservesDraft() async {
+        let store = WorkbenchStore(chats: [])
+        store.current.draft = "local"
+        let engine = RustCoreEngineClient(store: store, executable: URL(fileURLWithPath: "/missing/agy"))
+        defer { engine.shutdown() }
+        await engine.start(autoSync: true)
+        #expect(store.historyError != nil && store.launchStatus == nil)
+        #expect(store.current.draft == "local" && !store.current.syncing)
+    }
+}

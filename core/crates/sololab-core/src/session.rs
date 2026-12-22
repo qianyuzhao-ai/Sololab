@@ -559,25 +559,77 @@ impl Turn {
     }
 }
 
-pub async fn list(program: &Path) -> Result<Vec<HistoryEntry>> {
-    let mut link = Link::spawn(program, &std::env::temp_dir())?;
-    let result = async {
-        link.handshake().await?;
-        link.entries(None).await
-    }
-    .await;
-    link.io.close().await;
-    result
+// A warm, read-only ACP connection handles discovery. It never owns a prompt
+// or a loaded session, so switching projects cannot leak a working directory.
+#[derive(Default)]
+pub(super) struct Catalog {
+    link: tokio::sync::Mutex<Option<Link>>,
+    stopped: tokio::sync::watch::Sender<bool>,
 }
-pub async fn read(program: &Path, native: &NativeSession) -> Result<Vec<Output>> {
+
+impl Catalog {
+    pub async fn fetch(&self, program: &Path, list: bool) -> Result<Vec<HistoryEntry>> {
+        let mut stopped = self.stopped.subscribe();
+        let mut slot = self.link.lock().await;
+        if *stopped.borrow() {
+            return Err("引擎已关闭".into());
+        }
+        let reuse = slot.is_some();
+        for attempt in 0..=1 {
+            let fresh = slot.is_none();
+            let mut client = match slot.take() {
+                Some(link) => link,
+                None => Link::spawn(program, &std::env::temp_dir())?,
+            };
+            let request = async {
+                if fresh {
+                    client.handshake().await?;
+                }
+                if list {
+                    client.entries(None).await
+                } else {
+                    Ok(Vec::new())
+                }
+            };
+            let result = tokio::select! {
+                _ = stopped.changed() => Err("引擎已关闭".into()),
+                reply = timeout(Duration::from_secs(15), request) =>
+                    reply.unwrap_or_else(|_| Err("连接 CLI 或读取列表超时".into())),
+            };
+            if result.is_ok() {
+                *slot = Some(client);
+                return result;
+            }
+            client.io.close().await;
+            // Retry a stale connection once, only for read-only discovery.
+            if !reuse || attempt != 0 || *stopped.borrow() {
+                return result;
+            }
+        }
+        unreachable!()
+    }
+
+    pub async fn shutdown(&self) {
+        self.stopped.send_replace(true);
+        if let Some(link) = self.link.lock().await.take() {
+            link.io.close().await;
+        }
+    }
+}
+
+pub async fn read(program: &Path, native: &NativeSession) -> Result<history::HistoryReplay> {
     let cwd = Path::new(&native.cwd);
     if !cwd.is_absolute() || !cwd.is_dir() {
         return Err("原工作目录不可访问。".into());
     }
     let mut link = Link::spawn(program, cwd)?;
-    let result = link.initialize(cwd, &Shared::default(), Some(native)).await;
+    let state = Shared::default();
+    let result = link.initialize(cwd, &state, Some(native)).await;
     link.io.close().await;
-    result
+    Ok(history::HistoryReplay {
+        blocks: result?,
+        model: state.lock().unwrap().view.model.take(),
+    })
 }
 
 #[cfg(test)]

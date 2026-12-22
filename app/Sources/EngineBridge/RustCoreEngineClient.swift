@@ -6,6 +6,9 @@ import SololabCore
     private let core: Engine
     private weak var store: WorkbenchStore?
     private var observers: [UUID: Task<Void, Never>] = [:]
+    private var versions: [String: HistoryEntry] = [:]
+    private var synchronizing = false
+    private var closed = false
     private var decisions: [UUID: UInt64] = [:]
 
     init(store: WorkbenchStore, executable: URL? = nil) {
@@ -39,6 +42,8 @@ import SololabCore
         var start = chat.blocks.count
         let prompt = Block.prompt(text, files.map { URL(fileURLWithPath: $0).lastPathComponent })
         chat.origin = .active
+        chat.syncedAt = nil
+        if let native = chat.native { versions[native.sessionId] = nil }
         chat.pendingInput = (text, files)
         chat.blocks.append(prompt)
         chat.draft = ""
@@ -101,46 +106,103 @@ import SololabCore
         try await Task.detached { [core] in try core.listHistory() }.value
     }
 
-    private func read(_ native: NativeSession, local: [SololabCore.Output]) async throws -> [Block] {
-        let output = try await Task.detached { [core] in
-            try reconcileHistory(local: local, remote: core.readHistory(native: native))
+    private func read(_ native: NativeSession, local: [SololabCore.Output]) async throws -> ([Block], String?) {
+        let replay = try await Task.detached { [core] in
+            let remote = try core.readHistory(native: native)
+            return try (reconcileHistory(local: local, remote: remote.blocks), remote.model)
         }.value
         try Task.checkCancellation()
-        return output.map(Block.init)
+        return (replay.0.map(Block.init), replay.1)
     }
 
     func sync(_ chat: Conversation) async {
-        guard let native = chat.native, !chat.running, !chat.syncing else { return }
+        guard !closed, let native = chat.native, !chat.running, !chat.syncing else { return }
+        let item = versions[native.sessionId]
+        let version = item?.native == native ? item?.updatedAt : nil
+        if let version, !version.isEmpty, version == chat.syncedAt,
+           chat.origin != .interrupted, chat.syncError == nil { return }
+
         chat.syncing = true
         defer { chat.syncing = false }
         do {
-            let blocks = try await read(native, local: chat.blocks.compactMap(\.stored))
-            if chat.blocks != blocks { chat.blocks = blocks }
+            let (blocks, model) = try await read(native, local: chat.blocks.compactMap(\.stored))
+            guard !closed, chat.native == native, !chat.running else { return }
+            let modelChanged = model != nil && chat.model != model
+            if let model, modelChanged { chat.model = model }
+            let changed = chat.blocks != blocks
+            if changed { chat.blocks = blocks }
+            let checkpoint = version?.isEmpty == false ? version : nil
+            let shouldSave = changed || modelChanged || chat.syncedAt != checkpoint || chat.origin == .interrupted
+            chat.syncedAt = checkpoint
             chat.origin = .active
             chat.syncError = nil
-            store?.persist(chat)
+            if shouldSave { store?.persist(chat) }
         } catch is CancellationError {
         } catch {
             chat.syncError = "同步失败，已保留本地记录。\(error)"
         }
     }
 
-    func refreshSidebar() async {
-        guard let store, !store.refreshingHistory else { return }
-        store.refreshingHistory = true
-        defer { store.refreshingHistory = false }
+    func start(autoSync: Bool) async {
+        guard let store, !closed, store.launchStatus != nil else { return }
+        defer { store.launchStatus = nil }
         do {
-            let entries = try await history()
-            try Task.checkCancellation()
-            try store.mergeHistory(entries)
-            store.historyError = nil
-        } catch is CancellationError {
+            try await Task.detached { [core] in try core.prepareCli() }.value
+            guard !closed else { return }
+            if autoSync {
+                store.launchStatus = "正在同步最近会话"
+                await synchronizeRecent()
+            }
         } catch {
             store.historyError = String(describing: error)
         }
     }
 
+    // Give the selected chat priority. Limit speculative loads to the three
+    // newest entries, even if the rest of the catalog has never been opened.
+    func synchronizeRecent() async {
+        guard let store, !closed, !synchronizing else { return }
+        synchronizing = true
+        defer { synchronizing = false }
+        let entries = await refreshSidebar()
+        guard !closed, !Task.isCancelled, store.historyError == nil else { return }
+        let selected = store.current
+        await sync(selected)
+        let chats = Dictionary(store.chats.compactMap { chat in
+            chat.native.map { ($0.sessionId, chat) }
+        }, uniquingKeysWith: { first, _ in first })
+        for entry in entries.prefix(3) {
+            guard !closed, !Task.isCancelled else { break }
+            guard let chat = chats[entry.native.sessionId], chat !== selected, chat.native == entry.native,
+                  store.chats.contains(where: { $0 === chat }),
+                  !entry.updatedAt.isEmpty || chat.blocks.isEmpty else { continue }
+            await sync(chat)
+        }
+    }
+
+    @discardableResult
+    func refreshSidebar() async -> [HistoryEntry] {
+        guard let store, !closed, !store.refreshingHistory else { return [] }
+        store.refreshingHistory = true
+        defer { store.refreshingHistory = false }
+        do {
+            let entries = try await history()
+            try Task.checkCancellation()
+            guard !closed else { return [] }
+            try store.mergeHistory(entries)
+            versions = Dictionary(entries.map { ($0.native.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
+            store.historyError = nil
+            return entries
+        } catch is CancellationError {
+        } catch {
+            versions.removeAll()
+            store.historyError = String(describing: error)
+        }
+        return []
+    }
+
     func shutdown() {
+        closed = true
         if let store {
             for chat in store.chats where chat.running || chat === store.current { store.persist(chat) }
         }

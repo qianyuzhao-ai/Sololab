@@ -88,6 +88,7 @@ struct Session {
 pub struct Engine {
     sessions: Mutex<HashMap<String, Session>>,
     closing: Mutex<Vec<JoinHandle<()>>>,
+    catalog: session::Catalog,
     runtime: Runtime,
     executable: Option<PathBuf>,
 }
@@ -99,6 +100,7 @@ impl Engine {
         Self {
             sessions: Mutex::default(),
             closing: Mutex::default(),
+            catalog: session::Catalog::default(),
             runtime: tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
                 .enable_all()
@@ -222,6 +224,7 @@ impl Engine {
             jobs.push(s.worker);
         }
         self.runtime.block_on(async {
+            self.catalog.shutdown().await;
             for job in jobs {
                 let _ = job.await;
             }

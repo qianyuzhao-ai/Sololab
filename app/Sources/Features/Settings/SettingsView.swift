@@ -133,7 +133,7 @@ struct SettingsView: View {
 
                 rowDivider
 
-                SettingRow("自动刷新侧栏会话", subtitle: "启动应用或回到前台时通过 ACP 刷新终端历史列表") {
+                SettingRow("自动同步最近会话", subtitle: "启动和回到前台时通过 ACP 检查列表，优先更新当前会话和最近 3 条会话") {
                     Toggle("", isOn: $settings.autoRefreshHistory)
                         .labelsHidden()
                 }

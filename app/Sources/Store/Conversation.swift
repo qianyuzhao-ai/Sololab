@@ -80,6 +80,8 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable, Codable {
     var running = false
     var native: NativeSession?
     var pendingInput: (text: String, files: [String])?
+    var syncedAt: String?
+    var sourceTitle: String?
     var syncing = false
     var syncError: String?
 

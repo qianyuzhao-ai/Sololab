@@ -80,7 +80,7 @@ struct ConversationView: View {
                             Text(error).font(DS.Typography.control).foregroundStyle(DS.Color.contentSecondary)
                         }
                         Composer(chat: chat, engine: engine, selectAgent: selectAgent, sendShortcut: sendShortcut)
-                            .disabled(chat.syncing)
+                            .disabled(chat.syncing && chat.blocks.isEmpty)
                     }
                     .frame(maxWidth: DS.Size.readingMaxWidth)
                     .padding(.horizontal, DS.Space.xxxl)
