@@ -71,12 +71,12 @@ struct UsageReportTests {
         #expect(today.total.calls == 1)
     }
 
-    @Test func groupingPreservesUnknownValuesAndIgnoresReportedCosts() throws {
+    @Test func groupingPreservesUnknownValuesAndUsesReportedUSD() throws {
         let samples = [sample(.codex), sample(.codex, model: "other", reported: false), sample(.agy, currency: "EUR")]
         let report = UsageReport(samples, period: .month, agents: [.codex, .agy], now: now)
         #expect(report.total.calls == 3 && report.total.reported == 2)
         #expect(report.total.average == 100 && report.total[.total] == 200)
-        #expect(report.total.estimatedUSD == nil && report.total.pricedCalls == 0)
+        #expect(report.total.estimatedUSD == 0.5 && report.total.billedCalls == 1)
         #expect(report.total.partial(.cached) && report.total.ratio(.cached) == nil)
         #expect(report.count(.model) == 3 && report.count(.agent) == 2)
         let results = report.rows(.model, query: "TEST")
@@ -130,8 +130,8 @@ struct UsageReportTests {
 
     @Test func estimatesAreFilteredAndSummedBeforeRounding() {
         let codex = sample(.codex, model: "gpt-6.3-astra", currency: "EUR")
-        let agy = sample(.agy, model: "gemini-4-neon-high")
-        let unknown = sample(.agy, model: "unlisted")
+        let agy = sample(.agy, model: "gemini-4-neon-high", currency: "EUR")
+        let unknown = sample(.agy, model: "unlisted", currency: "EUR")
         let missing = sample(.codex, model: "gpt-6.3-astra", reported: false)
         let samples = [codex, agy, unknown, missing]
         let report = UsageReport(samples, period: .month, agents: [.codex, .agy], now: now)

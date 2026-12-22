@@ -41,12 +41,15 @@ extension WorkbenchStore {
 struct UsageSample: Equatable {
     let agent: Agent
     let turn: TurnUsage
+    var cacheWrite: UInt64?
+    var session: String?
     var date: Date { Date(timeIntervalSince1970: turn.completedAt) }
 }
 
 struct UsageTotals {
     private(set) var calls = 0
     private(set) var pricedCalls = 0
+    private(set) var billedCalls = 0
     private var costUSD: Decimal = 0
     var estimatedUSD: Decimal? { pricedCalls > 0 ? costUSD : nil }
     private var sums: [UsageColumn: Double] = [:]
@@ -77,7 +80,11 @@ struct UsageTotals {
         accumulate(.output, turn.output)
         accumulate(.thought, turn.thought)
         accumulate(.total, turn.total)
-        if let estimate {
+        if let cost = turn.cost, cost.currency.uppercased() == "USD", cost.amount.isFinite, cost.amount >= 0 {
+            costUSD += Decimal(cost.amount)
+            pricedCalls += 1
+            billedCalls += 1
+        } else if let estimate {
             costUSD += estimate
             pricedCalls += 1
         }
@@ -95,6 +102,7 @@ struct UsageTotals {
         counts.merge(other.counts, uniquingKeysWith: +)
         costUSD += other.costUSD
         pricedCalls += other.pricedCalls
+        billedCalls += other.billedCalls
     }
 }
 
@@ -147,12 +155,15 @@ struct UsageReport {
         var first = today
         var buckets: [Date: Double] = [:]
         let unit: Calendar.Component = period == .today ? .hour : .day
+        var rates: [String: ModelPrice?] = [:]
         for sample in samples where agents.contains(sample.agent) && sample.date <= now {
             let inPeriod = period == .all || sample.date >= cutoff
             guard inPeriod || sample.date >= (activityStart ?? cutoff) else { continue }
             let turn = sample.turn
             let day = calendar.startOfDay(for: sample.date)
-            let estimate = inPeriod ? ModelPrice.lookup(turn.model)?.estimateUSD(for: turn) : nil
+            let model = turn.model ?? "未知模型"
+            if rates[model] == nil { rates.updateValue(ModelPrice.lookup(model), forKey: model) }
+            let estimate = inPeriod ? (rates[model] ?? nil)?.estimateUSD(for: turn, writes: sample.cacheWrite ?? 0) : nil
             daily[day, default: UsageTotals()].add(turn, estimate: estimate)
             guard inPeriod else { continue }
             first = min(first, day)
