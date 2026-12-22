@@ -31,17 +31,69 @@ enum UsageColumn: String, CaseIterable {
 }
 
 extension WorkbenchStore {
-    func refreshUsage() async {
+    func openUsageDatabase(at url: URL) {
+        usageDatabaseURL = url
+        do {
+            let db = try UsageDatabase(url: url)
+            var existing = snapshotSamples
+            let active = Set(chats.map { $0.id.uuidString })
+            for item in archivedLocalChats where !active.contains(item.chat.id) {
+                let record = item.chat
+                existing += record.usage.map {
+                    UsageSample(agent: Agent(provider: record.provider), turn: $0, session: record.id)
+                }
+            }
+            try db.save(existing, source: .snapshot)
+            savedUsage = Dictionary(grouping: try db.load(.snapshot)) { $0.session! }
+            usageDatabase = db
+        } catch {
+            storageError = "无法初始化用量数据库，请保留原始记录。\(error.localizedDescription)"
+        }
+    }
+
+    func saveUsage(_ chat: Conversation) {
+        let id = chat.id.uuidString
+        guard let usageDatabase, chat.usage.count > (savedUsage[id]?.count ?? 0) else { return }
+        let offset = savedUsage[id]?.count ?? 0
+        let samples = chat.usage.dropFirst(offset).map { UsageSample(agent: chat.agent, turn: $0, session: id) }
+        do {
+            try usageDatabase.save(samples, source: .snapshot, firstIndex: offset)
+            savedUsage[id, default: []] += samples
+        } catch {
+            usageSaved = false
+            storageError = "无法保存用量，请保留原始记录。\(error.localizedDescription)"
+        }
+    }
+
+    func refreshUsage(home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                      environment: [String: String] = ProcessInfo.processInfo.environment) async {
         guard !scanningUsage else { return }
         scanningUsage = true
-        usageHistory = await usageScanner.scan()
-        scanningUsage = false
+        usageSaved = false
+        defer { scanningUsage = false }
+        do {
+            if let usageDatabaseURL, usageDatabase == nil { openUsageDatabase(at: usageDatabaseURL) }
+            for chat in chats { saveUsage(chat) }
+            usageHistory = try await usageScanner.refresh(database: usageDatabaseURL, home: home, environment: environment)
+            usageSaved = usageDatabase != nil && chats.allSatisfy {
+                $0.usage.count <= (savedUsage[$0.id.uuidString]?.count ?? 0)
+            }
+        } catch {
+            storageError = "无法更新用量数据库，请保留原始记录。\(error.localizedDescription)"
+        }
     }
 
     var snapshotSamples: [UsageSample] {
-        chats.flatMap { chat in
-            chat.usage.map { UsageSample(agent: chat.agent, turn: $0, session: chat.native?.sessionId ?? chat.id.uuidString) }
+        var retained = savedUsage
+        var samples: [UsageSample] = []
+        for chat in chats {
+            let id = chat.id.uuidString
+            let saved = retained.removeValue(forKey: id) ?? []
+            samples += saved
+            samples += chat.usage.dropFirst(saved.count).map { UsageSample(agent: chat.agent, turn: $0, session: id) }
         }
+        for id in retained.keys.sorted() { samples += retained[id] ?? [] }
+        return samples
     }
 
     var usageSamples: [UsageSample] { usageHistory.merging(snapshotSamples) }

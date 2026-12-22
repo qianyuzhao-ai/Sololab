@@ -19,7 +19,12 @@ struct UsageSettings: View {
                     .font(DS.Typography.caption)
                     .foregroundStyle(DS.Color.contentSecondary)
             }
-            Text("扫描 Codex、Antigravity 和 Pi 从 280 天前至今的本机日志，按模型调用计数。同一 CLI 当天没有日志用量时按本机 ACP 轮次计数。Grok 仅含本机 ACP 记录。费用优先使用上报美元金额，其余按内置单价估算。— 表示数据不足，* 表示仅含部分记录。")
+            if !store.scanningUsage {
+                Text(store.usageSaved ? "已将读取到的用量保存至本机 SQLite。删除原始日志后，已保存的统计仍会保留。" : "用量尚未确认保存，请先保留原始记录。")
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Color.contentSecondary)
+            }
+            Text("每次刷新导入 Codex、Antigravity 和 Pi 从 280 天前至今的本机日志，按模型调用计数。同一 CLI 当天没有日志用量时按本机 ACP 轮次计数。Grok 仅含本机 ACP 记录。费用优先使用上报美元金额，其余按内置单价估算。— 表示数据不足，* 表示仅含部分记录。")
                 .font(DS.Typography.caption)
                 .foregroundStyle(DS.Color.contentSecondary)
                 .fixedSize(horizontal: false, vertical: true)

@@ -203,6 +203,16 @@ actor UsageScanner {
     }
     private var cache: [URL: Entry] = [:]
 
+    func refresh(database: URL?, home: URL, environment: [String: String]) throws -> UsageHistory {
+        var history = scan(home: home, environment: environment)
+        if let database {
+            let db = try UsageDatabase(url: database)
+            try db.save(history.samples, source: .log)
+            history.samples = try db.load(.log)
+        }
+        return history
+    }
+
     func scan(home: URL = FileManager.default.homeDirectoryForCurrentUser,
               environment: [String: String] = ProcessInfo.processInfo.environment,
               now: Date = .now) -> UsageHistory {

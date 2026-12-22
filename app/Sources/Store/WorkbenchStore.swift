@@ -17,8 +17,12 @@ import SololabCore
         }
     }
     let usageScanner = UsageScanner()
+    var usageDatabaseURL: URL?
+    var usageDatabase: UsageDatabase?
+    var savedUsage: [String: [UsageSample]] = [:]
     var usageHistory = UsageHistory()
     var scanningUsage = false
+    var usageSaved = false
     var query = ""
     var launch: LaunchProgress? = LaunchProgress()
     var launchStatus: LaunchStage? { launch?.stage }
@@ -67,7 +71,9 @@ import SololabCore
                 legacyProjects: legacy?.data(forKey: "workspace.projects.v1"),
                 legacySidebar: legacy?.data(forKey: "sidebarLayout.v2")
             )
-            return WorkbenchStore(chats: [], database: database, unreadDefaults: unreadDefaults)
+            let store = WorkbenchStore(chats: [], database: database, unreadDefaults: unreadDefaults)
+            store.openUsageDatabase(at: url.appendingPathExtension("usage.sqlite"))
+            return store
         } catch {
             let store = WorkbenchStore(chats: [], unreadDefaults: unreadDefaults)
             store.storageError = "无法打开工作区。本次更改不会保存。\n\(error)"
@@ -227,6 +233,7 @@ import SololabCore
     }
 
     func persist(_ chat: Conversation) {
+        saveUsage(chat)
         guard let database, chats.contains(where: { $0 === chat }), let record = chatRecord(for: chat) else { return }
         do {
             if chat.native == nil && chat.blocks.isEmpty && chat.draft.isEmpty && chat.files.isEmpty {
@@ -296,6 +303,7 @@ import SololabCore
     }
 
     private func forget(_ chat: Conversation) {
+        saveUsage(chat)
         if let native = chat.native { hiddenSessions[chat.agent, default: []].insert(native.sessionId) }
         onRemoveChat?(chat.id)
         let now = Date().timeIntervalSince1970
