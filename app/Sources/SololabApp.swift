@@ -4,9 +4,18 @@ import SwiftUI
     @State private var store = Samples.store()
     private let engine = PreviewMockEngine()
 
+    init() {
+        // SwiftPM launches a bare executable without the app bundle's activation policy.
+        if Bundle.main.bundleIdentifier == nil {
+            NSApplication.shared.setActivationPolicy(.regular)
+        }
+    }
+
     var body: some Scene {
         Window("Sololab", id: "workbench") {
             Workbench(store: store, engine: engine)
+                .windowFullScreenBehavior(.enabled)
+                .windowToolbarFullScreenVisibility(.onHover)
                 // Keep the native title bar at unified height while Workbench draws its controls.
                 .toolbar {
                     ToolbarSpacer(.flexible, placement: .principal)

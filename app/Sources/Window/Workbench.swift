@@ -6,14 +6,19 @@ struct Workbench: View {
     @State private var theme: ColorScheme?
     let store: WorkbenchStore
     let engine: any CoreEngineClient
+    @State private var isFullScreen = false
     @State private var sidebar = true
     @State private var sidebarWidth: CGFloat = DS.Size.sidebarWidth
     @State private var dragStartWidth: CGFloat?
     @State private var lab = false
     private var current: Conversation { store.current }
 
+    private var toolbarInset: CGFloat {
+        isFullScreen ? DS.Space.xl : DS.Size.trafficLightInset + DS.Space.md
+    }
+
     private var compactToolbarWidth: CGFloat {
-        DS.Size.trafficLightInset + DS.Space.md + DS.Size.controlSm * 2 + DS.Space.xs + DS.Space.md
+        toolbarInset + DS.Size.controlSm * 2 + DS.Space.xs + DS.Space.md
     }
 
     var body: some View {
@@ -87,7 +92,7 @@ struct Workbench: View {
         }
         .overlay(alignment: .topLeading) {
             SidebarToolbar(store: store, onToggleSidebar: toggleSidebar)
-                .padding(.leading, DS.Size.trafficLightInset + DS.Space.md)
+                .padding(.leading, toolbarInset)
                 .frame(width: sidebar ? sidebarWidth : compactToolbarWidth)
                 .padding(.top, DS.Space.md)
         }
@@ -107,6 +112,12 @@ struct Workbench: View {
             .opacity(0)
             .accessibilityHidden(true)
         )
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in
+            isFullScreen = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { _ in
+            isFullScreen = false
+        }
         .preferredColorScheme(theme)
         .sheet(isPresented: $lab) { DesignLab() }
     }
