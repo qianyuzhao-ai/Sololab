@@ -37,6 +37,11 @@ private struct SessionReader {
     var session: String
     var model: String?
     var previous: UInt64?
+    var effort: String?
+    var speed: String?
+    var start: Date?
+    var pending = UsageActivity()
+    var completion: UsageActivity?
     var incomplete = false
 
     mutating func parse(_ data: Data) -> UsageSample? {
@@ -44,6 +49,8 @@ private struct SessionReader {
             incomplete = true
             return nil
         }
+        var activity = UsageActivity()
+        var window: UInt64?
         let usage: JSON
         let date: Date
         switch agent {
@@ -55,8 +62,14 @@ private struct SessionReader {
                 return nil
             case "turn_context":
                 model = payload["model"] as? String
+                effort = payload["effort"] as? String
+                speed = payload["service_tier"] as? String
                 return nil
             default: break
+            }
+            if payload["type"] as? String == "task_complete" {
+                completion = UsageActivity(turns: 1, seconds: payload.countValue("duration_ms").map { Double($0) / 1000 })
+                return nil
             }
             guard payload["type"] as? String == "token_count",
                   let info = payload["info"] as? JSON,
@@ -64,13 +77,24 @@ private struct SessionReader {
                   let total = cumulative.countValue("total_tokens", "totalTokens", "total"),
                   total != previous, let last = info["last_token_usage"] as? JSON,
                   let at = Self.timestamp(line["timestamp"]) else { return nil }
+            window = info.countValue("model_context_window")
             previous = total
             usage = last
             date = at
         case .agy:
+            if line["type"] as? String == "USER_INPUT" {
+                start = Self.timestamp(line["created_at"])
+                return nil
+            }
             guard line["type"] as? String == "PLANNER_RESPONSE",
                   let at = Self.timestamp(line["created_at"]) else { return nil }
             date = at
+            if let begin = start {
+                activity.turns = 1
+                activity.users = 1
+                if at >= begin { activity.seconds = at.timeIntervalSince(begin) }
+                start = nil
+            }
             model = line["model"] as? String
             usage = line
         case .pi:
@@ -78,12 +102,25 @@ private struct SessionReader {
                 session = line["id"] as? String ?? session
                 return nil
             }
-            guard let message = line["message"] as? JSON,
-                  message["role"] as? String == "assistant",
+            guard let message = line["message"] as? JSON else { return nil }
+            if message["role"] as? String == "user" {
+                pending.users += 1
+                pending.turns += 1
+                return nil
+            }
+            if message["role"] as? String == "toolResult" {
+                pending.results += 1
+                return nil
+            }
+            guard message["role"] as? String == "assistant",
                   let at = message.countValue("timestamp"),
                   let counts = message["usage"] as? JSON else { return nil }
             date = Date(timeIntervalSince1970: Double(at) / 1000)
             model = message["model"] as? String
+            activity = pending
+            pending = UsageActivity()
+            activity.assistants = 1
+            activity.tools = (message["content"] as? [JSON])?.count { $0["type"] as? String == "toolCall" } ?? 0
             usage = counts
         case .grok: return nil
         }
@@ -111,7 +148,9 @@ private struct SessionReader {
         }
         let turn = TurnUsage(completedAt: date.timeIntervalSince1970, model: model == "" ? nil : model,
                              input: input, cachedRead: read, output: output, thought: thought, total: tokens, cost: cost)
-        return UsageSample(agent: agent, turn: turn, cacheWrite: write, session: session, cumulative: previous)
+        return UsageSample(agent: agent, turn: turn, cacheWrite: write, session: session,
+                           cumulative: previous, activity: activity, effort: effort, speed: speed,
+                           context: agent == .agy ? nil : tokens, window: window)
     }
 
     static func timestamp(_ value: Any?) -> Date? {
@@ -134,11 +173,20 @@ private struct SessionReader {
             let length = getline(&buffer, &size, file)
             guard length > 0, let buffer else { break }
             if agent == .codex && strstr(buffer, "\"token_count\"") == nil
-                && strstr(buffer, "\"turn_context\"") == nil && strstr(buffer, "\"session_meta\"") == nil { continue }
-            if agent == .agy && strstr(buffer, "\"PLANNER_RESPONSE\"") == nil { continue }
+                && strstr(buffer, "\"turn_context\"") == nil && strstr(buffer, "\"session_meta\"") == nil
+                && strstr(buffer, "\"task_complete\"") == nil { continue }
+            if agent == .agy && strstr(buffer, "\"PLANNER_RESPONSE\"") == nil
+                && strstr(buffer, "\"USER_INPUT\"") == nil { continue }
             if let sample = autoreleasepool(invoking: {
                 parse(Data(bytesNoCopy: buffer, count: length, deallocator: .none))
             }) { samples.append(sample) }
+            if let completion {
+                // Attribute completion to the final model call without inventing another call.
+                if !samples.isEmpty, samples[samples.count - 1].activity.turns == 0 {
+                    samples[samples.count - 1].activity = completion
+                }
+                self.completion = nil
+            }
         }
         if ferror(file) != 0 { incomplete = true }
         return samples

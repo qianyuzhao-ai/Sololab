@@ -40,24 +40,49 @@ extension WorkbenchStore {
 
     var snapshotSamples: [UsageSample] {
         chats.flatMap { chat in
-            chat.usage.map { UsageSample(agent: chat.agent, turn: $0) }
+            chat.usage.map { UsageSample(agent: chat.agent, turn: $0, session: chat.native?.sessionId ?? chat.id.uuidString) }
         }
     }
 
     var usageSamples: [UsageSample] { usageHistory.merging(snapshotSamples) }
 }
 
-struct UsageSample: Equatable {
+struct UsageActivity: Equatable, Sendable {
+    var turns = 0
+    var users = 0
+    var assistants = 0
+    var results = 0
+    var tools = 0
+    var seconds: Double?
+
+    mutating func merge(_ other: Self) {
+        turns += other.turns
+        users += other.users
+        assistants += other.assistants
+        results += other.results
+        tools += other.tools
+        if let duration = other.seconds { seconds = (seconds ?? 0) + duration }
+    }
+}
+
+struct UsageSample: Equatable, Sendable {
     let agent: Agent
     let turn: TurnUsage
     var cacheWrite: UInt64?
     var session: String?
     var cumulative: UInt64?
+    var activity = UsageActivity(turns: 1)
+    var effort: String?
+    var speed: String?
+    var context: UInt64?
+    var window: UInt64?
     var date: Date { Date(timeIntervalSince1970: turn.completedAt) }
 }
 
 struct UsageTotals {
     private(set) var calls = 0
+    private(set) var activity = UsageActivity()
+    private(set) var cacheWrites: Double?
     private(set) var pricedCalls = 0
     private(set) var billedCalls = 0
     private var costUSD: Decimal = 0
@@ -83,7 +108,10 @@ struct UsageTotals {
         return value / divisor
     }
 
-    mutating func add(_ turn: TurnUsage, estimate: Decimal?) {
+    mutating func add(_ sample: UsageSample, estimate: Decimal?) {
+        let turn = sample.turn
+        activity.merge(sample.activity)
+        if let writes = sample.cacheWrite { cacheWrites = (cacheWrites ?? 0) + Double(writes) }
         calls += 1
         accumulate(.input, turn.input)
         accumulate(.cached, turn.cachedRead)
@@ -107,6 +135,8 @@ struct UsageTotals {
     }
 
     mutating func merge(_ other: Self) {
+        activity.merge(other.activity)
+        if let writes = other.cacheWrites { cacheWrites = (cacheWrites ?? 0) + writes }
         calls += other.calls
         sums.merge(other.sums, uniquingKeysWith: +)
         counts.merge(other.counts, uniquingKeysWith: +)
@@ -143,6 +173,15 @@ struct UsageRow: Identifiable {
 }
 
 struct UsageReport {
+    struct SessionKey: Hashable {
+        let agent: Agent
+        let session: String
+        let day: Date
+        let model: String
+    }
+
+    private(set) var sessions: [SessionKey: UsageTotals] = [:]
+
     struct Bucket: Identifiable {
         let id: Date
         let lastDay: Date
@@ -174,12 +213,16 @@ struct UsageReport {
             let model = turn.model ?? "未知模型"
             if rates[model] == nil { rates.updateValue(ModelPrice.lookup(model), forKey: model) }
             let estimate = inPeriod ? (rates[model] ?? nil)?.estimateUSD(for: turn, writes: sample.cacheWrite ?? 0) : nil
-            daily[day, default: UsageTotals()].add(turn, estimate: estimate)
+            daily[day, default: UsageTotals()].add(sample, estimate: estimate)
             guard inPeriod else { continue }
             first = min(first, day)
-            total.add(turn, estimate: estimate)
-            groups[.model, default: [:]][.model(sample.agent, turn.model ?? "未知模型"), default: UsageTotals()].add(turn, estimate: estimate)
-            groups[.agent, default: [:]][.agent(sample.agent), default: UsageTotals()].add(turn, estimate: estimate)
+            total.add(sample, estimate: estimate)
+            if let session = sample.session {
+                let key = SessionKey(agent: sample.agent, session: session, day: day, model: model)
+                sessions[key, default: UsageTotals()].add(sample, estimate: estimate)
+            }
+            groups[.model, default: [:]][.model(sample.agent, turn.model ?? "未知模型"), default: UsageTotals()].add(sample, estimate: estimate)
+            groups[.agent, default: [:]][.agent(sample.agent), default: UsageTotals()].add(sample, estimate: estimate)
             if let tokens = turn.total, let start = calendar.dateInterval(of: unit, for: sample.date)?.start {
                 buckets[start, default: 0] += Double(tokens)
             }
