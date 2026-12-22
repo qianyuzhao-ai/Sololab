@@ -43,6 +43,7 @@ struct PromptBlockView: View {
     @Environment(AppSettings.self) private var appSettings: AppSettings?
     let text: String
     let files: [String]
+    let localPaths: [String]
     @State private var hovered = false
     @State private var copied = false
     @State private var columnWidth: CGFloat = DS.Size.readingMaxWidth - DS.Space.xxxl * 2
@@ -77,7 +78,10 @@ struct PromptBlockView: View {
 
     private var bubbleBody: some View {
         VStack(alignment: .leading, spacing: DS.Space.md) {
-            if !files.isEmpty {
+            if !localPaths.isEmpty {
+                AttachmentPreviewStrip(files: localPaths)
+                    .padding(.trailing, text.isEmpty ? 0 : DS.Space.xxl)
+            } else if !files.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: DS.Space.sm) {
                         ForEach(files.indices, id: \.self) { index in
@@ -117,6 +121,8 @@ struct PromptBlockView: View {
             }
             .padding(DS.Space.xs)
             .opacity(!text.isEmpty && (hovered || copied) ? 1 : 0)
+            .allowsHitTesting(!text.isEmpty && (hovered || copied))
+            .accessibilityHidden(text.isEmpty)
         }
         .onHover { hovered = $0 }
     }
@@ -178,7 +184,7 @@ struct ConversationTurnView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.lg) {
             if let prompt = turn.prompt {
-                PromptBlockView(text: prompt.text, files: prompt.files)
+                PromptBlockView(text: prompt.text, files: prompt.files, localPaths: prompt.localPaths)
             }
 
             if turn.isWaitingFirstOutput {
@@ -250,8 +256,8 @@ struct BlockView: View {
 
     var body: some View {
         switch block {
-        case let .prompt(text, files):
-            PromptBlockView(text: text, files: files)
+        case let .prompt(text, files, localPaths):
+            PromptBlockView(text: text, files: files, localPaths: localPaths)
 
         case let .thought(text):
             ThoughtRowView(text: text, isLive: false)

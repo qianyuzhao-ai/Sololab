@@ -161,23 +161,19 @@ enum TurnRenderItem: Equatable, Identifiable, Sendable {
     }
 }
 
+struct TurnPrompt: Equatable, Sendable {
+    let text: String
+    let files: [String]
+    let localPaths: [String]
+}
+
 struct ConversationTurn: Equatable, Identifiable, Sendable {
     let id: String
-    let prompt: (text: String, files: [String])?
+    let prompt: TurnPrompt?
     let items: [TurnRenderItem]
     let isRunning: Bool
     let isWaitingFirstOutput: Bool
     let copyableReply: String?
-
-    static func == (lhs: ConversationTurn, rhs: ConversationTurn) -> Bool {
-        lhs.id == rhs.id
-            && lhs.prompt?.text == rhs.prompt?.text
-            && lhs.prompt?.files == rhs.prompt?.files
-            && lhs.items == rhs.items
-            && lhs.isRunning == rhs.isRunning
-            && lhs.isWaitingFirstOutput == rhs.isWaitingFirstOutput
-            && lhs.copyableReply == rhs.copyableReply
-    }
 }
 
 enum TurnGrouping {
@@ -185,14 +181,15 @@ enum TurnGrouping {
         guard !blocks.isEmpty else { return [] }
 
         struct RawTurn {
-            var prompt: (text: String, files: [String])?
+            var prompt: TurnPrompt?
             var responseBlocks: [Block] = []
         }
 
         var rawTurns: [RawTurn] = []
         for block in blocks {
-            if case let .prompt(text, files) = block {
-                rawTurns.append(RawTurn(prompt: (text, files)))
+            if case let .prompt(text, files, localPaths) = block {
+                let prompt = TurnPrompt(text: text, files: files, localPaths: localPaths)
+                rawTurns.append(RawTurn(prompt: prompt))
             } else {
                 if rawTurns.isEmpty {
                     rawTurns.append(RawTurn(prompt: nil))

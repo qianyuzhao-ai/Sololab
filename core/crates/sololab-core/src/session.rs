@@ -1621,6 +1621,7 @@ impl Turn {
                                 v.blocks.push(Output::Prompt {
                                     text: chunk,
                                     files: Vec::new(),
+                                    local_paths: Vec::new(),
                                 });
                             }
                             new_floor = Some(v.blocks.len());
@@ -1647,6 +1648,7 @@ impl Turn {
                             } else {
                                 v.blocks.push(Output::Prompt {
                                     text: String::new(),
+                                    local_paths: Vec::new(),
                                     files: if file_label.is_empty() {
                                         Vec::new()
                                     } else {
@@ -2719,7 +2721,7 @@ mod tests {
 
         assert!(matches!(
             &live.blocks[0],
-            Output::Prompt { text, files } if text == "你好，请看图" && files == &["diagram.png"]
+            Output::Prompt { text, files, local_paths } if local_paths.is_empty() && text == "你好，请看图" && files == &["diagram.png"]
         ));
         assert!(matches!(
             &live.blocks[1],

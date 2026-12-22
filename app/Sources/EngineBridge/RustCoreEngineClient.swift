@@ -136,7 +136,7 @@ import SololabCore
         }
         var start = chat.blocks.count
         let names = files.map { URL(fileURLWithPath: $0).lastPathComponent }
-        let prompt = Block.prompt(text, names)
+        let prompt = Block.prompt(text, names, localPaths: files)
         let suggestedTitle = String((text.isEmpty ? names.first ?? "新聊天" : text).prefix(32))
         chat.origin = .active
         chat.syncedAt = nil
@@ -410,8 +410,8 @@ import SololabCore
 extension Block {
     var stored: SololabCore.Output? {
         switch self {
-        case let .prompt(text, files):
-            .prompt(text: text, files: files)
+        case let .prompt(text, files, localPaths):
+            .prompt(text: text, files: files, localPaths: localPaths)
         case let .thought(text):
             .thought(text: text)
         case let .plan(snapshot):
@@ -459,8 +459,8 @@ extension Block {
 
     init(_ output: SololabCore.Output) {
         switch output {
-        case let .prompt(text, files):
-            self = .prompt(text, files)
+        case let .prompt(text, files, localPaths):
+            self = .prompt(text, files, localPaths: localPaths)
         case let .thought(text):
             self = .thought(text)
         case let .plan(planId, markdown, entries):

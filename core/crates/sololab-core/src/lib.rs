@@ -176,6 +176,10 @@ pub enum Output {
     Prompt {
         text: String,
         files: Vec<String>,
+        // Only the local composer supplies paths. ACP replay labels are display-only.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[uniffi(default = [])]
+        local_paths: Vec<String>,
     },
     Thought {
         text: String,

@@ -215,7 +215,7 @@ struct QuestionSummarySnapshot: Equatable, Sendable {
 }
 
 enum Block: Equatable, Sendable {
-    case prompt(String, [String])
+    case prompt(String, [String], localPaths: [String] = [])
     case thought(String)
     case plan(PlanSnapshot)
     case media(MediaPayload)

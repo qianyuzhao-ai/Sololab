@@ -289,10 +289,18 @@ mod tests {
         Output::Prompt {
             text: s.into(),
             files: vec![],
+            local_paths: vec![],
         }
     }
     fn reply(s: &str) -> Output {
         Output::Text { text: s.into() }
+    }
+
+    #[test]
+    fn legacy_prompt_labels_do_not_grant_local_preview_access() {
+        let legacy = r#"{"Prompt":{"text":"hi","files":["/tmp/picture.png"]}}"#;
+        let prompt: Output = serde_json::from_str(legacy).unwrap();
+        assert!(matches!(prompt, Output::Prompt { local_paths, .. } if local_paths.is_empty()));
     }
 
     #[test]

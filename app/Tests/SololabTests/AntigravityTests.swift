@@ -71,7 +71,7 @@ import Testing
         engine.answer("No", in: chat)
         try await waitUntil { !chat.running }
         #expect(chat.blocks == [
-            .prompt("read", ["context.txt"]),
+            .prompt("read", ["context.txt"], localPaths: [attachment.path]),
             .tool(ToolItem(id: "t", kind: .other, title: "Read", status: .completed)),
             .decisionRecord(DecisionReceipt(category: .permission, title: "Read", choice: "Once", outcome: .selected)),
             .prose("你好")

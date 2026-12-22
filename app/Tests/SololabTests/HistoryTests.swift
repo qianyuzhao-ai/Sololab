@@ -4,6 +4,30 @@ import Testing
 @testable import Sololab
 
 @MainActor struct HistoryTests {
+    @Test func sentAttachmentPathsSurviveRestartAndReconciliation() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let db = root.appendingPathComponent("history.db")
+        let store = WorkbenchStore.openWorkspace(at: db, legacy: nil)
+        let paths = ["first/photo.png", "second/photo.png"].map { root.appendingPathComponent($0).path }
+        let chat = store.current
+        chat.native = NativeSession(sessionId: "with-files", cwd: root.path)
+        chat.blocks = [.prompt("查看", ["photo.png", "photo.png"], localPaths: paths)]
+        store.persist(chat)
+
+        let restored = WorkbenchStore.openWorkspace(at: db, legacy: nil).current
+        #expect(restored.files.isEmpty)
+        #expect(restored.blocks == chat.blocks)
+        let merged = try reconcileHistory(local: restored.blocks.compactMap(\.stored), remote: [
+            .prompt(text: "查看", files: ["photo.png"]), .text(text: "已完成"),
+            .prompt(text: "来自终端", files: [paths[0]])
+        ])
+        let turns = TurnGrouping.build(blocks: merged.map(Block.init), isSessionRunning: false)
+        try #require(turns.count == 2)
+        #expect(turns[0].prompt?.localPaths == paths)
+        #expect(turns[1].prompt?.localPaths == [])
+    }
+
     @Test func restoreAndArchive() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

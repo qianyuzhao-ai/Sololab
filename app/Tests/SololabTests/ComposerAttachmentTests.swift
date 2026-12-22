@@ -26,11 +26,14 @@ import Testing
         ))
         let png = try #require(bitmap.representation(using: .png, properties: [:]))
         try png.write(to: url)
+        #expect(await AttachmentPreview.isReadable(url))
         let image = try #require(await AttachmentPreview.thumbnail(for: url, scale: 2))
         #expect(image.width > 0 && image.width <= Int(DS.Size.attachmentPreviewWidth * 2))
         #expect(image.height > 0 && image.height <= Int(DS.Size.attachmentPreviewHeight * 2))
         let missing = root.appendingPathComponent("missing.png")
         #expect(await AttachmentPreview.thumbnail(for: missing, scale: 2) == nil)
+        #expect(await !AttachmentPreview.isReadable(missing))
+        #expect(await !AttachmentPreview.isReadable(root))
     }
 
     @Test func composerImportsLocalFileURL() async throws {
@@ -151,7 +154,7 @@ import Testing
             #expect(blocks[1]["mimeType"] as? String == "video/mp4")
             #expect(chat.title == "截图.png")
             #expect(chat.files.isEmpty)
-            #expect(chat.blocks == [.prompt("", ["截图.png", "clip.mp4"])])
+            #expect(chat.blocks == [.prompt("", ["截图.png", "clip.mp4"], localPaths: files)])
         } else {
             #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("created").path))
             #expect(chat.files == files)
