@@ -1,0 +1,170 @@
+// GENERATED FROM DESIGN.md BY scripts/ds-theme.swift — DO NOT EDIT.
+import AppKit
+import SwiftUI
+
+enum DS {
+    enum Color {
+        private static func dynamic(light: @escaping @Sendable () -> NSColor, dark: @escaping @Sendable () -> NSColor) -> SwiftUI.Color {
+            SwiftUI.Color(nsColor: NSColor(name: nil) { appearance in
+                let match = appearance.bestMatch(from: [.aqua, .darkAqua])
+                return match == .darkAqua ? dark() : light()
+            })
+        }
+
+        static let surfaceShell = SwiftUI.Color(nsColor: NSColor.underPageBackgroundColor)
+        static let surfaceCanvas = SwiftUI.Color(nsColor: NSColor.textBackgroundColor)
+        static let surfaceSunken = SwiftUI.Color(nsColor: NSColor.tertiarySystemFill)
+        static let surfaceRaised = dynamic(light: { NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 1.0000) }, dark: { NSColor(srgbRed: 0.1569, green: 0.1569, blue: 0.1569, alpha: 1.0000) })
+        static let surfaceHover = SwiftUI.Color(nsColor: NSColor.quaternarySystemFill)
+        static let surfaceSelected = SwiftUI.Color(nsColor: NSColor.secondarySystemFill)
+        static let contentPrimary = SwiftUI.Color(nsColor: NSColor.labelColor)
+        static let contentSecondary = SwiftUI.Color(nsColor: NSColor.secondaryLabelColor)
+        static let contentTertiary = SwiftUI.Color(nsColor: NSColor.tertiaryLabelColor)
+        static let contentOnAccent = SwiftUI.Color(nsColor: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 1.0000))
+        static let borderSubtle = SwiftUI.Color(nsColor: NSColor.separatorColor)
+        static let borderElevated = dynamic(light: { NSColor(srgbRed: 0.0000, green: 0.0000, blue: 0.0000, alpha: 0.0706) }, dark: { NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.1020) })
+        static let accent = SwiftUI.Color.accentColor
+        static let statusWarning = SwiftUI.Color(nsColor: NSColor.systemOrange)
+        static let statusDanger = SwiftUI.Color(nsColor: NSColor.systemRed)
+        static let agentCodex = dynamic(light: { NSColor(srgbRed: 0.1373, green: 0.5020, blue: 0.4314, alpha: 1.0000) }, dark: { NSColor(srgbRed: 0.2039, green: 0.6588, blue: 0.5725, alpha: 1.0000) })
+        static let agentAntigravity = dynamic(light: { NSColor(srgbRed: 0.7882, green: 0.3922, blue: 0.2588, alpha: 1.0000) }, dark: { NSColor(srgbRed: 0.8784, green: 0.4784, blue: 0.3412, alpha: 1.0000) })
+        static let agentGrok = dynamic(light: { NSColor(srgbRed: 0.1176, green: 0.4157, blue: 0.8824, alpha: 1.0000) }, dark: { NSColor(srgbRed: 0.3020, green: 0.5608, blue: 0.9686, alpha: 1.0000) })
+        static let agentPi = dynamic(light: { NSColor(srgbRed: 0.3451, green: 0.3373, blue: 0.8392, alpha: 1.0000) }, dark: { NSColor(srgbRed: 0.4902, green: 0.4784, blue: 1.0000, alpha: 1.0000) })
+
+        static func agent(_ agent: Agent) -> SwiftUI.Color {
+            switch agent {
+            case .codex: agentCodex
+            case .agy: agentAntigravity
+            case .grok: agentGrok
+            case .pi: agentPi
+            }
+        }
+    }
+
+    enum Typography {
+        static let title = Font.system(size: 15, weight: .semibold)
+        static let titleLineSpacing: CGFloat = 2
+        static let titleTracking: CGFloat = -0.2
+        static let bodyReading = Font.system(size: 14, weight: .regular)
+        static let bodyReadingLineSpacing: CGFloat = 6
+        static var editorNSFont: NSFont { NSFont.systemFont(ofSize: 14, weight: .regular) }
+        static let control = Font.system(size: 13, weight: .regular)
+        static let controlLineSpacing: CGFloat = 2
+        static let controlMedium = Font.system(size: 13, weight: .medium)
+        static let controlSemibold = Font.system(size: 13, weight: .semibold)
+        static let code = Font.system(size: 12, weight: .regular, design: .monospaced)
+        static let codeLineSpacing: CGFloat = 4
+        static let caption = Font.system(size: 11, weight: .regular)
+        static let captionLineSpacing: CGFloat = 2
+        static let captionMedium = Font.system(size: 11, weight: .medium)
+    }
+
+    enum Radius {
+        static let sm: CGFloat = 8
+        static let md: CGFloat = 12
+        static let lg: CGFloat = 14
+        static let xl: CGFloat = 16
+        static let full: CGFloat = 999
+    }
+
+    enum Space {
+        static let xxs: CGFloat = 2
+        static let xs: CGFloat = 4
+        static let sm: CGFloat = 6
+        static let md: CGFloat = 8
+        static let lg: CGFloat = 12
+        static let xl: CGFloat = 16
+        static let xxl: CGFloat = 24
+        static let xxxl: CGFloat = 32
+
+    }
+
+    enum Size {
+        static let controlSm: CGFloat = 28
+        static let controlMd: CGFloat = 32
+        static let rowSidebar: CGFloat = 34
+        static let barTop: CGFloat = 44
+        static let sidebarWidth: CGFloat = 240
+        static let readingMaxWidth: CGFloat = 720
+        static let trafficLightInset: CGFloat = 76
+        static let agentDot: CGFloat = 7
+        static let iconSm: CGFloat = 11
+        static let iconMd: CGFloat = 14
+        static let iconLg: CGFloat = 16
+        static let editorMinHeight: CGFloat = 24
+        static let editorMaxHeight: CGFloat = 112
+        static let accentBarWidth: CGFloat = 3
+    }
+
+    struct ShadowSpec: Sendable {
+        let lightOpacity1: Double; let lightRadius1: CGFloat; let lightY1: CGFloat
+        let lightOpacity2: Double; let lightRadius2: CGFloat; let lightY2: CGFloat
+        let darkOpacity1: Double; let darkRadius1: CGFloat; let darkY1: CGFloat
+    }
+
+    enum Shadow {
+        static let canvas = ShadowSpec(
+            lightOpacity1: 0.06, lightRadius1: 4, lightY1: 1,
+            lightOpacity2: 0.0, lightRadius2: 0, lightY2: 0,
+            darkOpacity1: 0.24, darkRadius1: 6, darkY1: 2
+        )
+        static let floating = ShadowSpec(
+            lightOpacity1: 0.08, lightRadius1: 2, lightY1: 1,
+            lightOpacity2: 0.07, lightRadius2: 14, lightY2: 5,
+            darkOpacity1: 0.36, darkRadius1: 16, darkY1: 6
+        )
+    }
+
+    enum Motion {
+        static let press = Animation.spring(response: 0.20, dampingFraction: 1.00)
+        static let disclosure = Animation.spring(response: 0.24, dampingFraction: 1.00)
+        static let panel = Animation.spring(response: 0.34, dampingFraction: 0.94)
+        static let reducedFallback = Animation.easeOut(duration: 0.15)
+        static func resolved(_ animation: Animation, reduceMotion: Bool) -> Animation {
+            reduceMotion ? reducedFallback : animation
+        }
+    }
+}
+
+private struct DSShadowModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    let spec: DS.ShadowSpec
+    func body(content: Content) -> some View {
+        if colorScheme == .dark {
+            content.shadow(color: .black.opacity(spec.darkOpacity1), radius: spec.darkRadius1, y: spec.darkY1)
+        } else {
+            content
+                .shadow(color: .black.opacity(spec.lightOpacity1), radius: spec.lightRadius1, y: spec.lightY1)
+                .shadow(color: .black.opacity(spec.lightOpacity2), radius: spec.lightRadius2, y: spec.lightY2)
+        }
+    }
+}
+
+extension View {
+    func dsShadow(_ spec: DS.ShadowSpec) -> some View {
+        modifier(DSShadowModifier(spec: spec))
+    }
+}
+
+// MARK: - Deprecated Aliases (Generated from DESIGN.md)
+enum WorkbenchStyle {
+    @available(*, deprecated, message: "Use DS.Size.sidebarWidth instead.")
+    static let sidebarWidth: CGFloat = DS.Size.sidebarWidth
+    @available(*, deprecated, message: "Use DS.Size.readingMaxWidth instead.")
+    static let readingWidth: CGFloat = DS.Size.readingMaxWidth
+    @available(*, deprecated, message: "Use DS.Motion.panel instead.")
+    static let sidebarMotion = DS.Motion.panel
+    @available(*, deprecated, message: "Use DS.Motion.disclosure instead.")
+    static let detailMotion = DS.Motion.disclosure
+    @available(*, deprecated, message: "Use DS.Color.surfaceCanvas instead.")
+    static func canvas(_: ColorScheme) -> Color { DS.Color.surfaceCanvas }
+    @available(*, deprecated, message: "Use DS.Color.surfaceShell instead.")
+    static func shell(_: ColorScheme) -> Color { DS.Color.surfaceShell }
+}
+
+extension Agent {
+    @available(*, deprecated, message: "Use DS.Color.agent(_:) instead.")
+    var tint: Color { DS.Color.agent(self) }
+    @available(*, deprecated, message: "Use AgentDot or DS.Color.agent(_:) instead.")
+    var dot: some View { Circle().fill(DS.Color.agent(self)).frame(width: DS.Size.agentDot, height: DS.Size.agentDot) }
+}

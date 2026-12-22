@@ -1,0 +1,257 @@
+---
+system: Sololab
+platform: macOS-27
+primitives:
+  color:
+    appkit.underPageBackground: nsColor:underPageBackgroundColor
+    appkit.textBackground: nsColor:textBackgroundColor
+    appkit.tertiaryFill: nsColor:tertiarySystemFill
+    appkit.quaternaryFill: nsColor:quaternarySystemFill
+    appkit.secondaryFill: nsColor:secondarySystemFill
+    appkit.label: nsColor:labelColor
+    appkit.secondaryLabel: nsColor:secondaryLabelColor
+    appkit.tertiaryLabel: nsColor:tertiaryLabelColor
+    appkit.separator: nsColor:separatorColor
+    appkit.accent: swiftui:accentColor
+    appkit.orange: nsColor:systemOrange
+    appkit.red: nsColor:systemRed
+    neutral.white: "#FFFFFF"
+    neutral.raisedDark: "#282828"
+    rim.light: "#00000012"
+    rim.dark: "#FFFFFF1A"
+    pine.light: "#23806E"
+    pine.dark: "#34A892"
+    terracotta.light: "#C96442"
+    terracotta.dark: "#E07A57"
+    cobalt.light: "#1E6AE1"
+    cobalt.dark: "#4D8FF7"
+    iris.light: "#5856D6"
+    iris.dark: "#7D7AFF"
+roles:
+  color:
+    surface-shell:
+      light: appkit.underPageBackground
+      dark: appkit.underPageBackground
+    surface-canvas:
+      light: appkit.textBackground
+      dark: appkit.textBackground
+    surface-sunken:
+      light: appkit.tertiaryFill
+      dark: appkit.tertiaryFill
+    surface-raised:
+      light: neutral.white
+      dark: neutral.raisedDark
+    surface-hover:
+      light: appkit.quaternaryFill
+      dark: appkit.quaternaryFill
+    surface-selected:
+      light: appkit.secondaryFill
+      dark: appkit.secondaryFill
+    content-primary:
+      light: appkit.label
+      dark: appkit.label
+    content-secondary:
+      light: appkit.secondaryLabel
+      dark: appkit.secondaryLabel
+    content-tertiary:
+      light: appkit.tertiaryLabel
+      dark: appkit.tertiaryLabel
+    content-on-accent:
+      light: neutral.white
+      dark: neutral.white
+    border-subtle:
+      light: appkit.separator
+      dark: appkit.separator
+    border-elevated:
+      light: rim.light
+      dark: rim.dark
+    accent:
+      light: appkit.accent
+      dark: appkit.accent
+    status-warning:
+      light: appkit.orange
+      dark: appkit.orange
+    status-danger:
+      light: appkit.red
+      dark: appkit.red
+    agent-codex:
+      light: pine.light
+      dark: pine.dark
+    agent-antigravity:
+      light: terracotta.light
+      dark: terracotta.dark
+    agent-grok:
+      light: cobalt.light
+      dark: cobalt.dark
+    agent-pi:
+      light: iris.light
+      dark: iris.dark
+  typography:
+    type-title:
+      size: 15
+      weight: semibold
+      design: default
+      lineSpacing: 2
+      tracking: -0.2
+    type-body-reading:
+      size: 14
+      weight: regular
+      design: default
+      lineSpacing: 6
+      tracking: 0
+    type-control:
+      size: 13
+      weight: regular
+      design: default
+      lineSpacing: 2
+      tracking: 0
+    type-code:
+      size: 12
+      weight: regular
+      design: monospaced
+      lineSpacing: 4
+      tracking: 0
+    type-caption:
+      size: 11
+      weight: regular
+      design: default
+      lineSpacing: 2
+      tracking: 0
+  radius:
+    radius-sm: 8
+    radius-md: 12
+    radius-lg: 14
+    radius-xl: 16
+    radius-full: 999
+  space:
+    space-xxs: 2
+    space-xs: 4
+    space-sm: 6
+    space-md: 8
+    space-lg: 12
+    space-xl: 16
+    space-xxl: 24
+    space-xxxl: 32
+  size:
+    control-sm: 28
+    control-md: 32
+    row-sidebar: 34
+    bar-top: 44
+    sidebar-width: 240
+    reading-max-width: 720
+    traffic-light-inset: 76
+    agent-dot: 7
+    icon-sm: 11
+    icon-md: 14
+    icon-lg: 16
+    editor-min-height: 24
+    editor-max-height: 112
+    accent-bar-width: 3
+  shadow:
+    shadow-canvas:
+      lightOpacity1: 0.06
+      lightRadius1: 4
+      lightY1: 1
+      lightOpacity2: 0.0
+      lightRadius2: 0
+      lightY2: 0
+      darkOpacity1: 0.24
+      darkRadius1: 6
+      darkY1: 2
+    shadow-floating:
+      lightOpacity1: 0.08
+      lightRadius1: 2
+      lightY1: 1
+      lightOpacity2: 0.07
+      lightRadius2: 14
+      lightY2: 5
+      darkOpacity1: 0.36
+      darkRadius1: 16
+      darkY1: 6
+  motion:
+    motion-press:
+      response: 0.20
+      damping: 1.00
+    motion-disclosure:
+      response: 0.24
+      damping: 1.00
+    motion-panel:
+      response: 0.34
+      damping: 0.94
+deprecated:
+  WorkbenchStyle.sidebarWidth: DS.Size.sidebarWidth
+  WorkbenchStyle.readingWidth: DS.Size.readingMaxWidth
+  WorkbenchStyle.sidebarMotion: DS.Motion.panel
+  WorkbenchStyle.detailMotion: DS.Motion.disclosure
+  WorkbenchStyle.canvas: DS.Color.surfaceCanvas
+  WorkbenchStyle.shell: DS.Color.surfaceShell
+  Agent.tint: DS.Color.agent(_:)
+  Agent.dot: DS.Color.agent(_:)
+---
+
+# Sololab macOS Design System
+
+Native macOS design tokens built on AppKit dynamic semantic colors, SwiftUI materials, concentric continuous corners, and interruptible critically damped springs. Edit this file and run `swift scripts/ds-theme.swift` to regenerate `app/Sources/DesignSystem/DesignTokens.generated.swift`.
+
+## Color Roles (`DS.Color`)
+
+- **surface-shell**: Window under-page shell and translucent sidebar base (`NSColor.underPageBackgroundColor`).
+  - Use: Root window shell behind the framed canvas and sidebar region.
+- **surface-canvas**: Primary conversation reading stage (`NSColor.textBackgroundColor`).
+  - Use: Main focus conversation canvas and standalone inspector sheets.
+- **surface-sunken**: Borderless recessed well (`NSColor.tertiarySystemFill`).
+  - Use: User prompt blocks, code blocks, expanded tool outputs, sidebar search field.
+  - Avoid: Adding borders or shadows on top of `surface-sunken` — nested boxes create visual noise; rely on background contrast alone, or use `surface-raised` for floating layers.
+- **surface-raised**: Elevated interactive layer floating above the canvas.
+  - Use: Floating composer, permission approval cards, transient popovers.
+  - Avoid: Inline prompt blocks or code blocks inside the message stream — elevation competes with the composer; use `surface-sunken` instead.
+- **surface-hover**: Subtle pointer hover fill for borderless controls (`NSColor.quaternarySystemFill`).
+  - Use: Hovered `IconButton`, unselected sidebar rows, hovered activity timeline rows.
+  - Avoid: Persistent selection states — hover contrast is too subtle to hold location; use `surface-selected` instead.
+- **surface-selected**: Persistent active selection and lightweight chip background (`NSColor.secondarySystemFill`).
+  - Use: Active sidebar conversation row, `@` attached context file pills.
+- **content-primary**: High-contrast reading copy and primary control labels (`NSColor.labelColor`).
+  - Use: Markdown prose, prompt text, session titles, code source, primary button labels.
+- **content-secondary**: Single-line metadata and supporting control foreground (`NSColor.secondaryLabelColor`).
+  - Use: Tool activity summaries, workspace headers, agent subtitles, resting toolbar icons.
+  - Avoid: Multi-line reading paragraphs (Light mode contrast is 3.95:1, below 4.5:1 body standard; use `content-primary`) or input placeholders (use `content-tertiary`).
+- **content-tertiary**: Low-emphasis hints, placeholders, and disabled foreground (`NSColor.tertiaryLabelColor`).
+  - Use: Empty composer placeholder, `⌘K` shortcut badge, disabled control icons.
+  - Avoid: Readable status labels or elapsed durations — contrast is 1.88:1–2.26:1; use `content-secondary` instead.
+- **content-on-accent**: High-contrast foreground over solid accent or primary action fills.
+  - Use: Send and stop icon inside the solid composer action button.
+- **border-subtle**: Hairline structural boundary (`NSColor.separatorColor`).
+  - Use: `0.5pt` framed canvas edge and necessary section dividers.
+- **border-elevated**: Adaptive rim outline for elevated cards and floating surfaces.
+  - Use: Floating composer and permission approval card outer stroke.
+  - Avoid: Recessed blocks or sidebar rows — creates nested borders; use borderless `surface-sunken` instead.
+- **accent**: System-wide user accent color (`Color.accentColor`).
+  - Use: Active primary submit button fill, focus rings, key interactive highlights.
+- **status-warning**: User-decision amber signal (`NSColor.systemOrange`).
+  - Use: `3pt` leading indicator bar on approval cards and sidebar waiting-approval icon.
+  - Avoid: Body or label text on light surfaces — Light mode contrast is 2.31:1; tint only the indicator/icon and set text in `content-primary`.
+- **status-danger**: Destructive or error signal (`NSColor.systemRed`).
+  - Use: Destructive actions, failed write-backs, and error badges.
+- **agent-codex** / **agent-antigravity** / **agent-grok** / **agent-pi**: Calibrated low-saturation agent identity tints.
+  - Use: `7pt` agent identity dots paired with visible agent names or VoiceOver labels.
+
+## Typography Roles (`DS.Typography`)
+
+- **type-title** (`15pt semibold`, tracking `-0.2pt`): Use for modal/sheet headers and empty-state titles.
+- **type-body-reading** (`14pt regular`, line spacing `6pt`): Use for conversation prose, prompt blocks, and composer input.
+  - Avoid: Sidebar rows, menus, or button labels — feels oversized on macOS desktop; use `type-control` instead.
+- **type-control** (`13pt regular/medium/semibold`): Use for standard macOS sidebar rows, top bar titles, buttons, and menus.
+- **type-code** (`12pt monospaced` SF Mono, line spacing `4pt`): Use for code blocks and expanded tool output/diffs.
+- **type-caption** (`11pt regular/medium`, monospaced digits for metrics): Use for durations, workspace group headers, `⌘K` hints, and file chips.
+
+## Shape, Spacing, Layout, Elevation & Motion
+
+- **radius-sm** (`8pt`): Use for icon buttons, sidebar rows, search field, and inner composer controls.
+- **radius-md** (`12pt`): Use for prompt blocks, code blocks, and approval cards.
+- **radius-lg** (`14pt`): Use for the framed main conversation canvas.
+- **radius-xl** (`16pt`): Use for the floating composer (`16pt` outer − `8pt` padding = `8pt` concentric `radius-sm`).
+- **radius-full** (`999pt`): Use for pills (`Capsule`) and circular action buttons (`Circle`).
+- **space-xxs..space-xxxl** (`2, 4, 6, 8, 12, 16, 24, 32pt`): Use the 4pt macOS spacing grid for all stacks and paddings.
+- **size** (`DS.Size`): `control-sm` (`28pt`), `control-md` (`32pt`), `row-sidebar` (`34pt`), `bar-top` (`44pt`), `sidebar-width` (`240pt`), `reading-max-width` (`720pt`), `traffic-light-inset` (`76pt`), `agent-dot` (`7pt`), `icon-sm/md/lg` (`11/14/16pt`), `editor-min/max-height` (`24/112pt`), `accent-bar-width` (`3pt`).
+- **shadow-canvas** / **shadow-floating** (`DS.Shadow`): Use `shadow-canvas` on the framed main stage and `shadow-floating` on the floating composer and approval cards.
+- **motion-press** (`0.20s, d=1.0`), **motion-disclosure** (`0.24s, d=1.0`), **motion-panel** (`0.34s, d=0.94`): Interruptible springs via `DS.Motion.resolved(_:reduceMotion:)`, degrading to a `150ms` cross-fade when Reduce Motion is enabled.
