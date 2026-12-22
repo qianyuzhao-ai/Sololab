@@ -32,6 +32,12 @@
 - 对 Antigravity、Grok Build 验证原生入口与终端共享历史范围。对 Codex、Pi 额外核对适配器与底层 CLI 使用同一配置和历史目录，验证原生 ID 与 ACP ID 的对应关系。
 - 列表缺失或覆盖不全时，只展示 ACP 可见的记录和已有本地快照，并标注能力限制。禁止调用额外的查询、导出命令或解析 CLI 存储。无法可靠映射 ID 时仅预览。若四家中任何一家无法读取或续接正常保存的终端会话，记录为该家验收阻塞。
 
+## 账户额度
+
+- 若握手声明了 `agentCapabilities.quota`，通过 ACP `quota/status` 查询。根据 `window` 区分 5 小时和每周额度，不能依赖返回顺序。
+- Antigravity 也支持[通过 ACP 查询用量](https://antigravity.google/docs/changelog/?tab=cli)。仅在临时探测会话的 `available_commands_update` 声明 `usage` 后，在同一会话通过 `session/prompt` 提交 `/usage`。只解析回复中 Quota 部分各模型组的剩余比例，不写入工作区会话或 Token 统计。
+- 上下文占用和轮次 Token 均不能推算账户剩余额度。未提供可识别额度时，面板隐藏相应行，可在刷新按钮的提示中查看原因。
+
 ## 四种权限路径
 
 ### Google Antigravity

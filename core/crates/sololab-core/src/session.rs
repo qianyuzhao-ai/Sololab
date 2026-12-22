@@ -35,6 +35,7 @@ struct Link {
     skip_permissions: bool,
     new_session: bool,
     previous_cost: Option<super::UsageCost>,
+    commands_session: Option<String>,
     pending_commands: Vec<SlashCommandItem>,
 }
 
@@ -242,6 +243,7 @@ impl Link {
             can_query_quota: false,
             new_session: false,
             previous_cost: None,
+            commands_session: None,
             pending_commands: Vec::new(),
             resources: false,
             images: false,
@@ -287,12 +289,7 @@ impl Link {
                     let params = &frame["params"];
                     if frame["method"] == "session/update" {
                         let u = &params["update"];
-                        if u["sessionUpdate"] == "available_commands_update" {
-                            let parsed = parse_slash_commands(&u["availableCommands"]);
-                            if !parsed.is_empty() {
-                                self.pending_commands = parsed;
-                            }
-                        }
+                        self.record_commands(params);
                         if let Some((id, state)) = replay
                             && params["sessionId"] == id
                         {
@@ -314,6 +311,66 @@ impl Link {
                 return Ok(frame["result"].take());
             }
         }
+    }
+
+    fn record_commands(&mut self, params: &Value) {
+        let update = &params["update"];
+        if update["sessionUpdate"] == "available_commands_update" {
+            self.commands_session = params["sessionId"].as_str().map(String::from);
+            self.pending_commands = parse_slash_commands(&update["availableCommands"]);
+        }
+    }
+
+    async fn new_probe(&mut self, cwd: &Path) -> Result<Value> {
+        self.commands_session = None;
+        self.pending_commands.clear();
+        self.send("session/new", json!({"cwd": cwd, "mcpServers": []}))?;
+        let session = self.response().await?;
+        self.session = session["sessionId"]
+            .as_str()
+            .ok_or("缺少 ACP 探测会话 ID")?
+            .into();
+        Ok(session)
+    }
+
+    // agy may advertise commands just after the session/new response.
+    async fn advertises_usage(&mut self) -> Result<bool> {
+        while self.commands_session.as_deref() != Some(&self.session) {
+            let frame = self.io.receive().await?;
+            if frame.get("method").is_some() && frame.get("id").is_some() {
+                self.reject_request(&frame)?;
+            } else if frame["method"] == "session/update" {
+                self.record_commands(&frame["params"]);
+            }
+        }
+        Ok(self
+            .pending_commands
+            .iter()
+            .any(|item| item.name == "usage"))
+    }
+
+    async fn agy_usage(&mut self) -> Result<String> {
+        let id = self.session.clone();
+        let state = Shared::default();
+        self.send(
+            "session/prompt",
+            json!({"sessionId": id,
+            "prompt":[{"type":"text","text":"/usage"}]}),
+        )?;
+        let response = self
+            .receive_result(Some((&id, &state)))
+            .await
+            .map_err(|e| e.to_string())?;
+        if response["stopReason"] != "end_turn" {
+            return Err("Antigravity 未完成额度查询".into());
+        }
+        let mut report = String::new();
+        for block in &state.lock().unwrap().view.blocks {
+            if let Output::Text { text } = block {
+                report.push_str(text);
+            }
+        }
+        Ok(report)
     }
 
     async fn handshake(&mut self) -> Result<()> {
@@ -2160,8 +2217,8 @@ pub(super) fn replay_frames(session_id: &str, lines: &[String], as_history: bool
     view
 }
 
-// A warm, read-only ACP connection handles discovery. It never owns a prompt
-// or a loaded session, so switching projects cannot leak a working directory.
+// The discovery connection only owns disposable probe sessions. The only prompt
+// allowed here is Antigravity's advertised, non-generative ACP /usage command.
 #[derive(Default)]
 pub(super) struct Catalog {
     link: tokio::sync::Mutex<Option<Link>>,
@@ -2181,17 +2238,30 @@ impl Catalog {
     }
 
     pub async fn quota(&self, program: &Program) -> Result<Vec<super::QuotaPool>> {
-        // Keep a healthy catalog connection even when quota is unsupported.
-        let snapshot = self
-            .read(program, async |client| {
-                if !client.can_query_quota {
-                    return Ok(None);
-                }
+        // Keep a healthy catalog connection on unsupported commands and parse errors.
+        self.read(program, async |client| {
+            if client.can_query_quota {
                 client.send("quota/status", json!({}))?;
-                client.response().await.map(Some)
-            })
-            .await?;
-        super::usage::parse_quota(&snapshot.ok_or("当前 ACP 入口不支持额度查询")?)
+                return Ok(super::usage::parse_quota(&client.response().await?));
+            }
+            if client.provider == Provider::Antigravity {
+                if client.session.is_empty() {
+                    client
+                        .new_probe(&program.cwd(&std::env::temp_dir())?)
+                        .await?;
+                }
+                if !client.session.is_empty()
+                    && timeout(Duration::from_secs(2), client.advertises_usage())
+                        .await
+                        .unwrap_or(Ok(false))?
+                {
+                    let text = client.agy_usage().await?;
+                    return Ok(super::usage::parse_agy_quota(&text));
+                }
+            }
+            Ok(Err("当前 ACP 入口不支持额度查询".into()))
+        })
+        .await?
     }
 
     async fn read<T>(
@@ -2251,8 +2321,7 @@ impl Catalog {
             if fresh {
                 client.handshake().await?;
             }
-            client.send("session/new", json!({"cwd": probe_dir, "mcpServers": []}))?;
-            let session = client.response().await?;
+            let session = client.new_probe(&probe_dir).await?;
             let mut catalog = parse_session_catalog_for(Some(program.provider), &session);
             if catalog.available_commands.is_empty() && !client.pending_commands.is_empty() {
                 catalog.available_commands = client.pending_commands.clone();

@@ -122,6 +122,68 @@ pub(crate) fn parse_quota(snapshot: &Value) -> Result<Vec<QuotaPool>, String> {
     Ok(result)
 }
 
+// Antigravity's ACP /usage is a Markdown report. Only consume explicit
+// remaining percentages inside the Quota section, never context or token totals.
+pub(crate) fn parse_agy_quota(report: &str) -> Result<Vec<QuotaPool>, String> {
+    let mut rows: Vec<QuotaPool> = Vec::new();
+    let mut in_quota = false;
+    for line in report.lines().map(str::trim) {
+        if line.starts_with('#') {
+            in_quota = line.trim_start_matches('#').trim() == "Quota";
+            continue;
+        }
+        if !in_quota {
+            continue;
+        }
+        let Some(item) = line.strip_prefix("- ") else {
+            continue;
+        };
+        if let Some(name) = item.strip_prefix("**").and_then(|s| s.strip_suffix("**")) {
+            rows.push(QuotaPool {
+                id: name.into(),
+                label: Some(name.into()),
+                five_hour: None,
+                weekly: None,
+            });
+            continue;
+        }
+        let Some(row) = rows.last_mut() else {
+            continue;
+        };
+        let Some((window, value)) = item.split_once(" Limit Remaining:") else {
+            continue;
+        };
+        let Some((percent, reset)) = value.trim().split_once('%') else {
+            continue;
+        };
+        let Ok(percent) = percent.trim().parse::<f64>() else {
+            continue;
+        };
+        if !(0.0..=100.0).contains(&percent) {
+            continue;
+        }
+        let meter = QuotaWindow {
+            remaining: percent / 100.0,
+            // The local time zone abbreviation may be ambiguous. Keep the original text.
+            resets_at: reset
+                .trim()
+                .strip_prefix("(resets ")
+                .and_then(|s| s.strip_suffix(')'))
+                .map(String::from),
+        };
+        match window {
+            "Five Hour" => row.five_hour = Some(meter),
+            "Weekly" => row.weekly = Some(meter),
+            _ => {}
+        }
+    }
+    rows.retain(|row| row.five_hour.is_some() || row.weekly.is_some());
+    if rows.is_empty() {
+        return Err("Antigravity 未上报可识别的周期额度".into());
+    }
+    Ok(rows)
+}
+
 #[uniffi::export]
 impl Engine {
     pub fn account_quota(&self) -> Result<Vec<QuotaPool>, super::HistoryError> {
@@ -156,6 +218,21 @@ mod tests {
         assert_eq!(rows[1].weekly.as_ref().unwrap().remaining, 0.0);
         assert!(parse_quota(&json!({"pools":[]})).unwrap().is_empty());
         assert!(parse_quota(&json!({})).is_err());
+    }
+
+    #[test]
+    fn agy_quota_separates_families_and_ignores_context_and_invalid_values() {
+        let text = "### Session\n- Context: 123 / 123 (100%)\n### Quota\n- **Gemini Models**\n  - Weekly Limit Remaining: 65% (resets 2026-12-27 15:24 CST)\n  - Five Hour Limit Remaining: 44.9%\n- **Claude and GPT models**\n  - Weekly Limit Remaining: 0%\n  - Five Hour Limit Remaining: 101%\n### Other\n- Weekly Limit Remaining: 98%";
+        let rows = parse_agy_quota(text).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].id, "Gemini Models");
+        assert_eq!(rows[0].five_hour.as_ref().unwrap().remaining, 0.449);
+        let weekly = rows[0].weekly.as_ref().unwrap();
+        assert_eq!(weekly.remaining, 0.65);
+        assert_eq!(weekly.resets_at.as_deref(), Some("2026-12-27 15:24 CST"));
+        assert_eq!(rows[1].weekly.as_ref().unwrap().remaining, 0.0);
+        assert!(rows[1].five_hour.is_none());
+        assert!(parse_agy_quota("### Session\n- Context: 123 / 123 (100%)").is_err());
     }
 
     #[test]
