@@ -162,14 +162,15 @@ import Testing
         emit '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"rich-1","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"分析差异。"}}}}'
         emit '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"rich-1","update":{"sessionUpdate":"plan","entries":[{"content":"修改文件","status":"completed"}]}}}'
         emit '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"rich-1","update":{"sessionUpdate":"tool_call","toolCallId":"e1","kind":"edit","title":"编辑 demo.swift","status":"completed","content":[{"type":"diff","path":"/tmp/demo.swift","oldText":"old","newText":"new"}]}}}'
-        emit '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"rich-1","update":{"sessionUpdate":"usage_update","used":400,"size":2000}}}'
+        emit '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"rich-1","update":{"sessionUpdate":"usage_update","used":400,"size":2000,"cost":{"currency":"USD","amount":0.25}}}}'
         emit '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"rich-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"```swift\nlet ok = true\n```"}}}}'
-        emit '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+        emit '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn","usage":{"inputTokens":300,"cachedReadTokens":80,"outputTokens":12,"thoughtTokens":2,"totalTokens":312}}}'
         """#
         try script.write(to: executable, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
 
-        let store = WorkbenchStore(chats: [])
+        let db = root.appendingPathComponent("test.db")
+        let store = WorkbenchStore.openWorkspace(at: db, legacy: nil)
         store.addProject(root)
         store.newChat(in: root.lastPathComponent)
         let engine = RustCoreEngineClient(store: store, executable: executable)
@@ -185,6 +186,13 @@ import Testing
         try #require(!chat.running)
         #expect(chat.streamRevision > initialRevision)
         #expect(chat.contextUsage == ContextUsage(used: 400, size: 2000))
+        let usage = try #require(chat.usage.first)
+        #expect(chat.usage.count == 1)
+        #expect(usage.total == 312 && usage.input == 300 && usage.output == 12)
+        #expect(usage.model == "gemini-pro" && usage.cachedRead == 80 && usage.thought == 2)
+        #expect(usage.cost == UsageCost(amount: 0.25, currency: "USD"))
+        let restored = WorkbenchStore.openWorkspace(at: db, legacy: nil)
+        #expect(restored.current.usage == [usage])
         try #require(chat.blocks.count == 5)
         #expect(chat.blocks[1] == .thought("分析差异。"))
         #expect(chat.blocks[2] == .plan(PlanSnapshot(entries: [PlanEntry(content: "修改文件", status: .completed)])))

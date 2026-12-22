@@ -29,6 +29,8 @@ struct Link {
     can_load: bool,
     can_list: bool,
     skip_permissions: bool,
+    new_session: bool,
+    previous_cost: Option<super::UsageCost>,
 }
 
 struct Permission {
@@ -203,6 +205,8 @@ impl Link {
             request: 0,
             can_load: false,
             can_list: false,
+            new_session: false,
+            previous_cost: None,
             resources: false,
             skip_permissions,
         })
@@ -400,7 +404,10 @@ impl Link {
             catalog = updated;
             apply_catalog_to_state(state, &catalog);
         }
-        Ok(std::mem::take(&mut replay.lock().unwrap().view.blocks))
+        let mut replay = replay.lock().unwrap();
+        self.new_session = native.is_none();
+        self.previous_cost = replay.session_cost.take();
+        Ok(std::mem::take(&mut replay.view.blocks))
     }
 
     async fn apply_config(&mut self, cfg: &TurnConfig, state: &Shared) -> Result<()> {
@@ -530,6 +537,7 @@ impl Link {
             "session/prompt",
             json!({"sessionId":self.session,"prompt":blocks}),
         )?;
+        state.lock().unwrap().session_cost = None;
         update(state, |v| v.submitted = true);
         let start_idx = state.lock().unwrap().view.blocks.len();
         let mut turn = Turn::new(start_idx);
@@ -596,6 +604,21 @@ impl Link {
                     turn.apply(state, &params["update"]);
                 }
             } else if frame["id"] == self.request {
+                let current = state.lock().unwrap().session_cost.take();
+                let cost = current
+                    .as_ref()
+                    .and_then(|c| c.since(self.previous_cost.as_ref(), self.new_session));
+                self.previous_cost = current;
+                self.new_session = false;
+                if frame["result"]["stopReason"].is_string() && frame["error"].is_null() {
+                    update(state, |v| {
+                        v.turn_usage = Some(super::TurnUsage::from_response(
+                            &frame["result"]["usage"],
+                            v.model_id.clone().or_else(|| v.model.clone()),
+                            cost,
+                        ));
+                    });
+                }
                 if turn.cancel_deadline.is_some() {
                     return Ok(Some("已停止".into()));
                 }
@@ -1286,6 +1309,9 @@ impl Turn {
                 });
             }
             Some("usage_update") => {
+                if let Some(cost) = super::UsageCost::parse(&event["cost"]) {
+                    state.lock().unwrap().session_cost = Some(cost);
+                }
                 if let (Some(used), Some(size)) = (
                     event.get("used").and_then(Value::as_u64),
                     event.get("size").and_then(Value::as_u64),

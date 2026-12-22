@@ -415,6 +415,7 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable, Codable {
     var syncing = false
     var syncError: String?
     var contextUsage: ContextUsage?
+    var usage: [TurnUsage] = []
     var streamRevision: UInt64 = 0
 
     var waiting: Bool {

@@ -3,6 +3,8 @@ mod history;
 pub use history::*;
 mod prompt;
 mod session;
+mod usage;
+pub use usage::*;
 mod workspace;
 use std::{
     collections::HashMap,
@@ -262,6 +264,7 @@ pub struct TurnView {
     pub mode_id: Option<String>,
     pub catalog: Option<SessionCatalog>,
     pub context_usage: Option<ContextUsage>,
+    pub turn_usage: Option<TurnUsage>,
     pub blocks: Vec<Output>,
     pub decision: Option<Decision>,
 }
@@ -269,6 +272,7 @@ pub struct TurnView {
 #[derive(Default)]
 struct State {
     view: TurnView,
+    session_cost: Option<UsageCost>,
     dirty: bool,
     cancel_requested: bool,
 }

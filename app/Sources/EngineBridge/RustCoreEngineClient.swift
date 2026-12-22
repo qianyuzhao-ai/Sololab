@@ -108,6 +108,7 @@ import SololabCore
         }
         let id = chat.id
         let files = chat.files
+        let submittedModel = chat.modelId ?? chat.model
         let activeCatalog = store?.agentCatalogs[agent]
         let level = chat.thoughtLevel.flatMap { value in
             guard let activeCatalog, agent == .agy else { return value }
@@ -171,6 +172,11 @@ import SololabCore
                     }
                     if let usage = view.contextUsage {
                         chat.contextUsage = usage
+                    }
+                    // The terminal snapshot is consumed once. Replay and streaming updates never add turns.
+                    if !view.running, var usage = view.turnUsage {
+                        usage.model = usage.model ?? submittedModel
+                        chat.usage.append(usage)
                     }
                     var blocks = view.blocks.map(Block.init)
                     if view.running || view.submitted || !chat.draft.isEmpty || !chat.files.isEmpty {

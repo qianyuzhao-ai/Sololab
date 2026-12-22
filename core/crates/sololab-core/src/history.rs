@@ -48,6 +48,9 @@ pub struct ChatRecord {
     #[serde(default)]
     #[uniffi(default = None)]
     pub last_reply_at: Option<f64>,
+    #[serde(default)]
+    #[uniffi(default = [])]
+    pub usage: Vec<super::TurnUsage>,
 }
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]

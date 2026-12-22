@@ -67,6 +67,7 @@ import Testing
         for _ in 0..<400 where chat.running { try await Task.sleep(for: .milliseconds(10)) }
         #expect(chat.native?.sessionId == "cx" && chat.model == "codex-test")
         #expect(chat.blocks == [.prompt("test", []), .prose("ok")])
+        #expect(chat.usage.count == 1 && chat.usage.first?.total == nil)
         store.selectAgent(.agy)
         #expect(store.current !== chat && store.current.native == nil && chat.agent == .codex)
     }

@@ -115,7 +115,8 @@ import SololabCore
                 draft: chat.draft.isEmpty ? pending?.text ?? "" : chat.draft,
                 files: chat.files.isEmpty ? pending?.files ?? [] : chat.files,
                 blocks: transcript.compactMap(\.stored), interrupted: chat.running && pending == nil,
-                syncedAt: chat.syncedAt, sourceTitle: chat.sourceTitle, lastReplyAt: chat.lastReplyAt
+                syncedAt: chat.syncedAt, sourceTitle: chat.sourceTitle, lastReplyAt: chat.lastReplyAt,
+                usage: chat.usage
             ))
         } catch { storageError = "无法保存聊天记录。\(error)" }
     }
@@ -129,6 +130,7 @@ import SololabCore
             origin: record.interrupted ? .interrupted : (metadataOnly ? .cliHistory : .active), id: id)
         chat.native = record.native
         chat.lastReplyAt = record.lastReplyAt
+        chat.usage = record.usage
         chat.syncedAt = record.syncedAt
         chat.sourceTitle = record.sourceTitle
         chat.draft = record.draft
