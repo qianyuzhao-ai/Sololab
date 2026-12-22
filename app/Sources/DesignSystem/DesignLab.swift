@@ -71,6 +71,8 @@ struct KitchenSinkDocument: View {
             KitchenSinkComponentsSection()
             KitchenSinkComponentStatesSection()
             ksDivider
+            KitchenSinkConversationSection()
+            ksDivider
             KitchenSinkTogetherSection()
         }
         .padding(DS.Space.xxl)

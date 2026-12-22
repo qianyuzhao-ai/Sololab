@@ -1,150 +1,210 @@
+import AppKit
 import SwiftUI
 
-struct BlockView: View {
-    let block: Block
-    let answer: (String) -> Void
-    @State private var expanded = false
+struct PromptBlockView: View {
+    let text: String
+    let files: [String]
+    @State private var hovered = false
     @State private var copied = false
-    @State private var activityHovered = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        switch block {
-        case let .prompt(text, files):
-            VStack(alignment: .leading, spacing: DS.Space.md) {
-                if !files.isEmpty {
+        VStack(alignment: .leading, spacing: DS.Space.md) {
+            if !files.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: DS.Space.sm) {
                         ForEach(files, id: \.self) { file in
                             ContextPill(file, systemImage: "doc.text")
                         }
                     }
                 }
+            }
+
+            Text(text)
+                .font(DS.Typography.bodyReading)
+                .foregroundStyle(DS.Color.contentPrimary)
+                .lineSpacing(DS.Typography.bodyReadingLineSpacing)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.trailing, DS.Space.xxl)
+        }
+        .padding(.horizontal, DS.Space.xl)
+        .padding(.vertical, DS.Space.lg)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.md, style: .continuous))
+        .overlay(alignment: .topTrailing) {
+            HStack(spacing: 0) {
+                IconButton(copied ? "checkmark" : "doc.on.doc", label: copied ? "已复制提问" : "复制提问") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                    copied = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(2))
+                        copied = false
+                    }
+                }
+            }
+            .padding(DS.Space.sm)
+            .opacity(hovered || copied ? 1 : 0)
+        }
+        .onHover { hovered = $0 }
+    }
+}
+
+struct TurnWaitingRow: View {
+    let agent: Agent
+
+    var body: some View {
+        HStack(spacing: DS.Space.md) {
+            AgentBadge(agent: agent, showsName: false, isRunning: true)
+            Text("正在思考…")
+                .font(DS.Typography.control)
+                .foregroundStyle(DS.Color.contentSecondary)
+        }
+        .frame(height: DS.Size.controlSm)
+    }
+}
+
+struct TurnFooterView: View {
+    let copyableReply: String
+    let isHovered: Bool
+    @State private var copied = false
+
+    var body: some View {
+        HStack(spacing: DS.Space.sm) {
+            HStack(spacing: 0) {
+                IconButton(copied ? "checkmark" : "doc.on.doc", label: copied ? "已复制完整回复" : "复制完整回复") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(copyableReply, forType: .string)
+                    copied = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(2))
+                        copied = false
+                    }
+                }
+            }
+            .opacity(isHovered || copied ? 1 : 0)
+
+            if copied {
+                Text("已复制")
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Color.contentSecondary)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .frame(height: DS.Size.controlSm)
+    }
+}
+
+struct ConversationTurnView: View {
+    let turn: ConversationTurn
+    let agent: Agent
+    let workspaceName: String?
+    let answer: (String) -> Void
+    @State private var turnHovered = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.Space.lg) {
+            if let prompt = turn.prompt {
+                PromptBlockView(text: prompt.text, files: prompt.files)
+            }
+
+            if turn.isWaitingFirstOutput {
+                TurnWaitingRow(agent: agent)
+            }
+
+            ForEach(turn.items) { item in
+                renderItem(item)
+            }
+
+            if !turn.isRunning, let reply = turn.copyableReply {
+                TurnFooterView(copyableReply: reply, isHovered: turnHovered)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onHover { turnHovered = $0 }
+    }
+
+    @ViewBuilder
+    private func renderItem(_ item: TurnRenderItem) -> some View {
+        switch item {
+        case let .processGroup(group):
+            ProcessGroupView(group: group)
+
+        case let .plan(_, snapshot):
+            PlanBlockView(snapshot: snapshot)
+
+        case let .prose(_, text, isStreaming):
+            MarkdownStreamView(text: text, isStreaming: isStreaming)
+
+        case let .code(_, language, source):
+            CodeBlockView(language: language, source: source, isClosed: true)
+
+        case let .pendingDecision(_, decision):
+            PermissionCardView(
+                decision: decision,
+                agent: agent,
+                workspaceName: workspaceName,
+                answer: answer
+            )
+
+        case let .note(_, text):
+            HStack(spacing: DS.Space.sm) {
+                Image(systemName: "info.circle")
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Color.contentTertiary)
                 Text(text)
-                    .font(DS.Typography.bodyReading)
-                    .foregroundStyle(DS.Color.contentPrimary)
-                    .lineSpacing(DS.Typography.bodyReadingLineSpacing)
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Color.contentSecondary)
                     .textSelection(.enabled)
             }
-            .padding(DS.Space.xl)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.md, style: .continuous))
-            .padding(.vertical, DS.Space.lg)
+            .padding(.top, DS.Space.xxs)
+        }
+    }
+}
 
-        case let .tool(item):
-            HStack(spacing: DS.Space.md) {
-                Image(systemName: item.symbolName)
-                    .font(DS.Typography.caption)
-                    .frame(width: DS.Size.iconLg)
-                Text(item.title)
-                    .font(DS.Typography.control)
-                Spacer()
-            }
-            .foregroundStyle(DS.Color.contentSecondary)
-            .padding(.horizontal, DS.Space.md)
-            .frame(height: DS.Size.controlSm)
+/// Standalone single-block renderer preserved for granular component previews.
+struct BlockView: View {
+    let block: Block
+    var agent: Agent = .agy
+    var workspaceName: String? = nil
+    let answer: (String) -> Void
+
+    var body: some View {
+        switch block {
+        case let .prompt(text, files):
+            PromptBlockView(text: text, files: files)
 
         case let .thought(text):
-            Text(text)
-                .font(DS.Typography.control)
-                .foregroundStyle(DS.Color.contentSecondary)
-                .padding(.top, DS.Space.sm)
+            ThoughtRowView(text: text, isLive: false)
 
         case let .plan(snapshot):
-            Text(snapshot.markdown ?? snapshot.entries.map(\.content).joined(separator: "\n"))
-                .font(DS.Typography.control)
-                .foregroundStyle(DS.Color.contentPrimary)
-                .padding(.top, DS.Space.sm)
+            PlanBlockView(snapshot: snapshot)
 
-        case let .decisionRecord(receipt):
-            Text("\(receipt.title) · \(receipt.choice ?? "已取消")")
-                .font(DS.Typography.caption)
-                .foregroundStyle(DS.Color.contentSecondary)
-                .padding(.top, DS.Space.sm)
+        case let .tool(item):
+            ToolTimelineRowView(item: item)
 
         case let .prose(text):
-            Text(
-                (try? AttributedString(
-                    markdown: text,
-                    options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-                )) ?? AttributedString(text)
-            )
-            .font(DS.Typography.bodyReading)
-            .foregroundStyle(DS.Color.contentPrimary)
-            .lineSpacing(DS.Typography.bodyReadingLineSpacing)
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.top, DS.Space.xl)
+            MarkdownStreamView(text: text, isStreaming: false)
 
         case let .code(language, source):
-            VStack(alignment: .leading, spacing: DS.Space.sm) {
-                HStack(spacing: DS.Space.md) {
-                    Text(language)
-                        .font(DS.Typography.captionMedium)
-                        .foregroundStyle(DS.Color.contentSecondary)
-                    Spacer()
-                    IconButton(copied ? "checkmark" : "doc.on.doc", label: "复制代码") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(source, forType: .string)
-                        copied = true
-                        Task {
-                            try? await Task.sleep(for: .seconds(2))
-                            copied = false
-                        }
-                    }
-                }
-                Text(source)
-                    .font(DS.Typography.code)
-                    .foregroundStyle(DS.Color.contentPrimary)
-                    .lineSpacing(DS.Typography.codeLineSpacing)
-                    .textSelection(.enabled)
-            }
-            .padding(.horizontal, DS.Space.xl)
-            .padding(.top, DS.Space.md)
-            .padding(.bottom, DS.Space.xl)
-            .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.md, style: .continuous))
-            .padding(.top, DS.Space.lg)
+            CodeBlockView(language: language, source: source, isClosed: true)
 
         case let .pendingDecision(decision):
-            VStack(alignment: .leading, spacing: DS.Space.lg) {
-                HStack(spacing: DS.Space.md) {
-                    Image(systemName: "hand.raised.fill")
-                        .font(DS.Typography.controlMedium)
-                        .foregroundStyle(DS.Color.statusWarning)
-                    Text(decision.title)
-                        .font(DS.Typography.controlSemibold)
-                        .foregroundStyle(DS.Color.contentPrimary)
-                }
-                GlassEffectContainer(spacing: DS.Space.md) {
-                    HStack(spacing: DS.Space.md) {
-                        ForEach(Array(decision.choices.enumerated()), id: \.offset) { index, choice in
-                            ActionButton(choice, variant: index == 0 ? .primary : .secondary) {
-                                answer(choice)
-                            }
-                        }
-                    }
-                }
-            }
-            .padding(DS.Space.xl)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(DS.Color.surfaceRaised, in: .rect(cornerRadius: DS.Radius.md, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
-                    .strokeBorder(DS.Color.borderElevated, lineWidth: 1)
+            PermissionCardView(
+                decision: decision,
+                agent: agent,
+                workspaceName: workspaceName,
+                answer: answer
             )
-            .overlay(alignment: .leading) {
-                Capsule()
-                    .fill(DS.Color.statusWarning)
-                    .frame(width: DS.Size.accentBarWidth)
-                    .padding(.vertical, DS.Space.lg)
-            }
-            .dsShadow(DS.Shadow.floating)
-            .padding(.top, DS.Space.xl)
+
+        case let .decisionRecord(receipt):
+            DecisionRecordRowView(receipt: receipt)
 
         case let .note(text):
             Text(text)
                 .font(DS.Typography.caption)
                 .foregroundStyle(DS.Color.contentSecondary)
-                .padding(.top, DS.Space.lg)
         }
     }
 }

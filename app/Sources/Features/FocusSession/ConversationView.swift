@@ -6,39 +6,49 @@ struct ConversationView: View {
     let chat: Conversation
     let engine: any CoreEngineClient
     var catalog: SessionCatalog? = nil
+    var projectInfo: WorkspaceProject? = nil
     let selectAgent: (Agent) -> Void
     var autoFollowOutput = true
     var sendShortcut: SendShortcut = .returnKey
     @State private var follow = true
 
     var body: some View {
+        let turns = TurnGrouping.build(blocks: chat.blocks, isSessionRunning: chat.running)
+
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    if chat.blocks.isEmpty && chat.native != nil {
-                        ContentUnavailableView(
-                            chat.syncing ? "正在加载会话" : "暂无可显示的消息",
-                            systemImage: "text.bubble"
-                        )
-                        .padding(.top, DS.Space.xxxl)
-                    } else if chat.blocks.isEmpty {
-                        ContentUnavailableView(
-                            "新会话",
-                            systemImage: "text.bubble",
-                            description: Text(
-                                chat.project.map { "在 \($0) 中与 \(chat.agent.rawValue) (\(chat.model)) 对话" }
-                                    ?? "在独立聊天中与 \(chat.agent.rawValue) (\(chat.model)) 对话"
+                VStack(alignment: .leading, spacing: DS.Space.xxl) {
+                    if turns.isEmpty {
+                        EmptySessionStageView(chat: chat, projectInfo: projectInfo)
+                    } else {
+                        ForEach(turns) { turn in
+                            ConversationTurnView(
+                                turn: turn,
+                                agent: chat.agent,
+                                workspaceName: chat.project,
+                                answer: { choice in engine.answer(choice, in: chat) }
                             )
+                        }
+                    }
+
+                    if projectInfo?.directoryMissing == true {
+                        SessionStatusBanner(
+                            icon: "folder.badge.questionmark",
+                            message: "项目原目录不可访问，历史记录保持只读。请在侧边栏右键重新定位目录。",
+                            isWarning: true
                         )
-                        .padding(.top, DS.Space.xxxl)
+                    } else if chat.origin == .interrupted && !chat.running {
+                        SessionStatusBanner(
+                            icon: "exclamationmark.arrow.trianglehead.2.clockwise.rotate.90",
+                            message: "上一轮对话在完成前中断，已保留最后保存的本地记录。发送新消息将继续会话。"
+                        )
                     }
-                    ForEach(chat.blocks.indices, id: \.self) { i in
-                        BlockView(block: chat.blocks[i]) { engine.answer($0, in: chat) }
-                    }
+
                     Color.clear
-                        .frame(height: DS.Size.conversationBottomBuffer)
+                        .frame(height: DS.Space.xxl)
                         .id("bottom")
                 }
+                .padding(.top, DS.Space.xl)
                 .frame(maxWidth: DS.Size.readingMaxWidth, alignment: .leading)
                 .padding(.horizontal, DS.Space.xxxl)
                 .frame(maxWidth: .infinity)
@@ -47,10 +57,12 @@ struct ConversationView: View {
             .onScrollPhaseChange { _, phase, context in
                 if phase == .interacting { follow = false }
                 if phase == .idle {
-                    let threshold = DS.Size.conversationBottomBuffer + DS.Space.xxl
+                    let threshold = DS.Space.xxxl * 2
                     let atBottom = context.geometry.visibleRect.maxY >= context.geometry.contentSize.height - threshold
-                    withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
-                        follow = atBottom
+                    if follow != atBottom {
+                        withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                            follow = atBottom
+                        }
                     }
                 }
             }
@@ -65,13 +77,20 @@ struct ConversationView: View {
                     follow = false
                 }
             }
-            .onChange(of: chat.blocks.last) {
-                if autoFollowOutput && follow { proxy.scrollTo("bottom", anchor: .bottom) }
+            .onChange(of: chat.streamRevision) {
+                if autoFollowOutput && follow {
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                }
+            }
+            .onChange(of: chat.blocks.count) {
+                if autoFollowOutput && follow {
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 GlassEffectContainer(spacing: DS.Space.md) {
                     VStack(spacing: DS.Space.sm) {
-                        if !follow {
+                        if !follow && !turns.isEmpty {
                             ActionButton("回到最新", systemImage: "arrow.down", variant: .secondary) {
                                 withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
                                     follow = true
@@ -82,8 +101,13 @@ struct ConversationView: View {
                         }
 
                         if let error = chat.syncError {
-                            Text(error).font(DS.Typography.control).foregroundStyle(DS.Color.contentSecondary)
+                            SessionStatusBanner(
+                                icon: "exclamationmark.circle",
+                                message: error,
+                                isWarning: true
+                            )
                         }
+
                         Composer(
                             chat: chat,
                             engine: engine,
@@ -91,7 +115,7 @@ struct ConversationView: View {
                             selectAgent: selectAgent,
                             sendShortcut: sendShortcut
                         )
-                            .disabled(chat.syncing && chat.blocks.isEmpty)
+                        .disabled((chat.syncing && chat.blocks.isEmpty) || projectInfo?.directoryMissing == true)
                     }
                     .frame(maxWidth: DS.Size.readingMaxWidth)
                     .padding(.horizontal, DS.Space.xxxl)

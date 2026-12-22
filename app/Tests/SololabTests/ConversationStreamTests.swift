@@ -1,0 +1,198 @@
+import Foundation
+import SololabCore
+import Testing
+@testable import Sololab
+
+@MainActor struct ConversationStreamTests {
+    @Test func markdownParserHandlesStreamingCodeFencesTablesListsAndLinkSafety() {
+        // 1. Streaming unclosed fence across chunks
+        let partial = "前导说明\n\n```swi"
+        let partialBlocks = MarkdownBlockParser.parse(partial)
+        #expect(partialBlocks == [
+            .paragraph(text: "前导说明"),
+            .codeFence(language: "swi", code: "", isClosed: false)
+        ])
+
+        let midStream = "前导说明\n\n```swift\nlet x = 1"
+        let midBlocks = MarkdownBlockParser.parse(midStream)
+        #expect(midBlocks == [
+            .paragraph(text: "前导说明"),
+            .codeFence(language: "swift", code: "let x = 1", isClosed: false)
+        ])
+
+        let completed = """
+        # 标题一
+
+        > 引用第一行
+        > 引用第二行
+
+        - [x] 已完成任务
+        - [ ] 待办任务
+
+        | 名称 | 对齐 | 数值 |
+        | :--- | :---: | ---: |
+        | Alpha | 居中 | 42 |
+
+        ```swift
+        let x = 1
+        ```
+        """
+        let fullBlocks = MarkdownBlockParser.cachedBlocks(for: completed, isStreaming: false)
+        let cachedHit = MarkdownBlockParser.cachedBlocks(for: completed, isStreaming: false)
+        #expect(fullBlocks == cachedHit)
+        #expect(fullBlocks.count == 5)
+        #expect(fullBlocks[0] == .heading(level: 1, text: "标题一"))
+        #expect(fullBlocks[1] == .blockquote(text: "引用第一行\n引用第二行"))
+        #expect(fullBlocks[2] == .list(items: [
+            MarkdownListItem(indentLevel: 0, ordinal: nil, checkbox: true, text: "已完成任务"),
+            MarkdownListItem(indentLevel: 0, ordinal: nil, checkbox: false, text: "待办任务")
+        ]))
+        #expect(fullBlocks[3] == .table(
+            headers: ["名称", "对齐", "数值"],
+            alignments: [.leading, .center, .trailing],
+            rows: [["Alpha", "居中", "42"]]
+        ))
+        #expect(fullBlocks[4] == .codeFence(language: "swift", code: "let x = 1", isClosed: true))
+
+        // 2. Link scheme filtering: allow https/mailto, strip file/javascript
+        let safeAttr = MarkdownInlineFormatter.attributed("[文档](https://example.com) 与 [本地](file:///etc/hosts) 与 [脚本](javascript:alert(1))")
+        let activeLinks = safeAttr.runs.compactMap(\.link)
+        #expect(activeLinks.count == 1)
+        #expect(activeLinks.first?.absoluteString == "https://example.com")
+    }
+
+    @Test func unifiedDiffBuilderDistinguishesMissingEmptyAndModifiedSnapshots() {
+        let noSnapshot = UnifiedDiffBuilder.buildLines(oldText: nil, newText: "a\nb")
+        #expect(noSnapshot.count == 2 && noSnapshot.allSatisfy { $0.kind == .added })
+
+        let newFile = UnifiedDiffBuilder.lineStats(oldText: "", newText: "line1\nline2\n")
+        #expect(newFile.added == 2 && newFile.removed == 0)
+
+        let modified = UnifiedDiffBuilder.lineStats(
+            oldText: "keep\nold1\nold2\ntail",
+            newText: "keep\nnew1\ntail"
+        )
+        #expect(modified.added == 1 && modified.removed == 2)
+    }
+
+    @Test func turnGroupingAutoCollapsesCompletedProcessKeepsPlanVisibleAndPinsFailures() {
+        // 1. Waiting for first chunk
+        let waiting = TurnGrouping.build(blocks: [.prompt("你好", [])], isSessionRunning: true)
+        #expect(waiting.count == 1)
+        #expect(waiting[0].isWaitingFirstOutput && waiting[0].items.isEmpty)
+
+        // 2. Live process stays expanded while tools/thoughts are at the active frontier
+        let liveBlocks: [Block] = [
+            .prompt("重构", ["a.swift"]),
+            .thought("先读文件"),
+            .tool(ToolItem(id: "t1", kind: .read, title: "Read a.swift", status: .inProgress))
+        ]
+        let liveTurns = TurnGrouping.build(blocks: liveBlocks, isSessionRunning: true)
+        guard case let .processGroup(liveGroup) = liveTurns[0].items.first else {
+            Issue.record("Expected live processGroup")
+            return
+        }
+        #expect(liveGroup.isLiveFrontier && !liveGroup.shouldAutoCollapse)
+
+        // 3. Process auto-collapses once prose begins or turn finishes, while Plan stays outside
+        let streamedWithPlanAndProse: [Block] = [
+            .prompt("重构", ["a.swift"]),
+            .thought("先读文件"),
+            .tool(ToolItem(id: "t1", kind: .read, title: "Read a.swift", status: .completed)),
+            .plan(PlanSnapshot(planId: "p1", entries: [PlanEntry(content: "步骤一", status: .completed)])),
+            .tool(ToolItem(
+                id: "t2",
+                kind: .edit,
+                title: "Edit a.swift",
+                status: .completed,
+                diffs: [FileDiff(path: "/repo/a.swift", oldText: "a", newText: "b\nc")]
+            )),
+            .prose("已完成修改。")
+        ]
+        let collapsedTurns = TurnGrouping.build(blocks: streamedWithPlanAndProse, isSessionRunning: true)
+        #expect(collapsedTurns[0].items.count == 4)
+        if case let .processGroup(firstGroup) = collapsedTurns[0].items[0] {
+            #expect(firstGroup.shouldAutoCollapse)
+        } else {
+            Issue.record("Expected first collapsed processGroup")
+        }
+        if case .plan = collapsedTurns[0].items[1] {
+            // Plan stays top-level and visible
+        } else {
+            Issue.record("Expected top-level plan item")
+        }
+        if case let .processGroup(secondGroup) = collapsedTurns[0].items[2] {
+            #expect(secondGroup.shouldAutoCollapse)
+            #expect(secondGroup.aggregateDiffStats?.added == 2)
+            #expect(secondGroup.aggregateDiffStats?.removed == 1)
+        } else {
+            Issue.record("Expected second collapsed processGroup")
+        }
+        #expect(collapsedTurns[0].copyableReply == "已完成修改。")
+
+        // 4. Failed tool prevents auto-collapse even after turn finishes
+        let failedBlocks: [Block] = [
+            .prompt("跑测试", []),
+            .tool(ToolItem(id: "f1", kind: .execute, title: "swift test", status: .failed, terminalOutput: "exit 1")),
+            .prose("测试失败。")
+        ]
+        let failedTurns = TurnGrouping.build(blocks: failedBlocks, isSessionRunning: false)
+        guard case let .processGroup(failedGroup) = failedTurns[0].items.first else {
+            Issue.record("Expected processGroup for failed tool")
+            return
+        }
+        #expect(failedGroup.hasFailure && !failedGroup.shouldAutoCollapse)
+    }
+
+    @Test func richACPStreamRoundTripThroughEngineBridge() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = root.appendingPathComponent("agy")
+        let script = #"""
+        #!/bin/sh
+        [ "$#" -eq 1 ] && [ "$1" = "acp" ] || exit 64
+        set -eu
+        emit() { printf '%s\n' "$1"; }
+        IFS= read -r _
+        emit '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"promptCapabilities":{"embeddedContext":true}}}}'
+        IFS= read -r _
+        emit '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"rich-1","models":{"currentModelId":"gemini-pro"}}}'
+        IFS= read -r _
+        emit '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"rich-1","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"分析差异。"}}}}'
+        emit '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"rich-1","update":{"sessionUpdate":"plan","entries":[{"content":"修改文件","status":"completed"}]}}}'
+        emit '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"rich-1","update":{"sessionUpdate":"tool_call","toolCallId":"e1","kind":"edit","title":"编辑 demo.swift","status":"completed","content":[{"type":"diff","path":"/tmp/demo.swift","oldText":"old","newText":"new"}]}}}'
+        emit '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"rich-1","update":{"sessionUpdate":"usage_update","used":400,"size":2000}}}'
+        emit '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"rich-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"```swift\nlet ok = true\n```"}}}}'
+        emit '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+        """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+
+        let store = WorkbenchStore(chats: [])
+        store.addProject(root)
+        store.newChat(in: root.lastPathComponent)
+        let engine = RustCoreEngineClient(store: store, executable: executable)
+        defer { engine.shutdown() }
+
+        let chat = store.current
+        let initialRevision = chat.streamRevision
+        chat.draft = "执行结构化流测试"
+        engine.send(chat)
+        for _ in 0..<300 where chat.running {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(!chat.running)
+        #expect(chat.streamRevision > initialRevision)
+        #expect(chat.contextUsage == ContextUsage(used: 400, size: 2000))
+        try #require(chat.blocks.count == 5)
+        #expect(chat.blocks[1] == .thought("分析差异。"))
+        #expect(chat.blocks[2] == .plan(PlanSnapshot(entries: [PlanEntry(content: "修改文件", status: .completed)])))
+        if case let .tool(tool) = chat.blocks[3] {
+            #expect(tool.kind == .edit && tool.status == .completed && tool.diffs.count == 1)
+        } else {
+            Issue.record("Expected structured edit tool block")
+        }
+        #expect(chat.blocks[4] == .prose("```swift\nlet ok = true\n```"))
+    }
+}
