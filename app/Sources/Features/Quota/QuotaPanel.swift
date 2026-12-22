@@ -55,7 +55,7 @@ struct QuotaPanel: View {
     let model: QuotaModel
     let openSettings: () -> Void
     let close: () -> Void
-    @State private var activity = QuotaActivity([], agent: nil, now: .now)
+    @State private var activity = QuotaActivity([], now: .now)
 
     var body: some View {
         VStack(spacing: DS.Space.md) {
@@ -72,17 +72,14 @@ struct QuotaPanel: View {
         .frame(width: DS.Size.quotaWidth, height: DS.Size.quotaHeight)
         .font(DS.Typography.control.monospacedDigit())
         .foregroundStyle(DS.Color.contentPrimary)
-        .onChange(of: store.chats.map { $0.usage.count }, initial: true) { summarize() }
+        .onChange(of: store.usageSamples, initial: true) { summarize() }
         .onChange(of: model.updated) { summarize() }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in summarize() }
         .task { await model.refresh() }
     }
 
     private func summarize() {
-        let samples = store.chats.flatMap { chat in
-            chat.usage.map { UsageSample(agent: chat.agent, turn: $0) }
-        }
-        activity = QuotaActivity(samples, agent: nil, now: .now)
+        activity = QuotaActivity(store.usageSamples, now: .now)
     }
 
     private var header: some View {

@@ -30,7 +30,15 @@ enum UsageColumn: String, CaseIterable {
     }
 }
 
-struct UsageSample {
+extension WorkbenchStore {
+    var usageSamples: [UsageSample] {
+        chats.flatMap { chat in
+            chat.usage.map { UsageSample(agent: chat.agent, turn: $0) }
+        }
+    }
+}
+
+struct UsageSample: Equatable {
     let agent: Agent
     let turn: TurnUsage
     var date: Date { Date(timeIntervalSince1970: turn.completedAt) }
@@ -123,11 +131,16 @@ struct UsageReport {
         var tokens: Double?
     }
 
+    static let agents = Agent.allCases.filter(\.isACPIntegrated)
     private(set) var total = UsageTotals()
+    private(set) var daily: [Date: UsageTotals] = [:]
     private(set) var trend: [Bucket] = []
     private var groups: [UsageGrouping: [UsageRow.Key: UsageTotals]] = [:]
 
-    init(_ samples: [UsageSample], period: UsagePeriod, agents: Set<Agent>, now: Date, calendar: Calendar = .current) {
+    // The activity calendar can extend farther back than the selected reporting period.
+    // Only daily counts and tokens from those earlier days are needed by the panel.
+    init(_ samples: [UsageSample], period: UsagePeriod, agents: Set<Agent>, now: Date,
+         calendar: Calendar = .current, activityStart: Date? = nil) {
         let dayFormat = Date.ISO8601FormatStyle(timeZone: calendar.timeZone).year().month().day()
         let today = calendar.startOfDay(for: now)
         let cutoff = calendar.date(byAdding: .day, value: 1 - period.rawValue, to: today) ?? today
@@ -135,20 +148,25 @@ struct UsageReport {
         var buckets: [Date: Double] = [:]
         let unit: Calendar.Component = period == .today ? .hour : .day
         for sample in samples where agents.contains(sample.agent) && sample.date <= now {
-            guard period == .all || sample.date >= cutoff else { continue }
+            let inPeriod = period == .all || sample.date >= cutoff
+            guard inPeriod || sample.date >= (activityStart ?? cutoff) else { continue }
             let turn = sample.turn
             let day = calendar.startOfDay(for: sample.date)
+            let estimate = inPeriod ? ModelPrice.lookup(turn.model)?.estimateUSD(for: turn) : nil
+            daily[day, default: UsageTotals()].add(turn, estimate: estimate)
+            guard inPeriod else { continue }
             first = min(first, day)
-            let estimate = ModelPrice.lookup(turn.model)?.estimateUSD(for: turn)
             total.add(turn, estimate: estimate)
             groups[.model, default: [:]][.model(sample.agent, turn.model ?? "未知模型"), default: UsageTotals()].add(turn, estimate: estimate)
             groups[.agent, default: [:]][.agent(sample.agent), default: UsageTotals()].add(turn, estimate: estimate)
-            groups[.day, default: [:]][.day(day.formatted(dayFormat)), default: UsageTotals()].add(turn, estimate: estimate)
             if let tokens = turn.total, let start = calendar.dateInterval(of: unit, for: sample.date)?.start {
                 buckets[start, default: 0] += Double(tokens)
             }
         }
 
+        for (day, totals) in daily where period == .all || day >= cutoff {
+            groups[.day, default: [:]][.day(day.formatted(dayFormat))] = totals
+        }
         let start = period == .all ? first : cutoff
         guard let end = calendar.date(byAdding: .day, value: 1, to: today),
               let span = calendar.dateComponents([unit], from: start, to: end).value(for: unit) else { return }

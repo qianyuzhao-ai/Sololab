@@ -24,7 +24,7 @@ struct UsageReportTests {
         let first = calendar.date(byAdding: .day, value: -29, to: today)!.timeIntervalSince(now)
         let samples = [sample(.agy), sample(.codex, offset: 1), sample(.codex, reported: false),
                        sample(.codex, offset: first), sample(.codex, offset: first - 1)]
-        let panel = QuotaActivity(samples, agent: .codex, now: now, calendar: calendar)
+        let panel = QuotaActivity(samples, agents: [.codex], now: now, calendar: calendar)
         #expect(panel.trend.count == 30 && panel.weeks.count == 20)
         #expect(panel.month.calls == 2 && panel.month[.total] == 100)
         #expect(panel.month.partial(.total))
@@ -33,7 +33,26 @@ struct UsageReportTests {
         #expect(panel.weeks.last?[1].id == today)
         #expect(panel.weeks.last?[1].totals.calls == 1)
         #expect(panel.weeks.flatMap { $0 }.reduce(0) { $0 + $1.totals.calls } == 3)
-        #expect(QuotaActivity(samples, agent: nil, now: now, calendar: calendar).month[.total] == 200)
+        #expect(QuotaActivity(samples, now: now, calendar: calendar).month[.total] == 200)
+    }
+
+    @MainActor @Test func quotaMatchesSettingsForRealStoreUpdatesAndExtendedHistory() {
+        let codex = Conversation("A", .codex, project: nil)
+        let agy = Conversation("B", .agy, project: nil)
+        let store = WorkbenchStore(chats: [codex, agy])
+        codex.usage = [sample(.codex).turn, sample(.codex, offset: -40 * 86400).turn]
+        agy.usage = [sample(.agy, offset: -86400, reported: false).turn]
+        let samples = store.usageSamples
+        let settings = UsageReport(samples, period: .month, agents: Set(UsageReport.agents), now: now)
+        let panel = QuotaActivity(samples, now: now)
+        #expect(panel.month[.total] == settings.total[.total])
+        #expect(panel.month.calls == settings.total.calls && panel.month.calls == 2)
+        #expect(panel.trend.map { $0.totals[.total] } == settings.trend.map(\.tokens))
+        #expect(panel.weeks.joined().reduce(0) { $0 + $1.totals.calls } == 3)
+        #expect(settings.rows(.day).count == 2)
+        codex.usage[0].total = 200
+        #expect(samples != store.usageSamples)
+        #expect(QuotaActivity(store.usageSamples, now: now).month[.total] == 200)
     }
 
     @Test func periodUsesLocalDaysAndFiltersAgents() {

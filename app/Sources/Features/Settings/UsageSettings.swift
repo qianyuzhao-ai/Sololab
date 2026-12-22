@@ -2,14 +2,13 @@ import SwiftUI
 
 struct UsageSettings: View {
     let store: WorkbenchStore
-    private static let agents = Agent.allCases.filter(\.isACPIntegrated)
+    private static let agents = UsageReport.agents
     @State private var selected = Set(agents)
     @State private var period = UsagePeriod.month
     @State private var updated = Date.now
-    @State private var samples: [UsageSample] = []
 
     var body: some View {
-        let report = UsageReport(samples, period: period, agents: selected, now: updated)
+        let report = UsageReport(store.usageSamples, period: period, agents: selected, now: updated)
         VStack(alignment: .leading, spacing: DS.Space.xl) {
             filters
             UsageOverview(report: report, period: period, agents: Self.agents.filter(selected.contains), now: updated)
@@ -19,14 +18,11 @@ struct UsageSettings: View {
                 .foregroundStyle(DS.Color.contentSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .onChange(of: store.chats.map { $0.usage.count }, initial: true) { refresh() }
+        .onChange(of: store.usageSamples, initial: true) { refresh() }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in refresh() }
     }
 
     private func refresh() {
-        samples = store.chats.flatMap { chat in
-            chat.usage.map { UsageSample(agent: chat.agent, turn: $0) }
-        }
         updated = .now
     }
 

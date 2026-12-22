@@ -11,25 +11,22 @@ struct QuotaActivity {
     let trend: [Day]
     let month: UsageTotals
 
-    init(_ samples: [UsageSample], agent: Agent?, now: Date, calendar: Calendar = .current) {
+    init(_ samples: [UsageSample], agents: Set<Agent> = Set(UsageReport.agents), now: Date, calendar: Calendar = .current) {
         let today = calendar.startOfDay(for: now)
         let startOfWeek = calendar.dateInterval(of: .weekOfYear, for: today)?.start ?? today
         func offset(_ days: Int, from date: Date) -> Date {
             calendar.date(byAdding: .day, value: days, to: date) ?? date
         }
         let first = offset(-19 * 7, from: startOfWeek)
-        var daily: [Date: UsageTotals] = [:]
-        for sample in samples where (agent == nil || agent == sample.agent)
-            && sample.date >= first && sample.date <= now {
-            daily[calendar.startOfDay(for: sample.date), default: UsageTotals()].add(sample.turn, estimate: nil)
-        }
+        let report = UsageReport(samples, period: .month, agents: agents, now: now,
+                                 calendar: calendar, activityStart: first)
         func day(_ date: Date) -> Day {
-            Day(id: date, totals: daily[date] ?? UsageTotals())
+            Day(id: date, totals: report.daily[date] ?? UsageTotals())
         }
         weeks = (0..<20).map { week in
             (0..<7).map { day(offset(week * 7 + $0, from: first)) }
         }
-        trend = (-29...0).map { day(offset($0, from: today)) }
-        month = trend.reduce(into: UsageTotals()) { $0.merge($1.totals) }
+        trend = report.trend.map { day($0.id) }
+        month = report.total
     }
 }
