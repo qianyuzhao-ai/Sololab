@@ -112,12 +112,14 @@ import SololabCore
             guard let activeCatalog, agent == .agy else { return value }
             return activeCatalog.effort(for: chat.modelId, agent: agent).levels.contains { $0.value == value } ? value : nil
         }
-        let turnConfig: TurnConfig? = (chat.modelId != nil || chat.thoughtLevel != nil)
+        let turnConfig: TurnConfig? = (chat.modelId != nil || chat.thoughtLevel != nil || chat.modeId != nil)
             ? TurnConfig(
                 modelConfigId: activeCatalog?.modelConfigId,
                 modelId: chat.modelId,
                 thoughtConfigId: activeCatalog?.thoughtConfigId,
-                thoughtLevel: level
+                thoughtLevel: level,
+                modeConfigId: activeCatalog?.modeConfigId,
+                modeId: chat.modeId
             )
             : nil
         if let error = core.submit(id: id.uuidString, directory: directory, text: text, files: files,
@@ -159,6 +161,11 @@ import SololabCore
                     if view.thoughtLevel != nil || view.catalog != nil {
                         chat.thoughtLevel = view.thoughtLevel
                         chat.thoughtLevelName = view.catalog?.thoughtLevels.first { $0.value == view.thoughtLevel }?.name ?? view.thoughtLevel
+                    }
+                    if let modeId = view.modeId {
+                        let modes = view.catalog?.modes ?? store?.agentCatalogs[agent]?.modes ?? []
+                        chat.modeId = modeId
+                        chat.modeName = modes.first { $0.id == modeId }?.name ?? modeId
                     }
                     var blocks = view.blocks.map(Block.init)
                     if view.running || view.submitted || !chat.draft.isEmpty || !chat.files.isEmpty {
@@ -202,14 +209,14 @@ import SololabCore
         try await Task.detached { [core] in try core.listHistory() }.value
     }
 
-    private func read(_ native: NativeSession, local: [SololabCore.Output]) async throws -> (blocks: [Block], model: String?, modelId: String?, thoughtLevel: String?, catalog: SessionCatalog?) {
+    private func read(_ native: NativeSession, local: [SololabCore.Output]) async throws -> (blocks: [Block], model: String?, modelId: String?, thoughtLevel: String?, modeId: String?, catalog: SessionCatalog?) {
         let replay = try await Task.detached { [core] in
             let remote = try core.readHistory(native: native)
             let blocks = try reconcileHistory(local: local, remote: remote.blocks)
-            return (blocks, remote.model, remote.modelId, remote.thoughtLevel, remote.catalog)
+            return (blocks, remote.model, remote.modelId, remote.thoughtLevel, remote.modeId, remote.catalog)
         }.value
         try Task.checkCancellation()
-        return (replay.0.map(Block.init), replay.1, replay.2, replay.3, replay.4)
+        return (replay.0.map(Block.init), replay.1, replay.2, replay.3, replay.4, replay.5)
     }
 
     func sync(_ chat: Conversation) async {
@@ -233,6 +240,11 @@ import SololabCore
             if result.thoughtLevel != nil || result.catalog != nil {
                 chat.thoughtLevel = result.thoughtLevel
                 chat.thoughtLevelName = result.catalog?.thoughtLevels.first { $0.value == result.thoughtLevel }?.name ?? result.thoughtLevel
+            }
+            if let modeId = result.modeId {
+                let modes = result.catalog?.modes ?? store?.agentCatalogs[agent]?.modes ?? []
+                chat.modeId = modeId
+                chat.modeName = modes.first { $0.id == modeId }?.name ?? modeId
             }
             let changed = chat.blocks != result.blocks
             if changed { chat.blocks = result.blocks }

@@ -86,6 +86,9 @@ struct Composer: View {
                 ModelEffortPicker(chat: chat, catalog: catalog)
                     .disabled(busy)
 
+                AccessModePicker(chat: chat, catalog: catalog)
+                    .disabled(busy)
+
                 Spacer(minLength: DS.Space.md)
 
                 ActionButton(

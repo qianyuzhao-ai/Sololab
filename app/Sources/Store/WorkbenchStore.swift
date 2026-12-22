@@ -521,7 +521,7 @@ import SololabCore
     }
 
     func updateCatalog(_ catalog: SessionCatalog, for agent: Agent) {
-        guard !catalog.models.isEmpty || !catalog.thoughtLevels.isEmpty else { return }
+        guard !catalog.models.isEmpty || !catalog.thoughtLevels.isEmpty || !catalog.modes.isEmpty else { return }
         catalogErrors[agent] = nil
         agentCatalogs[agent] = catalog
         let preferredModel = preferredDefaultModelId?(agent)
@@ -546,6 +546,8 @@ import SololabCore
             current.modelId = nil
             current.thoughtLevel = nil
             current.thoughtLevelName = nil
+            current.modeId = nil
+            current.modeName = nil
             if let catalog = agentCatalogs[agent] {
                 current.applyCatalogDefaults(
                     catalog,

@@ -158,22 +158,17 @@ struct ModelEffortPicker: View {
         Button {
             presentMenu()
         } label: {
-            HStack(spacing: DS.Space.xs) {
-                Text(summaryTitle)
-                    .font(DS.Typography.controlMedium)
-                    .foregroundStyle(hovered ? DS.Color.contentPrimary : DS.Color.contentSecondary)
-                    .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(DS.Typography.caption)
-                    .foregroundStyle(hovered ? DS.Color.contentSecondary : DS.Color.contentTertiary)
-            }
-            .padding(.horizontal, DS.Space.md)
-            .frame(height: DS.Size.controlSm)
-            .background(
-                hovered && isEnabled ? DS.Color.surfaceHover : Color.clear,
-                in: .rect(cornerRadius: DS.Radius.sm, style: .continuous)
-            )
-            .contentShape(Rectangle())
+            Text(summaryTitle)
+                .font(DS.Typography.controlMedium)
+                .foregroundStyle(hovered ? DS.Color.contentPrimary : DS.Color.contentSecondary)
+                .lineLimit(1)
+                .padding(.horizontal, DS.Space.md)
+                .frame(height: DS.Size.controlSm)
+                .background(
+                    hovered && isEnabled ? DS.Color.surfaceHover : Color.clear,
+                    in: .rect(cornerRadius: DS.Radius.sm, style: .continuous)
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(DSPressButtonStyle())
         .background(MenuAnchorView(anchorView: $anchorView))
@@ -271,5 +266,143 @@ final class ModelConfigActionTarget: NSObject {
 
     @objc private func selectChoice(_ sender: NSMenuItem) {
         (sender.representedObject as? ModelMenu.Choice)?.apply(to: chat)
+    }
+}
+
+struct AccessModePicker: View {
+    let chat: Conversation
+    let catalog: SessionCatalog?
+    @State private var hovered = false
+    @State private var anchorView: NSView?
+    @Environment(\.isEnabled) private var isEnabled
+
+    private var shouldDisplay: Bool {
+        if let catalog {
+            return !catalog.modes.isEmpty || chat.modeId != nil || chat.modeName != nil
+        }
+        return true
+    }
+
+    private var activeOption: ModeOption? {
+        guard let catalog, !catalog.modes.isEmpty else { return nil }
+        let activeId = chat.modeId ?? catalog.currentModeId
+        if let activeId, let matched = catalog.modes.first(where: { $0.id == activeId }) {
+            return matched
+        }
+        if let name = chat.modeName, let matched = catalog.modes.first(where: { $0.name == name }) {
+            return matched
+        }
+        return catalog.modes.first
+    }
+
+    private var summaryTitle: String {
+        if let option = activeOption {
+            return option.name
+        }
+        if let explicit = chat.modeName, !explicit.isEmpty {
+            return explicit
+        }
+        if let modeId = chat.modeId, !modeId.isEmpty {
+            return modeId
+        }
+        return "Default"
+    }
+
+    private var tooltipText: String {
+        if let desc = activeOption?.description, !desc.isEmpty {
+            return "访问权限：\(summaryTitle) — \(desc)"
+        }
+        return "访问权限：\(summaryTitle)"
+    }
+
+    var body: some View {
+        if shouldDisplay {
+            Button {
+                presentMenu()
+            } label: {
+                Text(summaryTitle)
+                    .font(DS.Typography.controlMedium)
+                    .foregroundStyle(hovered ? DS.Color.contentPrimary : DS.Color.contentSecondary)
+                    .lineLimit(1)
+                    .padding(.horizontal, DS.Space.md)
+                    .frame(height: DS.Size.controlSm)
+                    .background(
+                        hovered && isEnabled ? DS.Color.surfaceHover : Color.clear,
+                        in: .rect(cornerRadius: DS.Radius.sm, style: .continuous)
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(DSPressButtonStyle())
+            .background(MenuAnchorView(anchorView: $anchorView))
+            .fixedSize()
+            .opacity(isEnabled ? 1.0 : 0.55)
+            .onHover { hovered = $0 }
+            .help(tooltipText)
+            .accessibilityLabel("选择访问权限，当前为 \(summaryTitle)")
+        }
+    }
+
+    static func buildMenu(
+        chat: Conversation,
+        catalog: SessionCatalog?,
+        summaryTitle: String,
+        target: AccessModeActionTarget
+    ) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+
+        if let catalog, !catalog.modes.isEmpty {
+            let activeId = chat.modeId
+                ?? catalog.modes.first(where: { $0.name == chat.modeName })?.id
+                ?? catalog.currentModeId
+            for option in catalog.modes {
+                let item = NSMenuItem(
+                    title: option.name,
+                    action: #selector(AccessModeActionTarget.selectMode(_:)),
+                    keyEquivalent: ""
+                )
+                item.target = target
+                item.representedObject = option
+                item.state = option.id == activeId ? .on : .off
+                item.toolTip = option.description
+                item.isEnabled = true
+                menu.addItem(item)
+            }
+        } else {
+            let current = menu.addItem(withTitle: summaryTitle, action: nil, keyEquivalent: "")
+            current.state = .on
+            current.isEnabled = false
+            menu.addItem(
+                withTitle: "正在等待 \(chat.agent.rawValue) 通过 ACP 返回访问权限选项",
+                action: nil,
+                keyEquivalent: ""
+            ).isEnabled = false
+        }
+
+        return menu
+    }
+
+    private func presentMenu() {
+        guard isEnabled, let anchorView else { return }
+        let target = AccessModeActionTarget(chat: chat)
+        let menu = Self.buildMenu(chat: chat, catalog: catalog, summaryTitle: summaryTitle, target: target)
+        withExtendedLifetime(target) {
+            menu.show(above: anchorView)
+        }
+    }
+}
+
+@MainActor
+final class AccessModeActionTarget: NSObject {
+    let chat: Conversation
+
+    init(chat: Conversation) {
+        self.chat = chat
+    }
+
+    @objc func selectMode(_ sender: NSMenuItem) {
+        guard let option = sender.representedObject as? ModeOption else { return }
+        chat.modeId = option.id
+        chat.modeName = option.name
     }
 }

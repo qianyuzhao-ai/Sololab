@@ -82,6 +82,8 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable, Codable {
     var modelId: String?
     var thoughtLevel: String?
     var thoughtLevelName: String?
+    var modeId: String?
+    var modeName: String?
     var origin: SessionOrigin
     var isPinned: Bool
     var blocks: [Block]
@@ -110,6 +112,8 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable, Codable {
         modelId: String? = nil,
         thoughtLevel: String? = nil,
         thoughtLevelName: String? = nil,
+        modeId: String? = nil,
+        modeName: String? = nil,
         origin: SessionOrigin = .active,
         isPinned: Bool = false,
         id: UUID = UUID()
@@ -122,6 +126,8 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable, Codable {
         self.modelId = modelId
         self.thoughtLevel = thoughtLevel
         self.thoughtLevelName = thoughtLevelName
+        self.modeId = modeId
+        self.modeName = modeName
         self.origin = origin
         self.isPinned = isPinned
         self.blocks = blocks
@@ -151,6 +157,11 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable, Codable {
         if !onlyIfUnset || thoughtLevel == nil || !effort.levels.contains(where: { $0.value == thoughtLevel }) {
             thoughtLevel = effort.current
             thoughtLevelName = effort.levels.first { $0.value == effort.current }?.name ?? effort.current
+        }
+        if let defaultModeId = catalog.currentModeId,
+           (!onlyIfUnset || modeId == nil || !catalog.modes.contains(where: { $0.id == modeId })) {
+            modeId = defaultModeId
+            modeName = catalog.modes.first { $0.id == defaultModeId }?.name ?? defaultModeId
         }
     }
 }

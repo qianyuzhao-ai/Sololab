@@ -22,6 +22,8 @@ pub struct HistoryReplay {
     pub model: Option<String>,
     pub model_id: Option<String>,
     pub thought_level: Option<String>,
+    #[uniffi(default = None)]
+    pub mode_id: Option<String>,
     pub catalog: Option<super::SessionCatalog>,
 }
 

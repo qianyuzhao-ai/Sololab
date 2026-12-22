@@ -67,6 +67,15 @@ pub struct ConfigOptionChoice {
     pub name: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+pub struct ModeOption {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub description: Option<String>,
+}
+
 #[derive(
     Default, Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize,
 )]
@@ -77,6 +86,15 @@ pub struct SessionCatalog {
     pub thought_config_id: Option<String>,
     pub current_thought_level: Option<String>,
     pub thought_levels: Vec<ConfigOptionChoice>,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub mode_config_id: Option<String>,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub current_mode_id: Option<String>,
+    #[serde(default)]
+    #[uniffi(default = [])]
+    pub modes: Vec<ModeOption>,
 }
 
 #[derive(Default, Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -85,6 +103,10 @@ pub struct TurnConfig {
     pub model_id: Option<String>,
     pub thought_config_id: Option<String>,
     pub thought_level: Option<String>,
+    #[uniffi(default = None)]
+    pub mode_config_id: Option<String>,
+    #[uniffi(default = None)]
+    pub mode_id: Option<String>,
 }
 
 #[derive(Default, Clone, uniffi::Record)]
@@ -97,6 +119,7 @@ pub struct TurnView {
     pub model: Option<String>,
     pub model_id: Option<String>,
     pub thought_level: Option<String>,
+    pub mode_id: Option<String>,
     pub catalog: Option<SessionCatalog>,
     pub blocks: Vec<Output>,
     pub decision: Option<Decision>,
@@ -123,7 +146,7 @@ enum Command {
         Vec<String>,
         Option<NativeSession>,
         Vec<Output>,
-        Option<TurnConfig>,
+        Option<Box<TurnConfig>>,
     ),
     Answer(u64, String),
     Cancel,
@@ -216,6 +239,7 @@ impl Engine {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn submit(
         &self,
         id: String,
@@ -257,7 +281,13 @@ impl Engine {
         }
         if session
             .commands
-            .try_send(Command::Send(text, files, native, cached, config))
+            .try_send(Command::Send(
+                text,
+                files,
+                native,
+                cached,
+                config.map(Box::new),
+            ))
             .is_err()
         {
             return Some("当前会话已断开，请新建聊天。".into());

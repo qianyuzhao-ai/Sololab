@@ -1,6 +1,6 @@
 use super::{
-    Command, ConfigOptionChoice, Decision, HistoryEntry, ModelOption, NativeSession, Output,
-    Program, Provider, SessionCatalog, Shared, TurnConfig, history, prompt, update,
+    Command, ConfigOptionChoice, Decision, HistoryEntry, ModeOption, ModelOption, NativeSession,
+    Output, Program, Provider, SessionCatalog, Shared, TurnConfig, history, prompt, update,
 };
 use serde_json::{Value, json};
 use sololab_acp::Connection;
@@ -73,7 +73,11 @@ pub async fn run(
         };
         let setup = async {
             let blocks = prompt::prepare(text, files).await?;
-            if link.is_none() {
+            if let Some(client) = &mut link {
+                if let Some(cfg) = config.as_deref() {
+                    client.apply_config(cfg, &state).await?;
+                }
+            } else {
                 let cwd = match native.as_ref().map(|n| &n.cwd).or(directory.as_ref()) {
                     Some(path) => PathBuf::from(path),
                     None => {
@@ -91,7 +95,7 @@ pub async fn run(
                 link = Some(Link::spawn(&program, &cwd)?);
                 let client = link.as_mut().unwrap();
                 let replay = client
-                    .initialize(&cwd, &state, native.as_ref(), config.as_ref())
+                    .initialize(&cwd, &state, native.as_ref(), config.as_deref())
                     .await?;
                 let target = NativeSession {
                     session_id: client.session.clone(),
@@ -106,9 +110,6 @@ pub async fn run(
                     view.native = Some(target);
                     view.replay = merged;
                 });
-            } else if let Some(cfg) = config.as_ref() {
-                let client = link.as_mut().unwrap();
-                client.apply_config(cfg, &state).await?;
             }
             Ok::<_, String>(blocks)
         };
@@ -355,17 +356,23 @@ impl Link {
             .to_owned();
         let mut catalog = parse_session_catalog(&session);
         apply_catalog_to_state(state, &catalog);
-        if let Some(cfg) = config {
-            if let Some(updated) = self.apply_config_against(cfg, &catalog).await? {
-                catalog = updated;
-                apply_catalog_to_state(state, &catalog);
-            }
+        if let Some(cfg) = config
+            && let Some(updated) = self.apply_config_against(cfg, &catalog).await?
+        {
+            catalog = updated;
+            apply_catalog_to_state(state, &catalog);
         }
         Ok(std::mem::take(&mut replay.lock().unwrap().view.blocks))
     }
 
     async fn apply_config(&mut self, cfg: &TurnConfig, state: &Shared) -> Result<()> {
-        let current = state.lock().unwrap().view.catalog.clone().unwrap_or_default();
+        let current = state
+            .lock()
+            .unwrap()
+            .view
+            .catalog
+            .clone()
+            .unwrap_or_default();
         if let Some(updated) = self.apply_config_against(cfg, &current).await? {
             apply_catalog_to_state(state, &updated);
         }
@@ -395,19 +402,20 @@ impl Link {
                     json!({"sessionId": self.session, "configId": config_id, "value": model_id}),
                 )?;
                 let res = self.response().await?;
-                let parsed = parse_session_catalog(&res);
+                let parsed = merge_catalog(
+                    latest.as_ref().unwrap_or(current),
+                    parse_session_catalog(&res),
+                );
                 if !parsed.models.is_empty() || parsed.current_model_id.is_some() {
                     latest = Some(parsed);
                 }
             }
         }
         if let (Some(config_id), Some(level)) = (
-            cfg.thought_config_id
-                .as_deref()
-                .or(latest
-                    .as_ref()
-                    .and_then(|c| c.thought_config_id.as_deref())
-                    .or(current.thought_config_id.as_deref())),
+            cfg.thought_config_id.as_deref().or(latest
+                .as_ref()
+                .and_then(|c| c.thought_config_id.as_deref())
+                .or(current.thought_config_id.as_deref())),
             cfg.thought_level.as_deref().filter(|s| !s.is_empty()),
         ) {
             let active_level = latest
@@ -421,9 +429,49 @@ impl Link {
                     json!({"sessionId": self.session, "configId": config_id, "value": level}),
                 )?;
                 let res = self.response().await?;
-                let parsed = parse_session_catalog(&res);
+                let parsed = merge_catalog(
+                    latest.as_ref().unwrap_or(current),
+                    parse_session_catalog(&res),
+                );
                 if !parsed.models.is_empty() || parsed.current_thought_level.is_some() {
                     latest = Some(parsed);
+                }
+            }
+        }
+        if let Some(mode_id) = cfg.mode_id.as_deref().filter(|s| !s.is_empty()) {
+            let active_mode = latest
+                .as_ref()
+                .unwrap_or(current)
+                .current_mode_id
+                .as_deref();
+            if active_mode != Some(mode_id) {
+                if let Some(config_id) = cfg.mode_config_id.as_deref().or(latest
+                    .as_ref()
+                    .and_then(|c| c.mode_config_id.as_deref())
+                    .or(current.mode_config_id.as_deref()))
+                {
+                    self.send(
+                        "session/set_config_option",
+                        json!({"sessionId": self.session, "configId": config_id, "value": mode_id}),
+                    )?;
+                    let res = self.response().await?;
+                    let mut parsed = merge_catalog(
+                        latest.as_ref().unwrap_or(current),
+                        parse_session_catalog(&res),
+                    );
+                    if parsed.current_mode_id.is_none() {
+                        parsed.current_mode_id = Some(mode_id.to_owned());
+                    }
+                    latest = Some(parsed);
+                } else {
+                    self.send(
+                        "session/set_mode",
+                        json!({"sessionId": self.session, "modeId": mode_id}),
+                    )?;
+                    let _ = self.response().await?;
+                    let mut updated = latest.unwrap_or_else(|| current.clone());
+                    updated.current_mode_id = Some(mode_id.to_owned());
+                    latest = Some(updated);
                 }
             }
         }
@@ -644,6 +692,16 @@ impl Turn {
                     }
                 })
             }
+            Some("current_mode_update") => {
+                if let Some(mode_id) = event["currentModeId"].as_str().filter(|s| !s.is_empty()) {
+                    update(state, |v| {
+                        v.mode_id = Some(mode_id.to_owned());
+                        if let Some(cat) = &mut v.catalog {
+                            cat.current_mode_id = Some(mode_id.to_owned());
+                        }
+                    });
+                }
+            }
             _ => {}
         }
     }
@@ -786,6 +844,7 @@ pub async fn read(program: &Program, native: &NativeSession) -> Result<history::
         model: guard.view.model.take(),
         model_id: guard.view.model_id.take(),
         thought_level: guard.view.thought_level.take(),
+        mode_id: guard.view.mode_id.take(),
         catalog: guard.view.catalog.take(),
     })
 }
@@ -834,6 +893,27 @@ fn parse_session_catalog(payload: &Value) -> SessionCatalog {
                         })
                         .collect();
                 }
+            } else if category == "mode" || (category.is_empty() && id == "mode") {
+                out.mode_config_id = Some(id.to_owned());
+                out.current_mode_id = item["currentValue"].as_str().map(ToOwned::to_owned);
+                if let Some(options) = item["options"].as_array() {
+                    out.modes = options
+                        .iter()
+                        .filter_map(|opt| {
+                            let val = opt["value"].as_str()?;
+                            let name = opt["name"].as_str().unwrap_or(val);
+                            let description = opt["description"]
+                                .as_str()
+                                .filter(|s| !s.is_empty())
+                                .map(ToOwned::to_owned);
+                            Some(ModeOption {
+                                id: val.to_owned(),
+                                name: name.to_owned(),
+                                description,
+                            })
+                        })
+                        .collect();
+                }
             }
         }
     }
@@ -855,7 +935,64 @@ fn parse_session_catalog(payload: &Value) -> SessionCatalog {
                 .collect();
         }
     }
+    if out.modes.is_empty() && out.current_mode_id.is_none() {
+        let modes = &payload["modes"];
+        out.current_mode_id = modes["currentModeId"].as_str().map(ToOwned::to_owned);
+        if let Some(list) = modes["availableModes"].as_array() {
+            out.modes = list
+                .iter()
+                .filter_map(|m| {
+                    let id = m["id"].as_str()?;
+                    let name = m["name"].as_str().unwrap_or(id);
+                    let description = m["description"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .map(ToOwned::to_owned);
+                    Some(ModeOption {
+                        id: id.to_owned(),
+                        name: name.to_owned(),
+                        description,
+                    })
+                })
+                .collect();
+        }
+    }
     out
+}
+
+fn merge_catalog(base: &SessionCatalog, mut incoming: SessionCatalog) -> SessionCatalog {
+    if incoming.model_config_id.is_none() {
+        incoming.model_config_id.clone_from(&base.model_config_id);
+    }
+    if incoming.current_model_id.is_none() {
+        incoming.current_model_id.clone_from(&base.current_model_id);
+    }
+    if incoming.models.is_empty() {
+        incoming.models.clone_from(&base.models);
+    }
+    if incoming.thought_config_id.is_none() {
+        incoming
+            .thought_config_id
+            .clone_from(&base.thought_config_id);
+    }
+    if incoming.current_thought_level.is_none() {
+        incoming
+            .current_thought_level
+            .clone_from(&base.current_thought_level);
+    }
+    if incoming.thought_levels.is_empty() {
+        incoming.thought_levels.clone_from(&base.thought_levels);
+    }
+    if incoming.mode_config_id.is_none() {
+        incoming.mode_config_id.clone_from(&base.mode_config_id);
+    }
+    if incoming.current_mode_id.is_none() {
+        incoming.current_mode_id.clone_from(&base.current_mode_id);
+    }
+    if incoming.modes.is_empty() {
+        incoming.modes.clone_from(&base.modes);
+    }
+    incoming
 }
 
 fn apply_catalog_to_state(state: &Shared, catalog: &SessionCatalog) {
@@ -878,7 +1015,13 @@ fn apply_catalog_to_state(state: &Shared, catalog: &SessionCatalog) {
         if catalog.current_model_id.is_some() || catalog.current_thought_level.is_some() {
             v.thought_level.clone_from(&catalog.current_thought_level);
         }
-        if !catalog.models.is_empty() || !catalog.thought_levels.is_empty() {
+        if let Some(mode_id) = &catalog.current_mode_id {
+            v.mode_id = Some(mode_id.clone());
+        }
+        if !catalog.models.is_empty()
+            || !catalog.thought_levels.is_empty()
+            || !catalog.modes.is_empty()
+        {
             v.catalog = Some(catalog.clone());
         }
     });
@@ -947,6 +1090,15 @@ mod tests {
                         {"value": "medium", "name": "Medium"},
                         {"value": "high", "name": "High"}
                     ]
+                },
+                {
+                    "id": "mode",
+                    "category": "mode",
+                    "currentValue": "workspace-write",
+                    "options": [
+                        {"value": "read-only", "name": "Read-only", "description": "Ask before edits"},
+                        {"value": "workspace-write", "name": "Workspace access", "description": "Edit workspace files"}
+                    ]
                 }
             ]
         });
@@ -954,18 +1106,37 @@ mod tests {
         assert_eq!(catalog.model_config_id.as_deref(), Some("model"));
         assert_eq!(catalog.current_model_id.as_deref(), Some("gpt-6.3-astra"));
         assert_eq!(catalog.models.len(), 2);
-        assert_eq!(catalog.thought_config_id.as_deref(), Some("reasoning_effort"));
+        assert_eq!(
+            catalog.thought_config_id.as_deref(),
+            Some("reasoning_effort")
+        );
         assert_eq!(catalog.current_thought_level.as_deref(), Some("medium"));
         assert_eq!(catalog.thought_levels.len(), 3);
+        assert_eq!(catalog.mode_config_id.as_deref(), Some("mode"));
+        assert_eq!(catalog.current_mode_id.as_deref(), Some("workspace-write"));
+        assert_eq!(catalog.modes.len(), 2);
+        assert_eq!(catalog.modes[1].name, "Workspace access");
+        assert_eq!(
+            catalog.modes[1].description.as_deref(),
+            Some("Edit workspace files")
+        );
 
         let fallback = parse_session_catalog(&json!({
             "models": {
                 "currentModelId": "cached-model",
                 "availableModels": [{"modelId": "cached-model", "name": "Cached Model"}]
+            },
+            "modes": {
+                "currentModeId": "default",
+                "availableModes": [{"id": "default", "name": "Default", "description": "Ask first"}]
             }
         }));
         assert_eq!(fallback.current_model_id.as_deref(), Some("cached-model"));
         assert_eq!(fallback.models.len(), 1);
         assert_eq!(fallback.models[0].name, "Cached Model");
+        assert_eq!(fallback.mode_config_id, None);
+        assert_eq!(fallback.current_mode_id.as_deref(), Some("default"));
+        assert_eq!(fallback.modes.len(), 1);
+        assert_eq!(fallback.modes[0].name, "Default");
     }
 }
