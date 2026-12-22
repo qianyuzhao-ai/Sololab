@@ -67,9 +67,11 @@ import Testing
             #expect(model.messages[.agy]?.contains("不支持") == true)
         }
         #expect(store.current.usage.isEmpty && store.current.blocks.isEmpty)
-        #expect(model.messages[.grok] == "尚未接入 ACP")
+        #expect(model.messages[.grok] == nil && model.pools[.grok] == nil)
+        #expect(model.visibleAgents == (supportsUsage ? [.codex, .agy] : [.codex]))
         await model.refresh()
         #expect(model.pools[.codex]?.isEmpty == true)
+        #expect(model.visibleAgents == (supportsUsage ? [.agy] : []))
         #expect(model.messages[.codex]?.contains("未上报") == true)
         #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("unexpected").path))
     }

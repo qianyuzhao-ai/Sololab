@@ -13,7 +13,6 @@ enum DS {
 
         static let notchTop = SwiftUI.Color(nsColor: NSColor(srgbRed: 0.0000, green: 0.0000, blue: 0.0000, alpha: 1.0000))
         static let notchTrack = SwiftUI.Color(nsColor: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.1569))
-        static let notchSelected = SwiftUI.Color(nsColor: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.2392))
         static let notchCell = SwiftUI.Color(nsColor: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.0706))
         static let notchBottom = SwiftUI.Color(nsColor: NSColor(srgbRed: 0.1059, green: 0.1216, blue: 0.1686, alpha: 1.0000))
         static let ghostInk = SwiftUI.Color(nsColor: NSColor(srgbRed: 0.0353, green: 0.0431, blue: 0.0980, alpha: 1.0000))
@@ -193,11 +192,11 @@ enum DS {
         static let metricColumn: CGFloat = 56
         static let usageTableMinWidth: CGFloat = 496
         static let quotaWidth: CGFloat = 748
-        static let quotaHeight: CGFloat = 244
+        static let quotaHeight: CGFloat = 260
         static let quotaMeterWidth: CGFloat = 120
-        static let quotaChartWidth: CGFloat = 280
+        static let quotaCell: CGFloat = 12
         static let quotaTrendHeight: CGFloat = 28
-        static let quotaRow: CGFloat = 38
+        static let quotaRow: CGFloat = 48
         static let pendantWidth: CGFloat = 204
         static let pendantHeight: CGFloat = 44
         static let pendantDrop: CGFloat = 40

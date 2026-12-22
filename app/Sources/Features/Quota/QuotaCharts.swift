@@ -24,6 +24,7 @@ struct QuotaCharts: View {
             .padding(.top, DS.Space.sm)
             heatmap
         }
+        .frame(width: CGFloat(activity.weeks.count) * (DS.Size.quotaCell + DS.Space.xxs) - DS.Space.xxs)
         .font(DS.Typography.caption.monospacedDigit())
         .foregroundStyle(DS.Color.contentSecondary)
         .onChange(of: activity.month.calls) { hover = nil }
@@ -73,6 +74,7 @@ struct QuotaCharts: View {
                                     .fill(DS.Color.contentPrimary)
                                     .opacity(intensity * 0.85)
                             }
+                            .frame(width: DS.Size.quotaCell, height: DS.Size.quotaCell)
                             .opacity(future ? 0 : 1)
                             .onHover { hover = $0 && !future ? day : nil }
                             .accessibilityLabel(description(day))
