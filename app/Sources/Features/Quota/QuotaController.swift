@@ -50,8 +50,8 @@ private final class QuotaHost<Content: View>: NSHostingView<Content> {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         status = item
         item.button?.image = QuotaGhost.menuImage()
-        item.button?.toolTip = "Sololab · 剩余额度"
-        item.button?.setAccessibilityLabel("Sololab 剩余额度")
+        item.button?.toolTip = "SoloLab · 剩余额度"
+        item.button?.setAccessibilityLabel("SoloLab 剩余额度")
         item.button?.target = self
         item.button?.action = #selector(toggleFromMenu)
         NotificationCenter.default.addObserver(self, selector: #selector(updateScreens),

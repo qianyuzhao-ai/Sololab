@@ -1,4 +1,4 @@
-# Sololab Swift 更新日志
+# SoloLab 更新日志
 
 ## 0.1.1（2026-12-23）
 

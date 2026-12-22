@@ -13,7 +13,7 @@ struct LaunchView: View {
             .frame(width: DS.Size.launchArtWidth, height: DS.Size.launchArtHeight)
             .accessibilityHidden(true)
 
-            Text("Sololab")
+            Text("SoloLab")
                 .font(DS.Typography.title)
                 .foregroundStyle(DS.Color.contentPrimary)
             Text(stage.title)

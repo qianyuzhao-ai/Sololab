@@ -302,7 +302,7 @@ struct NotificationPayload: Equatable, Sendable {
 
         let title = decision.category == .extensionQuestion ? "需要你回答问题" : "需要你的权限确认"
         let trimmedDetail = decision.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let body = trimmedDetail.isEmpty ? "请返回 Sololab 完成操作确认。" : trimmedDetail
+        let body = trimmedDetail.isEmpty ? "请返回 SoloLab 完成操作确认。" : trimmedDetail
         let payload = NotificationPayload(
             identifier: Self.decisionIdentifier(chatID: chat.id, token: decision.token),
             title: title,
@@ -339,7 +339,7 @@ struct NotificationPayload: Equatable, Sendable {
     func sendTestNotification() async -> Bool {
         let payload = NotificationPayload(
             identifier: "sololab.test.\(UUID().uuidString)",
-            title: "Sololab 通知测试",
+            title: "SoloLab 通知测试",
             subtitle: "桌面通知已就绪",
             body: "当对话完成或需要你的权限确认时，你将在这里收到提醒。",
             chatID: store?.current.id,
@@ -352,7 +352,7 @@ struct NotificationPayload: Equatable, Sendable {
         } else {
             switch authorizationState {
             case .denied:
-                lastTestResult = "系统通知权限已关闭，请在 macOS 系统设置中允许 Sololab 通知。"
+                lastTestResult = "系统通知权限已关闭，请在 macOS 系统设置中允许 SoloLab 通知。"
             case .unavailable:
                 lastTestResult = "当前通过命令行直接运行，需通过 .app 应用包启动才可发送系统通知。"
             default:

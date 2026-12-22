@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../app"
 
 profile=debug
-name=Sololab
+name=SoloLab
 bundle="$PWD/.build/$name.app"
 version=0.1.1
 build="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
@@ -18,8 +18,12 @@ case "${1:-}" in
     version="${2:-$version}"
     [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || usage
     profile=release
-    # The existing SoloLab.app and Sololab.app collide on a case-insensitive volume.
-    name="Sololab Swift"
+    notary_profile="${SOLOLAB_NOTARY_PROFILE:-}"
+    identity="${SOLOLAB_MAC_IDENTITY:-Apple Development:}"
+    if [[ -n "$notary_profile" ]]; then
+        identity="${SOLOLAB_MAC_IDENTITY:-Developer ID Application:}"
+    fi
+    [[ "$identity" != "-" ]] || { echo "Release 需要有效的签名身份" >&2; exit 1; }
     package_dir="${SOLOLAB_PACKAGE_DIR:-$HOME/Downloads}"
     mkdir -p .build/packages "$package_dir"
     stage="$(mktemp -d "$PWD/.build/packages/stage.XXXXXX")"
@@ -37,7 +41,7 @@ icon_plist="$PWD/.build/Sololab-Icon-$profile.plist"
 xcrun actool "$PWD/Resources/Sololab.icon" --compile "$bundle/Contents/Resources" \
     --app-icon Sololab --platform macosx --target-device mac --minimum-deployment-target 27.0 \
     --output-partial-info-plist "$icon_plist" --output-format human-readable-text
-cp "$bin/Sololab" "$bundle/Contents/MacOS/Sololab"
+cp "$bin/Sololab" "$bundle/Contents/MacOS/$name"
 rm -rf "$bundle/Contents/Resources/zh-Hans.lproj"
 cp -R "$PWD/Resources/zh-Hans.lproj" "$bundle/Contents/Resources/zh-Hans.lproj"
 # Keep the existing Swift app identifier so local installs inherit its preferences.
@@ -49,7 +53,7 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
 <key>CFBundleIdentifier</key><string>dev.sololab.swift.preview</string>
 <key>CFBundleName</key><string>$name</string>
 <key>CFBundleDisplayName</key><string>$name</string>
-<key>CFBundleExecutable</key><string>Sololab</string>
+<key>CFBundleExecutable</key><string>$name</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
 <key>CFBundleVersion</key><string>$build</string>
@@ -59,15 +63,40 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
 PLIST
 /usr/libexec/PlistBuddy -c "Merge '$icon_plist'" "$bundle/Contents/Info.plist"
 plutil -lint "$bundle/Contents/Info.plist"
-codesign --force --sign - "$bundle"
+if [[ "$profile" == release ]]; then
+    timestamp=--timestamp=none
+    if [[ -n "$notary_profile" || "$identity" == "Developer ID Application:"* ]]; then
+        timestamp=--timestamp
+    fi
+    codesign --force --options runtime "$timestamp" --sign "$identity" "$bundle"
+    if [[ -n "$notary_profile" ]]; then
+        signature="$(codesign -dv --verbose=4 "$bundle" 2>&1)"
+        grep -q '^Authority=Developer ID Application:' <<< "$signature" || {
+            echo "Apple 公证需要 Developer ID Application 签名" >&2
+            exit 1
+        }
+    fi
+else
+    codesign --force --sign - "$bundle"
+fi
 codesign --verify --strict "$bundle"
 
 if [[ "$profile" == release ]]; then
-    arch="$(lipo -archs "$bundle/Contents/MacOS/Sololab")"
-    image="Sololab-Swift-$version-${arch// /-}.dmg"
+    arch="$(lipo -archs "$bundle/Contents/MacOS/$name")"
+    image="$name-$version-${arch// /-}.dmg"
     ln -s /Applications "$stage/volume/Applications"
     hdiutil create -quiet -fs HFS+ -format UDZO -volname "$name $version" \
         -srcfolder "$stage/volume" "$stage/$image"
+    codesign --force "$timestamp" --sign "$identity" "$stage/$image"
+    if [[ -n "$notary_profile" ]]; then
+        xcrun notarytool submit "$stage/$image" --keychain-profile "$notary_profile" --wait
+        xcrun stapler staple "$stage/$image"
+        xcrun stapler validate "$stage/$image"
+        spctl --assess --type open --context context:primary-signature --verbose=2 "$stage/$image"
+    else
+        echo "仅签名，未提交 Apple 公证。" >&2
+    fi
+    codesign --verify --strict "$stage/$image"
     hdiutil verify -quiet "$stage/$image"
     mv -f "$stage/$image" "$package_dir/$image"
     echo "$package_dir/$image"

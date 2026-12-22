@@ -323,7 +323,7 @@ private struct UsageDetails: View {
                 }
             }
             if rows.isEmpty {
-                Text(report.total.calls == 0 ? "在 Sololab 中完成对话后，这里会显示用量明细。" : "没有匹配的\(group.rawValue)")
+                Text(report.total.calls == 0 ? "在 SoloLab 中完成对话后，这里会显示用量明细。" : "没有匹配的\(group.rawValue)")
                     .font(DS.Typography.control)
                     .foregroundStyle(DS.Color.contentSecondary)
                     .frame(maxWidth: .infinity, minHeight: DS.Size.trendHeight)

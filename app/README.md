@@ -1,4 +1,4 @@
-# Sololab · macOS 27 原生前端（`Sololab-Swift`）
+# SoloLab · macOS 27 原生前端（`Sololab-Swift`）
 
 主窗口通过同仓 Rust 内核和 ACP v1 连接本机 Antigravity、Codex、Grok Build 和 Pi。所有 CLI 交互遵循[仅使用 ACP 的连接规则](../docs/V1/acp-compatibility.md#连接规则)。首次使用请通过对应 CLI 完成登录。启动时查找 PATH、`~/.local/bin`、`/opt/homebrew/bin` 和 `/usr/local/bin`。
 
@@ -33,13 +33,19 @@
 ./scripts/run-app.sh --release 0.1.1
 ```
 
-脚本以 Release 配置编译 Rust 和 Swift，打包应用图标，使用本机临时签名并校验磁盘映像。Apple Silicon 上的输出默认位于 `~/Downloads/Sololab-Swift-0.1.1-arm64.dmg`（可通过环境变量 `SOLOLAB_PACKAGE_DIR` 指定其他输出目录）。重复构建同一版本会替换输出目录内的同名安装包。
+脚本以 Release 配置编译 Rust 和 Swift，打包应用图标，默认使用钥匙串中的 Apple Development 身份签名应用和磁盘映像并校验。Apple Silicon 上的输出默认位于 `~/Downloads/SoloLab-0.1.1-arm64.dmg`（可通过环境变量 `SOLOLAB_PACKAGE_DIR` 指定其他输出目录）。重复构建同一版本会替换输出目录内的同名安装包。
 
 1. 退出正在运行的 Swift 开发版。开发版和本机 Release 版共用偏好设置及 `~/Library/Application Support/Sololab/sololab.db`。
-2. 打开 DMG，将 `Sololab Swift.app` 拖到 `Applications`。可与已有的 `SoloLab.app` 并存。
-3. 推出磁盘映像，从“应用程序”打开 `Sololab Swift`。各 CLI 和 ACP 适配器沿用本机安装。
+2. 打开 DMG，将 `SoloLab.app` 拖到 `Applications`。
+3. 推出磁盘映像，从“应用程序”打开 `SoloLab`。各 CLI 和 ACP 适配器沿用本机安装。
 
-此安装包面向本机 macOS 27 或更新版本，未使用 Developer ID 签名或提交 Apple 公证。切回调试开发时运行 `./scripts/run-app.sh --build-only`，脚本会重新生成 Debug 版 Rust 桥接库。
+默认包供本机 macOS 27 或更新版本使用。对外分发时，使用已配置的 notarytool 钥匙串配置名运行以下命令，脚本会选择 Developer ID Application 身份，签名后提交 DMG 公证、附加公证票据并验证。若有多个身份，可用 `SOLOLAB_MAC_IDENTITY` 指定证书完整名称或 SHA-1 指纹。
+
+```bash
+SOLOLAB_NOTARY_PROFILE="配置名" ./scripts/run-app.sh --release
+```
+
+切回调试开发时运行 `./scripts/run-app.sh --build-only`，脚本会重新生成 Debug 版 Rust 桥接库。
 
 ## 快捷键与核心交互
 

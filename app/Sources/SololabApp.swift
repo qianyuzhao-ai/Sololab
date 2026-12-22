@@ -53,7 +53,7 @@ import SwiftUI
     }
 
     var body: some Scene {
-        Window("Sololab", id: "workbench") {
+        Window("SoloLab", id: "workbench") {
             Workbench(store: store, engine: engine, settings: settings, notifications: notifications)
                 .modifier(QuotaMenu(controller: quota, selection: $settingsSection))
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in

@@ -313,7 +313,7 @@ struct SettingsView: View {
                     Text("仅通过本地 stdio ACP 协议连接")
                         .font(DS.Typography.controlMedium)
                         .foregroundStyle(DS.Color.contentPrimary)
-                    Text("Sololab 仅探测可执行文件路径并通过 ACP 协议通信，不读取或保存各 CLI 的登录凭据与私有历史。修改自定义可执行文件路径后需重启应用生效。")
+                    Text("SoloLab 仅探测可执行文件路径并通过 ACP 协议通信，不读取或保存各 CLI 的登录凭据与私有历史。修改自定义可执行文件路径后需重启应用生效。")
                         .font(DS.Typography.caption)
                         .foregroundStyle(DS.Color.contentSecondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -542,7 +542,7 @@ struct SettingsView: View {
 
         return VStack(alignment: .leading, spacing: DS.Space.xl) {
             settingsGroup("应用信息") {
-                SettingRow("Sololab", subtitle: "原生 macOS 27 Liquid Glass 多编码 Agent 工作台") {
+                SettingRow("SoloLab", subtitle: "原生 macOS 27 Liquid Glass 多编码 Agent 工作台") {
                     Text("v\(appVersion)")
                         .font(DS.Typography.code)
                         .monospacedDigit()

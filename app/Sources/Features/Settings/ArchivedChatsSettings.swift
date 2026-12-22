@@ -258,7 +258,7 @@ struct ArchivedChatsSettings: View {
                 Text("原生归档与本地隐藏")
                     .font(DS.Typography.controlMedium)
                     .foregroundStyle(DS.Color.contentPrimary)
-                Text("Codex 会话直接通过 ACP 调用原生归档，与 Codex 客户端保持一致；其他暂不支持原生归档的 CLI 会话会在 Sololab 中本地隐藏并保留记录，随时可在此查看或恢复。")
+                Text("Codex 会话直接通过 ACP 调用原生归档，与 Codex 客户端保持一致；其他暂不支持原生归档的 CLI 会话会在 SoloLab 中本地隐藏并保留记录，随时可在此查看或恢复。")
                     .font(DS.Typography.caption)
                     .foregroundStyle(DS.Color.contentSecondary)
                     .fixedSize(horizontal: false, vertical: true)
