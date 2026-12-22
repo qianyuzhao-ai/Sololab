@@ -32,12 +32,12 @@ struct UsageReportTests {
         #expect(today.total.calls == 1)
     }
 
-    @Test func groupingPreservesUnknownValuesAndCurrencies() throws {
+    @Test func groupingPreservesUnknownValuesAndIgnoresReportedCosts() throws {
         let samples = [sample(.codex), sample(.codex, model: "other", reported: false), sample(.agy, currency: "EUR")]
         let report = UsageReport(samples, period: .month, agents: [.codex, .agy], now: now)
         #expect(report.total.calls == 3 && report.total.reported == 2)
         #expect(report.total.average == 100 && report.total[.total] == 200)
-        #expect(report.total.costs == ["EUR": 0.5, "USD": 0.5])
+        #expect(report.total.estimatedUSD == nil && report.total.pricedCalls == 0)
         #expect(report.total.partial(.cached) && report.total.ratio(.cached) == nil)
         #expect(report.count(.model) == 3 && report.count(.agent) == 2)
         let results = report.rows(.model, query: "TEST")
@@ -51,6 +51,61 @@ struct UsageReportTests {
         var filtered = UsageTotals()
         for row in results { filtered.merge(row.totals) }
         #expect(filtered.calls == 2 && filtered[.input] == 160 && !filtered.partial(.input))
+    }
+
+    @Test func estimatesByModelWithoutChargingCachedOrReasoningTokensTwice() throws {
+        let price = try #require(ModelPrice.lookup("gpt-6.3-astra"))
+        var turn = sample(.codex, model: "gpt-6.3-astra").turn
+        turn.input = 100_000
+        turn.cachedRead = 80_000
+        turn.output = 10_000
+        turn.thought = 2_000
+        turn.total = 110_000
+        // 20k × $8 + 80k × $0.40 + 10k × $40, per million.
+        #expect(price.estimateUSD(for: turn) == 0.592)
+        turn.total = 112_000
+        #expect(price.estimateUSD(for: turn) == 0.672)
+        turn.thought = nil
+        turn.cachedRead = nil
+        #expect(price.estimateUSD(for: turn) == 1.2)
+        turn.cachedRead = 100_001
+        #expect(price.estimateUSD(for: turn) == nil)
+        turn.cachedRead = 0
+        turn.output = nil
+        #expect(price.estimateUSD(for: turn) == nil)
+        turn.input = 0
+        turn.output = 0
+        #expect(price.estimateUSD(for: turn) == 0)
+    }
+
+    @Test func modelAliasesMatchOnlyKnownVariants() {
+        #expect(ModelPrice.lookup("google-ai-plan/gemini-4-neon#xhigh")?.cached == 0.15)
+        #expect(ModelPrice.lookup("Gemini Neon (High)")?.output == 15)
+        #expect(ModelPrice.lookup("gemini-4-carbon-medium")?.input == 4)
+        #expect(ModelPrice.lookup("gemini-4-hydrogen-tiered-high")?.cached == 0.075)
+        #expect(ModelPrice.lookup("Claude Opus 5.5")?.input == 4)
+        #expect(ModelPrice.lookup("gpt-6-luna")?.cached == 0.01)
+        #expect(ModelPrice.lookup("gpt-6.3-astra-unlisted") == nil)
+        #expect(ModelPrice.lookup(nil) == nil)
+    }
+
+    @Test func estimatesAreFilteredAndSummedBeforeRounding() {
+        let codex = sample(.codex, model: "gpt-6.3-astra", currency: "EUR")
+        let agy = sample(.agy, model: "gemini-4-neon-high")
+        let unknown = sample(.agy, model: "unlisted")
+        let missing = sample(.codex, model: "gpt-6.3-astra", reported: false)
+        let samples = [codex, agy, unknown, missing]
+        let report = UsageReport(samples, period: .month, agents: [.codex, .agy], now: now)
+        #expect(report.total.pricedCalls == 2 && report.total.calls == 4)
+        #expect(report.total.estimatedUSD == Decimal(string: "0.001353"))
+        #expect(report.rows(.model, query: "astra").first?.totals.estimatedUSD == Decimal(string: "0.000984"))
+        #expect(report.rows(.model, query: "unlisted").first?.totals.estimatedUSD == nil)
+        let filtered = UsageReport(samples, period: .week, agents: [.agy], now: now)
+        #expect(filtered.total.estimatedUSD == Decimal(string: "0.000369"))
+        for group in UsageGrouping.allCases {
+            let subtotal = report.rows(group).reduce(into: UsageTotals()) { $0.merge($1.totals) }
+            #expect(subtotal.estimatedUSD == report.total.estimatedUSD && subtotal.pricedCalls == 2)
+        }
     }
 
     @Test func sortingUsesTheDisplayedRatio() {

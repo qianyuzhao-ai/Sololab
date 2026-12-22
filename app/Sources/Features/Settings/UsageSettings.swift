@@ -14,7 +14,7 @@ struct UsageSettings: View {
             filters
             UsageOverview(report: report, period: period, agents: Self.agents.filter(selected.contains), now: updated)
             UsageDetails(report: report)
-            Text("仅统计本机 Sololab 保存的 ACP 轮次。每次收到结束响应计一次调用，历史回放不计入。费用按 CLI 上报的会话费用差额计算。— 表示未上报或无法计算，* 表示仅含部分轮次。")
+            Text("仅统计本机保存的 ACP 轮次，每轮计一次调用，历史回放不计入。费用按模型公开 API 标准短上下文价估算（美元），未上报缓存时按普通输入计价。悬停模型名可查看单价。— 表示数据不足，* 表示仅含部分轮次。")
                 .font(DS.Typography.caption)
                 .foregroundStyle(DS.Color.contentSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -98,6 +98,25 @@ private enum UsageFormat {
 
     static func percent(_ ratio: Double?) -> String {
         ratio?.formatted(.percent.precision(.fractionLength(0...1))) ?? "—"
+    }
+
+    static func cost(_ totals: UsageTotals) -> String {
+        guard let usd = totals.estimatedUSD else { return "—" }
+        let amount = usd > 0 && usd < 0.01
+            ? "<$0.01"
+            : usd.formatted(.currency(code: "USD").precision(.fractionLength(2)))
+        return amount + (totals.pricedCalls < totals.calls ? "*" : "")
+    }
+
+    static func detail(_ row: UsageRow) -> String {
+        let summary = "\(row.title)\n估算费用 \(cost(row.totals)) · 已计入 \(row.totals.pricedCalls)/\(row.totals.calls) 轮"
+        guard case .model(_, let model) = row.id else { return summary }
+        guard let price = ModelPrice.lookup(model) else { return "\(row.title)\n未收录该模型单价，未计入估算费用" }
+        return """
+        \(summary)
+        每百万 Token（美元）
+        输入 \(price.input) · 缓存读取 \(price.cached) · 输出 \(price.output)
+        """
     }
 
     static func value(_ totals: UsageTotals, _ column: UsageColumn, percent: Bool = false) -> String {
@@ -245,11 +264,11 @@ private struct UsageOverview: View {
     }
 
     private var cost: some View {
-        let amounts = totals.costs.keys.sorted().map { code in
-            totals.costs[code, default: 0].formatted(.currency(code: code).precision(.fractionLength(2...4)))
-        }
-        let amount = amounts.isEmpty ? "—" : amounts.joined(separator: "\n") + (totals.billed < totals.calls ? "*" : "")
-        return metric("已报费用", amount, "\(totals.calls) 次调用")
+        let coverage = totals.pricedCalls < totals.calls
+            ? "已计入 \(totals.pricedCalls)/\(totals.calls) 轮"
+            : "\(totals.calls) 次调用"
+        return metric("估算费用", UsageFormat.cost(totals), coverage)
+            .help("按内置模型单价估算，不含缓存写入附加费、工具费或订阅优惠。未收录单价或缺少输入、输出的轮次不计入。")
     }
 
     private func metric(_ title: String, _ value: String, _ detail: String) -> some View {
@@ -360,7 +379,7 @@ private struct UsageDetails: View {
                     if let agent = row.agent { AgentBadge(agent: agent) }
                     Text(row.title)
                         .truncationMode(.middle)
-                        .help(row.title)
+                        .help(UsageFormat.detail(row))
                 } else if totals == nil {
                     heading(group.rawValue, nil)
                 } else {

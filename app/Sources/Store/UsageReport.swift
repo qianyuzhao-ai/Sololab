@@ -38,8 +38,9 @@ struct UsageSample {
 
 struct UsageTotals {
     private(set) var calls = 0
-    private(set) var costs: [String: Double] = [:]
-    private(set) var billed = 0
+    private(set) var pricedCalls = 0
+    private var costUSD: Decimal = 0
+    var estimatedUSD: Decimal? { pricedCalls > 0 ? costUSD : nil }
     private var sums: [UsageColumn: Double] = [:]
     private var counts: [UsageColumn: Int] = [:]
 
@@ -61,16 +62,16 @@ struct UsageTotals {
         return value / divisor
     }
 
-    mutating func add(_ turn: TurnUsage) {
+    mutating func add(_ turn: TurnUsage, estimate: Decimal?) {
         calls += 1
         accumulate(.input, turn.input)
         accumulate(.cached, turn.cachedRead)
         accumulate(.output, turn.output)
         accumulate(.thought, turn.thought)
         accumulate(.total, turn.total)
-        if let cost = turn.cost {
-            costs[cost.currency, default: 0] += cost.amount
-            billed += 1
+        if let estimate {
+            costUSD += estimate
+            pricedCalls += 1
         }
     }
 
@@ -84,8 +85,8 @@ struct UsageTotals {
         calls += other.calls
         sums.merge(other.sums, uniquingKeysWith: +)
         counts.merge(other.counts, uniquingKeysWith: +)
-        costs.merge(other.costs, uniquingKeysWith: +)
-        billed += other.billed
+        costUSD += other.costUSD
+        pricedCalls += other.pricedCalls
     }
 }
 
@@ -138,10 +139,11 @@ struct UsageReport {
             let turn = sample.turn
             let day = calendar.startOfDay(for: sample.date)
             first = min(first, day)
-            total.add(turn)
-            groups[.model, default: [:]][.model(sample.agent, turn.model ?? "未知模型"), default: UsageTotals()].add(turn)
-            groups[.agent, default: [:]][.agent(sample.agent), default: UsageTotals()].add(turn)
-            groups[.day, default: [:]][.day(day.formatted(dayFormat)), default: UsageTotals()].add(turn)
+            let estimate = ModelPrice.lookup(turn.model)?.estimateUSD(for: turn)
+            total.add(turn, estimate: estimate)
+            groups[.model, default: [:]][.model(sample.agent, turn.model ?? "未知模型"), default: UsageTotals()].add(turn, estimate: estimate)
+            groups[.agent, default: [:]][.agent(sample.agent), default: UsageTotals()].add(turn, estimate: estimate)
+            groups[.day, default: [:]][.day(day.formatted(dayFormat)), default: UsageTotals()].add(turn, estimate: estimate)
             if let tokens = turn.total, let start = calendar.dateInterval(of: unit, for: sample.date)?.start {
                 buckets[start, default: 0] += Double(tokens)
             }
