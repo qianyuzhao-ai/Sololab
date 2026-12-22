@@ -99,25 +99,6 @@ struct ConversationView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 GlassEffectContainer(spacing: DS.Space.md) {
                     VStack(spacing: DS.Space.sm) {
-                        if chat.isExternallyLocked {
-                            HStack(spacing: DS.Space.md) {
-                                Image(systemName: "lock.fill")
-                                    .foregroundStyle(DS.Color.contentSecondary)
-                                Text("\(Text("已在另一个应用中打开，").font(DS.Typography.controlSemibold))请先在那边关闭会话，才能在这里继续。")
-                                    .font(DS.Typography.control)
-                                    .foregroundStyle(DS.Color.contentPrimary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                Spacer(minLength: 0)
-                                ActionButton(chat.syncing ? "检查中…" : "重试", systemImage: "arrow.clockwise") {
-                                    Task { await engine.sync(chat, checkAccess: true) }
-                                }
-                                .fixedSize()
-                                .disabled(chat.syncing)
-                            }
-                            .padding(.horizontal, DS.Space.lg)
-                            .padding(.vertical, DS.Space.md)
-                            .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.md))
-                        }
                         if let error = chat.syncError {
                             SessionStatusBanner(
                                 icon: "exclamationmark.circle",
@@ -126,16 +107,19 @@ struct ConversationView: View {
                             )
                         }
 
-                        Composer(
-                            chat: chat,
-                            engine: engine,
-                            catalog: catalog,
-                            projectPath: projectInfo?.path,
-                            selectAgent: selectAgent,
-                            sendShortcut: sendShortcut
-                        )
-                        .disabled(chat.isExternallyLocked || (chat.syncing && chat.blocks.isEmpty) || projectInfo?.directoryMissing == true)
-                        .allowsHitTesting(!chat.isExternallyLocked)
+                        if chat.isExternallyLocked {
+                            lockedComposer
+                        } else {
+                            Composer(
+                                chat: chat,
+                                engine: engine,
+                                catalog: catalog,
+                                projectPath: projectInfo?.path,
+                                selectAgent: selectAgent,
+                                sendShortcut: sendShortcut
+                            )
+                            .disabled((chat.syncing && chat.blocks.isEmpty) || projectInfo?.directoryMissing == true)
+                        }
                     }
                     .frame(maxWidth: DS.Size.readingMaxWidth)
                     .padding(.horizontal, DS.Space.xxxl)
@@ -159,5 +143,46 @@ struct ConversationView: View {
                 }
             }
         }
+    }
+
+    private var lockedComposer: some View {
+        let shape = RoundedRectangle(cornerRadius: DS.Radius.xxl, style: .continuous)
+        return HStack(spacing: DS.Space.lg) {
+            Image(systemName: "lock")
+                .font(DS.Typography.title)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: DS.Space.sm) {
+                Text("已在另一个应用中打开")
+                    .font(DS.Typography.controlSemibold)
+                Text("请先在那边关闭会话，才能在这里继续。")
+                    .font(DS.Typography.control)
+                    .foregroundStyle(DS.Color.contentSecondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
+
+            Spacer(minLength: 0)
+            Divider()
+                .frame(height: DS.Space.xxl)
+            Button {
+                Task { await engine.sync(chat, checkAccess: true) }
+            } label: {
+                Text(chat.syncing ? "检查中…" : "重试")
+                    .font(DS.Typography.controlMedium)
+                    .padding(.horizontal, DS.Space.md)
+                    .frame(minHeight: DS.Size.controlMd)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .disabled(chat.syncing)
+        }
+        .foregroundStyle(DS.Color.contentPrimary)
+        .padding(.leading, DS.Space.xxl)
+        .padding(.trailing, DS.Space.lg)
+        .padding(.vertical, DS.Space.xl)
+        .background(DS.Color.surfaceCanvas, in: shape)
+        .overlay(shape.strokeBorder(DS.Color.borderElevated, lineWidth: 1))
     }
 }

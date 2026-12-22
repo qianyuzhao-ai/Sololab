@@ -77,7 +77,7 @@ struct Composer: View {
 
             ZStack(alignment: .topLeading) {
                 if chat.draft.isEmpty {
-                    Text(chat.isExternallyLocked ? "会话只读" : "向 \(chat.agent.rawValue) 提问，输入 / 选择技能…")
+                    Text("向 \(chat.agent.rawValue) 提问，输入 / 选择技能…")
                         .font(DS.Typography.bodyReading)
                         .lineSpacing(DS.Typography.bodyReadingLineSpacing)
                         .foregroundStyle(DS.Color.contentTertiary)
