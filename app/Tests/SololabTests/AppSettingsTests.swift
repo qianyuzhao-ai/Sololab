@@ -99,9 +99,9 @@ struct AppSettingsTests {
 
         let settings = AppSettings(defaults: defaults, avatarStorageDirectory: tempDir)
         #expect(settings.userAvatarPreset == .person)
+        #expect(settings.hasCustomAvatar == false)
         #expect(settings.userMessageColorMode == .system)
 
-        settings.userAvatarPreset = .cat
         settings.userMessageColorMode = .custom
         settings.userMessageCustomHex = "#5E5CE6"
 
@@ -110,16 +110,19 @@ struct AppSettingsTests {
         try samplePNG.write(to: sourceFile)
         #expect(settings.importCustomAvatar(from: sourceFile) == true)
         #expect(settings.userAvatarPreset == .customImage)
+        #expect(settings.hasCustomAvatar == true)
         #expect(settings.cachedCustomAvatarImage != nil)
 
         let reloaded = AppSettings(defaults: defaults, avatarStorageDirectory: tempDir)
         #expect(reloaded.userAvatarPreset == .customImage)
+        #expect(reloaded.hasCustomAvatar == true)
         #expect(reloaded.cachedCustomAvatarImage != nil)
         #expect(reloaded.userMessageColorMode == .custom)
         #expect(reloaded.userMessageCustomHex == "#5E5CE6")
 
         reloaded.resetCustomAvatar()
         #expect(reloaded.userAvatarPreset == .person)
+        #expect(reloaded.hasCustomAvatar == false)
         #expect(reloaded.cachedCustomAvatarImage == nil)
     }
 }

@@ -43,31 +43,13 @@ enum SendShortcut: String, CaseIterable, Identifiable, Sendable {
 
 enum UserAvatarPreset: String, CaseIterable, Identifiable, Sendable {
     case person
-    case terminal
-    case developer
-    case cat
-    case dog
-    case hare
-    case bird
-    case eyeglasses
     case customImage
 
     var id: String { rawValue }
 
-    static var builtInPresets: [UserAvatarPreset] {
-        allCases.filter { $0 != .customImage }
-    }
-
     var title: String {
         switch self {
         case .person: "默认"
-        case .terminal: "终端"
-        case .developer: "代码"
-        case .cat: "猫咪"
-        case .dog: "小狗"
-        case .hare: "兔子"
-        case .bird: "飞鸟"
-        case .eyeglasses: "学者"
         case .customImage: "自定义图片"
         }
     }
@@ -75,13 +57,6 @@ enum UserAvatarPreset: String, CaseIterable, Identifiable, Sendable {
     var symbolName: String {
         switch self {
         case .person: "person.fill"
-        case .terminal: "terminal.fill"
-        case .developer: "chevron.left.forwardslash.chevron.right"
-        case .cat: "cat.fill"
-        case .dog: "dog.fill"
-        case .hare: "hare.fill"
-        case .bird: "bird.fill"
-        case .eyeglasses: "eyeglasses"
         case .customImage: "photo"
         }
     }
@@ -202,6 +177,10 @@ extension Agent {
     private(set) var customExecutablePaths: [Agent: String]
     private(set) var preferredModelIds: [Agent: String]
 
+    var hasCustomAvatar: Bool {
+        userAvatarPreset == .customImage && cachedCustomAvatarImage != nil
+    }
+
     var colorScheme: ColorScheme? {
         appearance.colorScheme
     }
@@ -224,7 +203,7 @@ extension Agent {
             }
             return NSImage(contentsOfFile: savedAvatarPath)
         }()
-        self.customAvatarPath = savedAvatarPath
+        self.customAvatarPath = loadedAvatarImage != nil ? savedAvatarPath : nil
         self.cachedCustomAvatarImage = loadedAvatarImage
 
         let loadedPreset = defaults.string(forKey: Key.userAvatarPreset).flatMap(UserAvatarPreset.init(rawValue:)) ?? .person
@@ -236,7 +215,13 @@ extension Agent {
 
         self.userMessageColorMode = defaults.string(forKey: Key.userMessageColorMode)
             .flatMap(UserMessageColorMode.init(rawValue:)) ?? .system
-        self.userMessageCustomHex = Self.normalizeHex(defaults.string(forKey: Key.userMessageCustomHex) ?? "") ?? "#0A7AFF"
+        let savedHex = Self.normalizeHex(defaults.string(forKey: Key.userMessageCustomHex) ?? "")
+        if let savedHex,
+           UserMessageColorSwatch.presets.contains(where: { $0.hex.caseInsensitiveCompare(savedHex) == .orderedSame }) {
+            self.userMessageCustomHex = savedHex
+        } else {
+            self.userMessageCustomHex = UserMessageColorSwatch.presets.first?.hex ?? "#0A7AFF"
+        }
 
         var paths: [Agent: String] = [:]
         var models: [Agent: String] = [:]
@@ -359,21 +344,6 @@ extension Agent {
                 let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
                 return NSColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: isDark ? 0.30 : 0.20)
             })
-        }
-    }
-
-    var customMessagePickerColor: Color {
-        get {
-            let rgb = Self.parseHexRGB(userMessageCustomHex) ?? (0.0392, 0.4784, 1.0)
-            return Color(nsColor: NSColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1.0))
-        }
-        set {
-            if let srgb = NSColor(newValue).usingColorSpace(.sRGB) {
-                let r = Int(round(min(1, max(0, srgb.redComponent)) * 255))
-                let g = Int(round(min(1, max(0, srgb.greenComponent)) * 255))
-                let b = Int(round(min(1, max(0, srgb.blueComponent)) * 255))
-                userMessageCustomHex = String(format: "#%02X%02X%02X", r, g, b)
-            }
         }
     }
 

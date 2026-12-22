@@ -124,26 +124,25 @@ struct SettingsView: View {
             }
 
             settingsGroup("用户消息与头像") {
-                SettingRow("用户头像", subtitle: "显示在每条已发送用户消息右侧，可选预设图标或本地图片") {
+                SettingRow("用户头像", subtitle: "显示在每条已发送用户消息右侧，默认使用基础图标，也可上传本地图片") {
                     HStack(spacing: DS.Space.sm) {
                         UserAvatarView(settings: settings)
 
-                        HStack(spacing: DS.Space.xs) {
-                            ForEach(UserAvatarPreset.builtInPresets) { preset in
-                                avatarPresetButton(preset)
+                        if settings.hasCustomAvatar {
+                            ActionButton("更换图片…", variant: .secondary) {
+                                pickAndImportAvatarImage()
                             }
-                        }
+                            .fixedSize()
 
-                        ActionButton("选择图片…", variant: .secondary) {
-                            if let url = chooseAvatarImageFile() {
-                                _ = settings.importCustomAvatar(from: url)
-                            }
-                        }
-
-                        if settings.customAvatarPath != nil {
-                            ActionButton("清除图片", variant: .secondary) {
+                            ActionButton("恢复默认", variant: .secondary) {
                                 settings.resetCustomAvatar()
                             }
+                            .fixedSize()
+                        } else {
+                            ActionButton("上传图片…", variant: .secondary) {
+                                pickAndImportAvatarImage()
+                            }
+                            .fixedSize()
                         }
                     }
                 }
@@ -169,9 +168,6 @@ struct SettingsView: View {
                             ForEach(UserMessageColorSwatch.presets) { swatch in
                                 messageColorSwatchButton(swatch)
                             }
-
-                            ColorPicker("", selection: $settings.customMessagePickerColor, supportsOpacity: false)
-                                .labelsHidden()
                         }
                     }
                 }
@@ -563,6 +559,13 @@ struct SettingsView: View {
     }
 
     @MainActor
+    private func pickAndImportAvatarImage() {
+        if let url = chooseAvatarImageFile() {
+            _ = settings.importCustomAvatar(from: url)
+        }
+    }
+
+    @MainActor
     private func chooseAvatarImageFile() -> URL? {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
@@ -571,32 +574,6 @@ struct SettingsView: View {
         panel.allowedContentTypes = [.image]
         panel.prompt = "选择头像图片"
         return panel.runModal() == .OK ? panel.url : nil
-    }
-
-    private func avatarPresetButton(_ preset: UserAvatarPreset) -> some View {
-        let selected = settings.userAvatarPreset == preset
-        return Button {
-            settings.userAvatarPreset = preset
-        } label: {
-            Image(systemName: preset.symbolName)
-                .font(DS.Typography.captionMedium)
-                .foregroundStyle(selected ? DS.Color.contentPrimary : DS.Color.contentSecondary)
-                .frame(width: DS.Size.swatchRing, height: DS.Size.swatchRing)
-                .background(
-                    selected ? DS.Color.surfaceSelected : Color.clear,
-                    in: Circle()
-                )
-                .overlay {
-                    if selected {
-                        Circle()
-                            .strokeBorder(DS.Color.accent, lineWidth: 1.5)
-                    }
-                }
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .help(preset.title)
-        .accessibilityLabel("头像预设：\(preset.title)")
     }
 
     private func messageColorSwatchButton(_ swatch: UserMessageColorSwatch) -> some View {
