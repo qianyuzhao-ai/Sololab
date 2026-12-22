@@ -123,4 +123,47 @@ import Testing
         #expect(chat.model == "Gemini Carbon Medium")
         #expect(chat.thoughtLevel == nil)
     }
+
+    @Test func mixedModelCatalogGroupsOrchestratorsWithoutEffort() throws {
+        let levels = ["low", "medium", "high", "xhigh"].map { ConfigOptionChoice(value: $0, name: $0) }
+        let none = ModelEffort(current: nil, levels: [])
+        let catalog = SessionCatalog(
+            modelConfigId: "model", currentModelId: "neon", models: [
+                ModelOption(id: "neon", name: "Gemini Neon", effort: ModelEffort(current: "high", levels: levels)),
+                ModelOption(id: "carbon", name: "Gemini Carbon",
+                            effort: ModelEffort(current: "medium", levels: Array(levels.prefix(3)))),
+                ModelOption(id: "on", name: "Orchestrator (Neon)", effort: none),
+                ModelOption(id: "oc", name: "Orchestrator (Carbon)", effort: none)
+            ], thoughtConfigId: "thought_level", currentThoughtLevel: "high", thoughtLevels: levels
+        )
+        let chat = Conversation("新聊天", .agy)
+        chat.applyCatalogDefaults(catalog, preferredModelId: "carbon", onlyIfUnset: false)
+        #expect(chat.thoughtLevel == "medium")
+        let menu = ModelMenu(chat: chat, catalog: catalog)
+        #expect(menu.main.map { $0.choices.count } == [4, 3, 2])
+        let group = try #require(menu.main.last)
+        #expect(group.name == "Orchestrator")
+        #expect(group.choices.map(\.title) == ["Gemini 4 Neon", "Gemini 4 Carbon"])
+        group.choices.last?.apply(to: chat)
+        #expect(chat.modelId == "oc" && chat.thoughtLevel == nil && chat.thoughtLevelName == nil)
+        chat.applyCatalogDefaults(catalog, onlyIfUnset: true)
+        #expect(chat.thoughtLevel == nil)
+        #expect(ModelMenu(chat: chat, catalog: catalog).main.last?.selected?.title == "Gemini 4 Carbon")
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SOLOLAB_TEST_AGY_CATALOG"] == "1"))
+    func liveAntigravityCatalog() async throws {
+        let store = WorkbenchStore(chats: [])
+        let engine = RustCoreEngineClient(store: store, endpoints: [.agy: nil])
+        defer { engine.shutdown() }
+        await engine.start(autoSync: false)
+        #expect(store.historyError == nil)
+        let catalog = try #require(store.agentCatalogs[.agy])
+        let menu = ModelMenu(chat: store.current, catalog: catalog)
+        for group in menu.main {
+            print(group.name, group.choices.map(\.title))
+        }
+        #expect(!menu.main.isEmpty)
+        #expect(catalog.models.allSatisfy { $0.effort != nil })
+    }
 }

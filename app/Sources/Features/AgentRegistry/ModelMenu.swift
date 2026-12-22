@@ -35,22 +35,19 @@ struct ModelMenu {
     @MainActor init(chat: Conversation, catalog: SessionCatalog) {
         let activeID = chat.modelId ?? catalog.models.first(where: { $0.name == chat.model })?.id
             ?? catalog.currentModelId
-        let activeLevel = chat.thoughtLevel ?? catalog.currentThoughtLevel
         var groups: [Group] = []
-        if !catalog.thoughtLevels.isEmpty {
-            // Some agents advertise effort independently, even without a model picker.
-            let models: [ModelOption?] = catalog.models.isEmpty ? [nil] : catalog.models.map { $0 }
-            groups = models.map { model in
+        let models: [ModelOption?] = catalog.models.isEmpty ? [nil] : catalog.models.map { $0 }
+        for model in models {
+            let effort = catalog.effort(for: model?.id, agent: chat.agent)
+            if !effort.levels.isEmpty {
                 let active = model == nil || model?.id == activeID
-                return Group(name: model?.name ?? chat.model, choices: catalog.thoughtLevels.map { level in
+                let activeLevel = chat.thoughtLevel ?? effort.current
+                groups.append(Group(name: model?.name ?? chat.model, choices: effort.levels.map { level in
                     Choice(model: model, level: level, title: level.name,
                            selected: active && level.value == activeLevel,
                            isDefault: model?.id == catalog.currentModelId && level.value == catalog.currentThoughtLevel)
-                })
-            }
-        } else {
-            // Combined ACP variants must send their original model ID without a separate effort.
-            for model in catalog.models {
+                }))
+            } else if let model {
                 let (name, variant) = chat.agent == .agy ? Self.splitVariant(model.name) : (model.name, nil)
                 let choice = Choice(model: model, level: nil, title: variant ?? model.name,
                                     selected: model.id == activeID, isDefault: model.id == catalog.currentModelId)
@@ -70,6 +67,7 @@ struct ModelMenu {
         let orchestrator = "Orchestrator "
         if name.hasPrefix(orchestrator) {
             let variant = name.dropFirst(orchestrator.count).trimmingCharacters(in: CharacterSet(charactersIn: "():-· "))
+            if ["Neon", "Carbon"].contains(variant) { return ("Orchestrator", "Gemini 4 " + variant) }
             if !variant.isEmpty { return ("Orchestrator", variant) }
         }
         guard let space = name.lastIndex(of: " ") else { return (name, nil) }

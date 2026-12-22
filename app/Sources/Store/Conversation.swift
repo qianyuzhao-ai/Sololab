@@ -146,10 +146,21 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable, Codable {
                 model = defaultName
             }
         }
-        if let defaultLevel = catalog.currentThoughtLevel,
-           (!onlyIfUnset || thoughtLevel == nil) {
-            thoughtLevel = defaultLevel
-            thoughtLevelName = catalog.thoughtLevels.first { $0.value == defaultLevel }?.name ?? defaultLevel
+        let effort = catalog.effort(for: modelId, agent: agent)
+        if !onlyIfUnset || thoughtLevel == nil || !effort.levels.contains(where: { $0.value == thoughtLevel }) {
+            thoughtLevel = effort.current
+            thoughtLevelName = effort.levels.first { $0.value == effort.current }?.name ?? effort.current
         }
+    }
+}
+
+extension SessionCatalog {
+    func effort(for id: String?, agent: Agent) -> ModelEffort {
+        if let effort = models.first(where: { $0.id == id })?.effort { return effort }
+        // A single agy session only describes its own model.
+        if agent == .agy, let id, id != currentModelId {
+            return ModelEffort(current: nil, levels: [])
+        }
+        return ModelEffort(current: currentThoughtLevel, levels: thoughtLevels)
     }
 }

@@ -147,16 +147,11 @@ struct ModelEffortPicker: View {
     @Environment(\.isEnabled) private var isEnabled
 
     private var activeThoughtLabel: String? {
-        if let explicit = chat.thoughtLevelName, !explicit.isEmpty {
-            return explicit
-        }
-        if let level = chat.thoughtLevel {
-            return catalog?.thoughtLevels.first { $0.value == level }?.name ?? level
-        }
-        if let fallback = catalog?.currentThoughtLevel {
-            return catalog?.thoughtLevels.first { $0.value == fallback }?.name ?? fallback
-        }
-        return nil
+        guard let catalog else { return chat.thoughtLevelName ?? chat.thoughtLevel }
+        let id = chat.modelId ?? catalog.models.first(where: { $0.name == chat.model })?.id
+        let effort = catalog.effort(for: id, agent: chat.agent)
+        let value = chat.thoughtLevel ?? effort.current
+        return effort.levels.first { $0.value == value }?.name
     }
 
     private var summaryTitle: String {

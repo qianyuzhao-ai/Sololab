@@ -705,7 +705,37 @@ impl Catalog {
             }
             client.send("session/new", json!({"cwd": probe_dir, "mcpServers": []}))?;
             let session = client.response().await?;
-            Ok::<_, String>(parse_session_catalog(&session))
+            let mut catalog = parse_session_catalog(&session);
+            // Antigravity returns effort options only for the active model. Switch
+            // models on this disposable session, never on a user's conversation.
+            if program.provider == Provider::Antigravity
+                && let Some(key) = catalog.model_config_id.as_deref()
+                && let Some(id) = session["sessionId"].as_str()
+            {
+                for model in &mut catalog.models {
+                    let effort = if Some(&model.id) == catalog.current_model_id.as_ref() {
+                        super::ModelEffort {
+                            current: catalog.current_thought_level.clone(),
+                            levels: catalog.thought_levels.clone(),
+                        }
+                    } else {
+                        client.send(
+                            "session/set_config_option",
+                            json!({"sessionId":id,"configId":key,"value":model.id}),
+                        )?;
+                        let selected = parse_session_catalog(&client.response().await?);
+                        if selected.current_model_id.as_ref() != Some(&model.id) {
+                            return Err(format!("ACP 未确认切换至 {}", model.name));
+                        }
+                        super::ModelEffort {
+                            current: selected.current_thought_level,
+                            levels: selected.thought_levels,
+                        }
+                    };
+                    model.effort = Some(effort);
+                }
+            }
+            Ok::<_, String>(catalog)
         };
         let result = tokio::select! {
             _ = stopped.changed() => Err("引擎已关闭".into()),
@@ -766,6 +796,7 @@ fn parse_session_catalog(payload: &Value) -> SessionCatalog {
                             let val = opt["value"].as_str()?;
                             let name = opt["name"].as_str().unwrap_or(val);
                             Some(ModelOption {
+                                effort: None,
                                 id: val.to_owned(),
                                 name: name.to_owned(),
                             })
@@ -804,6 +835,7 @@ fn parse_session_catalog(payload: &Value) -> SessionCatalog {
                     let id = m["modelId"].as_str()?;
                     let name = m["name"].as_str().unwrap_or(id);
                     Some(ModelOption {
+                        effort: None,
                         id: id.to_owned(),
                         name: name.to_owned(),
                     })
@@ -831,8 +863,8 @@ fn apply_catalog_to_state(state: &Shared, catalog: &SessionCatalog) {
         if let Some(id) = &catalog.current_model_id {
             v.model_id = Some(id.clone());
         }
-        if let Some(level) = &catalog.current_thought_level {
-            v.thought_level = Some(level.clone());
+        if catalog.current_model_id.is_some() || catalog.current_thought_level.is_some() {
+            v.thought_level.clone_from(&catalog.current_thought_level);
         }
         if !catalog.models.is_empty() || !catalog.thought_levels.is_empty() {
             v.catalog = Some(catalog.clone());

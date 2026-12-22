@@ -47,9 +47,18 @@ pub struct Decision {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+pub struct ModelEffort {
+    pub current: Option<String>,
+    pub levels: Vec<ConfigOptionChoice>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct ModelOption {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub effort: Option<ModelEffort>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
