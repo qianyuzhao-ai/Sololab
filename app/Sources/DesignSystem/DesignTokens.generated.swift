@@ -26,6 +26,9 @@ enum DS {
         static let accent = SwiftUI.Color.accentColor
         static let statusWarning = SwiftUI.Color(nsColor: NSColor.systemOrange)
         static let statusDanger = SwiftUI.Color(nsColor: NSColor.systemRed)
+        static let statusSuccess = SwiftUI.Color(nsColor: NSColor.systemGreen)
+        static let diffAddedBg = dynamic(light: { NSColor(srgbRed: 0.1176, green: 0.6196, blue: 0.3529, alpha: 0.1020) }, dark: { NSColor(srgbRed: 0.1647, green: 0.7804, blue: 0.4392, alpha: 0.1333) })
+        static let diffRemovedBg = dynamic(light: { NSColor(srgbRed: 0.8784, green: 0.2431, blue: 0.2431, alpha: 0.1020) }, dark: { NSColor(srgbRed: 1.0000, green: 0.3098, blue: 0.3098, alpha: 0.1333) })
         static let agentCodex = dynamic(light: { NSColor(srgbRed: 0.1373, green: 0.5020, blue: 0.4314, alpha: 1.0000) }, dark: { NSColor(srgbRed: 0.2039, green: 0.6588, blue: 0.5725, alpha: 1.0000) })
         static let agentAntigravity = dynamic(light: { NSColor(srgbRed: 0.7882, green: 0.3922, blue: 0.2588, alpha: 1.0000) }, dark: { NSColor(srgbRed: 0.8784, green: 0.4784, blue: 0.3412, alpha: 1.0000) })
         static let agentGrok = dynamic(light: { NSColor(srgbRed: 0.1176, green: 0.4157, blue: 0.8824, alpha: 1.0000) }, dark: { NSColor(srgbRed: 0.3020, green: 0.5608, blue: 0.9686, alpha: 1.0000) })
@@ -160,6 +163,8 @@ enum DS {
         static let editorMinHeight: CGFloat = 24
         static let editorMaxHeight: CGFloat = 112
         static let accentBarWidth: CGFloat = 3
+        static let guideLineWidth: CGFloat = 2
+        static let diffGutterWidth: CGFloat = 18
         static let swatchDot: CGFloat = 18
         static let swatchRing: CGFloat = 24
         static let menuWidth: CGFloat = 244

@@ -51,6 +51,10 @@ primitives:
     folderWash.redDark: "#FF4F4F26"
     folderWash.orangeLight: "#E06D3624"
     folderWash.orangeDark: "#FF8C4226"
+    diff.addedLight: "#1E9E5A1A"
+    diff.addedDark: "#2AC77022"
+    diff.removedLight: "#E03E3E1A"
+    diff.removedDark: "#FF4F4F22"
 roles:
   color:
     surface-shell:
@@ -98,6 +102,15 @@ roles:
     status-danger:
       light: appkit.red
       dark: appkit.red
+    status-success:
+      light: appkit.green
+      dark: appkit.green
+    diff-added-bg:
+      light: diff.addedLight
+      dark: diff.addedDark
+    diff-removed-bg:
+      light: diff.removedLight
+      dark: diff.removedDark
     agent-codex:
       light: pine.light
       dark: pine.dark
@@ -225,6 +238,8 @@ roles:
     editor-min-height: 24
     editor-max-height: 112
     accent-bar-width: 3
+    guide-line-width: 2
+    diff-gutter-width: 18
     swatch-dot: 18
     swatch-ring: 24
     menu-width: 244
@@ -348,7 +363,12 @@ Follow Apple's macOS 27 Liquid Glass layering hierarchy strictly — never stack
   - Use: `3pt` leading indicator bar on approval cards and sidebar waiting-approval icon.
   - Avoid: Body or label text on light surfaces — Light mode contrast is 2.31:1; tint only the indicator/icon and set text in `content-primary`.
 - **status-danger**: Destructive or error signal (`NSColor.systemRed`).
-  - Use: Destructive actions, failed write-backs, and error badges.
+  - Use: Destructive actions, failed write-backs, diff deletion counts (`−N`), and error badges.
+- **status-success**: Completion and addition signal (`NSColor.systemGreen`).
+  - Use: Diff addition counts (`+N`) and completed plan checklist markers.
+  - Avoid: Body prose text — tint only compact indicators and numeric diff counts.
+- **diff-added-bg** / **diff-removed-bg**: Soft low-alpha green and red line washes for unified file diffs.
+  - Use: Added (`+`) and removed (`−`) source lines inside recessed `surface-sunken` diff panels while keeping code text in `content-primary`.
 - **agent-codex** / **agent-antigravity** / **agent-grok** / **agent-pi**: Calibrated low-saturation agent identity tints.
   - Use: `7pt` agent identity dots and `16pt` geometric CLI marks paired with visible agent names or VoiceOver labels.
 - **folder-gray** / **folder-green** / **folder-blue** / **folder-purple** / **folder-yellow** / **folder-pink** / **folder-red** / **folder-orange**: Native macOS system accent tints (`NSColor.system*`).
