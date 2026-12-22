@@ -126,8 +126,19 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable, Codable {
         self.blocks = blocks
     }
 
-    func applyCatalogDefaults(_ catalog: SessionCatalog, onlyIfUnset: Bool) {
-        if let defaultId = catalog.currentModelId,
+    func applyCatalogDefaults(
+        _ catalog: SessionCatalog,
+        preferredModelId: String? = nil,
+        onlyIfUnset: Bool
+    ) {
+        let resolvedModelId: String? = {
+            if let preferredModelId,
+               catalog.models.contains(where: { $0.id == preferredModelId }) {
+                return preferredModelId
+            }
+            return catalog.currentModelId
+        }()
+        if let defaultId = resolvedModelId,
            (!onlyIfUnset || modelId == nil) {
             let defaultName = catalog.models.first { $0.id == defaultId }?.name ?? defaultId
             if !onlyIfUnset || model == agent.defaultModel {

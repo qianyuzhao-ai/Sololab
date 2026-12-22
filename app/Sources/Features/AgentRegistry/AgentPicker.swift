@@ -108,6 +108,7 @@ private struct MenuAnchorView: NSViewRepresentable {
 }
 
 struct ModelEffortPicker: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Bindable var chat: Conversation
     let catalog: SessionCatalog?
     @State private var hovered = false
@@ -182,6 +183,77 @@ struct ModelEffortPicker: View {
             }
         )
 
+        if chat.agent == .codex {
+            populateCodexMenu(menu, target: target)
+        } else {
+            populateStandardMenu(menu, target: target)
+        }
+
+        withExtendedLifetime(target) {
+            _ = menu.popUp(
+                positioning: nil,
+                at: NSPoint(x: 0, y: anchorView.bounds.height + DS.Space.xs),
+                in: anchorView
+            )
+        }
+    }
+
+    private func populateCodexMenu(_ menu: NSMenu, target: ModelConfigActionTarget) {
+        menu.addItem(.sectionHeader(title: "模型"))
+        if let models = catalog?.models, !models.isEmpty {
+            let activeId = chat.modelId ?? catalog?.currentModelId
+            let activeName = models.first { $0.id == activeId }?.name ?? chat.model
+            let modelItem = NSMenuItem(title: activeName, action: nil, keyEquivalent: "")
+            modelItem.isEnabled = true
+
+            let submenu = NSMenu(title: "选择模型")
+            submenu.autoenablesItems = false
+            for option in models {
+                let subItem = NSMenuItem(
+                    title: option.name,
+                    action: #selector(ModelConfigActionTarget.selectModel(_:)),
+                    keyEquivalent: ""
+                )
+                subItem.target = target
+                subItem.representedObject = option
+                subItem.state = (activeId == option.id || (activeId == nil && chat.model == option.name)) ? .on : .off
+                subItem.isEnabled = true
+                submenu.addItem(subItem)
+            }
+            modelItem.submenu = submenu
+            menu.addItem(modelItem)
+        } else {
+            let currentItem = NSMenuItem(title: chat.model, action: nil, keyEquivalent: "")
+            currentItem.state = .on
+            currentItem.isEnabled = false
+            menu.addItem(currentItem)
+
+            let hint = NSMenuItem(
+                title: "正在等待 Codex 通过 ACP 返回模型列表",
+                action: nil,
+                keyEquivalent: ""
+            )
+            hint.isEnabled = false
+            menu.addItem(hint)
+        }
+
+        if let levels = catalog?.thoughtLevels, !levels.isEmpty {
+            menu.addItem(.separator())
+            let sliderItem = NSMenuItem()
+            let sliderView = ThoughtLevelSliderView(
+                chat: chat,
+                levels: levels,
+                defaultLevel: catalog?.currentThoughtLevel
+            )
+            .environment(\.colorScheme, colorScheme)
+            let hosting = NSHostingView(rootView: sliderView)
+            hosting.frame = NSRect(origin: .zero, size: hosting.fittingSize)
+            sliderItem.view = hosting
+            menu.addItem(sliderItem)
+        }
+    }
+
+    private func populateStandardMenu(_ menu: NSMenu, target: ModelConfigActionTarget) {
         menu.addItem(.sectionHeader(title: "模型"))
         if let models = catalog?.models, !models.isEmpty {
             let activeId = chat.modelId ?? catalog?.currentModelId
@@ -229,14 +301,69 @@ struct ModelEffortPicker: View {
                 menu.addItem(item)
             }
         }
+    }
+}
 
-        withExtendedLifetime(target) {
-            _ = menu.popUp(
-                positioning: nil,
-                at: NSPoint(x: 0, y: anchorView.bounds.height + DS.Space.xs),
-                in: anchorView
-            )
+private struct ThoughtLevelSliderView: View {
+    @Bindable var chat: Conversation
+    let levels: [ConfigOptionChoice]
+    let defaultLevel: String?
+
+    private var activeIndex: Int {
+        let currentValue = chat.thoughtLevel ?? defaultLevel
+        if let currentValue, let idx = levels.firstIndex(where: { $0.value == currentValue }) {
+            return idx
         }
+        return 0
+    }
+
+    private var indexBinding: Binding<Double> {
+        Binding(
+            get: { Double(activeIndex) },
+            set: { raw in
+                let clamped = min(max(0, Int(raw.rounded())), levels.count - 1)
+                let chosen = levels[clamped]
+                chat.thoughtLevel = chosen.value
+                chat.thoughtLevelName = chosen.name
+            }
+        )
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.Space.sm) {
+            HStack(spacing: DS.Space.md) {
+                Text("思考程度")
+                    .font(DS.Typography.captionMedium)
+                    .foregroundStyle(DS.Color.contentSecondary)
+                Spacer(minLength: DS.Space.md)
+                Text(levels[activeIndex].name)
+                    .font(DS.Typography.controlMedium)
+                    .foregroundStyle(DS.Color.contentPrimary)
+                    .lineLimit(1)
+            }
+
+            if levels.count > 1 {
+                Slider(
+                    value: indexBinding,
+                    in: 0...Double(levels.count - 1),
+                    step: 1
+                )
+                .controlSize(.small)
+
+                HStack(spacing: 0) {
+                    Text(levels.first?.name ?? "")
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(DS.Color.contentTertiary)
+                    Spacer()
+                    Text(levels.last?.name ?? "")
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(DS.Color.contentTertiary)
+                }
+            }
+        }
+        .padding(.horizontal, DS.Space.lg)
+        .padding(.vertical, DS.Space.md)
+        .frame(width: DS.Size.menuWidth)
     }
 }
 

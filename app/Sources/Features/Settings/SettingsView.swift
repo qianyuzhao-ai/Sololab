@@ -115,6 +115,18 @@ struct SettingsView: View {
             }
 
             settingsGroup("对话与输入") {
+                SettingRow("新聊天默认 CLI", subtitle: "新建独立聊天或项目会话时默认使用的编码 CLI") {
+                    Picker("新聊天默认 CLI", selection: $settings.defaultAgent) {
+                        ForEach([Agent.agy, .codex], id: \.self) { agent in
+                            Text(agent.rawValue).tag(agent)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+
+                rowDivider
+
                 SettingRow("流式输出自动跟随", subtitle: "Agent 持续输出新内容时保持滚动在底部，手动上滚后暂停跟随") {
                     Toggle("", isOn: $settings.autoFollowOutput)
                         .labelsHidden()
@@ -211,6 +223,12 @@ struct SettingsView: View {
 
             rowDivider
 
+            if agent.isACPIntegrated {
+                defaultModelRow(for: agent)
+
+                rowDivider
+            }
+
             SettingRow("可执行文件路径", subtitle: pathSubtitle) {
                 HStack(spacing: DS.Space.sm) {
                     if probe.isCustom {
@@ -231,6 +249,47 @@ struct SettingsView: View {
         .padding(.horizontal, DS.Space.xl)
         .padding(.vertical, DS.Space.lg)
         .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.md, style: .continuous))
+    }
+
+    private func defaultModelRow(for agent: Agent) -> some View {
+        let catalog = store.agentCatalogs[agent]
+        let models = catalog?.models ?? []
+        let selectionBinding = Binding<String>(
+            get: { settings.defaultModelId(for: agent) ?? "" },
+            set: { newValue in
+                settings.setDefaultModelId(newValue.isEmpty ? nil : newValue, for: agent)
+                store.applyPreferredDefaultModel(for: agent)
+            }
+        )
+        let cliDefaultName = catalog?.currentModelId.flatMap { id in
+            models.first { $0.id == id }?.name ?? id
+        }
+        let subtitle: String = {
+            if models.isEmpty {
+                return "连接 \(agent.rawValue) ACP 后自动加载支持的模型列表"
+            }
+            if let cliDefaultName {
+                return "新建 \(agent.rawValue) 会话时默认选用（CLI 默认：\(cliDefaultName)）"
+            }
+            return "新建 \(agent.rawValue) 会话时默认选用的模型"
+        }()
+
+        return SettingRow("默认模型", subtitle: subtitle) {
+            if models.isEmpty {
+                Text("待加载")
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Color.contentTertiary)
+            } else {
+                Picker("默认模型", selection: selectionBinding) {
+                    Text("跟随 CLI 默认").tag("")
+                    ForEach(models, id: \.id) { option in
+                        Text(option.name).tag(option.id)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+        }
     }
 
     private func statusDotColor(integrated: Bool, exists: Bool) -> Color {

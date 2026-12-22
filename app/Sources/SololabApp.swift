@@ -13,6 +13,11 @@ import SwiftUI
             at: dbURL,
             legacy: UserDefaults(suiteName: "dev.sololab.swift.preview")
         )
+        workspace.preferredDefaultAgent = { appSettings.defaultAgent }
+        workspace.preferredDefaultModelId = { appSettings.defaultModelId(for: $0) }
+        if workspace.current.native == nil && workspace.current.blocks.isEmpty && workspace.current.agent != appSettings.defaultAgent {
+            workspace.selectAgent(appSettings.defaultAgent)
+        }
         databaseURL = dbURL
         settings = appSettings
         store = workspace

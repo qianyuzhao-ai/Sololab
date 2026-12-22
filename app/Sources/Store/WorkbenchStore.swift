@@ -17,6 +17,8 @@ import SololabCore
     var launchStatus: String? = "正在连接本地 CLI"
     var historyErrors: [Agent: String] = [:]
     var agentCatalogs: [Agent: SessionCatalog] = [:]
+    var preferredDefaultAgent: (() -> Agent)?
+    var preferredDefaultModelId: ((Agent) -> String?)?
     var historyError: String? {
         guard !historyErrors.isEmpty else { return nil }
         return Agent.allCases.compactMap { agent in
@@ -523,8 +525,17 @@ import SololabCore
     func updateCatalog(_ catalog: SessionCatalog, for agent: Agent) {
         guard !catalog.models.isEmpty || !catalog.thoughtLevels.isEmpty else { return }
         agentCatalogs[agent] = catalog
+        let preferredModel = preferredDefaultModelId?(agent)
         for chat in chats where chat.agent == agent && chat.native == nil && chat.blocks.isEmpty {
-            chat.applyCatalogDefaults(catalog, onlyIfUnset: true)
+            chat.applyCatalogDefaults(catalog, preferredModelId: preferredModel, onlyIfUnset: true)
+        }
+    }
+
+    func applyPreferredDefaultModel(for agent: Agent) {
+        guard let catalog = agentCatalogs[agent] else { return }
+        let preferredModel = preferredDefaultModelId?(agent)
+        for chat in chats where chat.agent == agent && chat.native == nil && chat.blocks.isEmpty {
+            chat.applyCatalogDefaults(catalog, preferredModelId: preferredModel, onlyIfUnset: false)
         }
     }
 
@@ -537,7 +548,11 @@ import SololabCore
             current.thoughtLevel = nil
             current.thoughtLevelName = nil
             if let catalog = agentCatalogs[agent] {
-                current.applyCatalogDefaults(catalog, onlyIfUnset: false)
+                current.applyCatalogDefaults(
+                    catalog,
+                    preferredModelId: preferredDefaultModelId?(agent),
+                    onlyIfUnset: false
+                )
             }
             persist(current)
         } else if let project = current.project {
@@ -556,10 +571,14 @@ import SololabCore
     }
 
     func newUngroupedChat(agent: Agent? = nil) {
-        let chosenAgent = agent ?? current.agent
+        let chosenAgent = agent ?? preferredDefaultAgent?() ?? current.agent
         let created = Conversation("新聊天", chosenAgent, project: nil)
         if let catalog = agentCatalogs[chosenAgent] {
-            created.applyCatalogDefaults(catalog, onlyIfUnset: false)
+            created.applyCatalogDefaults(
+                catalog,
+                preferredModelId: preferredDefaultModelId?(chosenAgent),
+                onlyIfUnset: false
+            )
         }
         current = created
         chats.insert(created, at: 0)
@@ -567,14 +586,18 @@ import SololabCore
     }
 
     func newChat(in project: String, agent: Agent? = nil) {
-        let chosenAgent = agent ?? current.agent
+        let chosenAgent = agent ?? preferredDefaultAgent?() ?? current.agent
         expandedProjects.insert(project)
         if !workspaceProjects.contains(where: { $0.name == project }) {
             workspaceProjects.append(WorkspaceProject(name: project))
         }
         let created = Conversation("新聊天", chosenAgent, project: project)
         if let catalog = agentCatalogs[chosenAgent] {
-            created.applyCatalogDefaults(catalog, onlyIfUnset: false)
+            created.applyCatalogDefaults(
+                catalog,
+                preferredModelId: preferredDefaultModelId?(chosenAgent),
+                onlyIfUnset: false
+            )
         }
         current = created
         chats.insert(created, at: 0)
