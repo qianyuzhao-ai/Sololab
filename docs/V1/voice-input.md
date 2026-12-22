@@ -71,16 +71,21 @@ Sololab 与所有 Agent CLI 的通信仍严格遵守 [ACP 连接规则](acp-comp
 
 ## 二、Sololab 交互与产品设计
 
-### 2.1 触发入口与作用范围
+### 2.1 触发入口与作用范围（仅快捷键触发）
+
+为保持工作区极简，并从根本上避免与现有顶部用量面板的交互冲突，**语音输入仅支持通过快捷键触发**：
+
+- **唯一触发入口**：按下自定义语音快捷键（默认 `⌥D`）开始录制，再次按下同一快捷键结束录制；面板激活期间按 `Esc` 随时取消/退出。
+- **不增加额外鼠标入口**：不在 `Composer` 工具栏添加麦克风按钮，不在顶部菜单栏新增状态图标，也不占用顶部刘海鼠标悬停区。
+- **与现有用量面板零冲突**：现有用量面板仅由鼠标点击菜单栏小幽灵图标或鼠标移入顶部刘海吊坠触发；语音输入仅由键盘快捷键触发，两者触发路径完全正交，互不干扰。
 
 考虑到权限最小化与工程落地节奏，作用范围分两阶段演进：
 
 1. **Phase 1（优先，零辅助功能权限）— Sololab 应用内语音输入**
-   - **快捷键触发**：Sololab 激活时按 `⌥D`（可在设置中自定义，避免与终端/系统快捷键冲突）开启/结束录制，`Esc` 随时取消。
-   - **Composer 按钮触发**：在 [Composer.swift](../../app/Sources/Features/Composer/Composer.swift) 底部工具栏右侧（发送/停止按钮左侧）提供麦克风 `IconButton("mic", label: "语音输入")`，点击同样展开顶部刘海语音面板；录制中按钮可呈激活态或再次点击结束录制。
+   - Sololab 激活时按快捷键（默认 `⌥D`）开启/结束录制，`Esc` 随时取消。
    - **精准写入**：直接通过 `WorkbenchStore` / `Editor` 将最终文本插入当前活跃会话的 `Composer` 光标处（而非模拟键盘粘贴），**不污染用户剪贴板**、**不需要辅助功能（Accessibility）权限**。
 2. **Phase 2（可选扩展）— 系统级全局听写模式**
-   - 参考录屏中跨窗口使用的形态：允许用户在设置中主动开启「全局快捷键听写」，在非 Sololab 窗口按 `⌥D` 录音。
+   - 参考录屏中跨窗口使用的形态：允许用户在设置中主动开启「全局快捷键听写」，在非 Sololab 窗口按同一快捷键录音。
    - 需显式引导授权 macOS **辅助功能（Accessibility）** 权限，并在结束时通过 `AXUIElement` 写入当前焦点文本框（或短暂备份剪贴板 + `⌘V` 粘贴还原）；未授权或目标不支持写入时，自动降级为「已复制到剪贴板」并保留面板提示。
 
 ### 2.2 左栏品牌 Logo 动效设计（SoloLab 终端小幽灵）
@@ -125,7 +130,7 @@ Sololab 与所有 Agent CLI 的通信仍严格遵守 [ACP 连接规则](acp-comp
 ```mermaid
 stateDiagram-v2
     [*] --> idle
-    idle --> preparing: 触发 ⌥D / 点击麦克风按钮
+    idle --> preparing: 按下语音快捷键（默认 ⌥D）
     preparing --> listening: 麦克风就绪 且 Gemini setupComplete
     preparing --> error: 无权限 / 未配 Key / 建连失败
     preparing --> idle: 点击「退出」或 Esc
@@ -166,15 +171,20 @@ stateDiagram-v2
   - 处于 `completed` / `copied` 态时，若用户在 `Composer` 中继续键盘输入或发送消息，面板自动收起；
   - 设置项可选「填入后自动收起延迟」（默认：`手动关闭`，可选 `3 秒后自动收起`），默认保持与参考录屏一致，方便随时点「复制」或回看定稿内容。
 
-### 2.5 与现有 `QuotaNotch` 刘海面板的协同
+### 2.5 与现有 `QuotaNotch` 刘海面板的协同（零交互冲突）
 
-Sololab 已通过 [QuotaNotch.swift](../../app/Sources/Features/Quota/QuotaNotch.swift) 与 [QuotaController.swift](../../app/Sources/Features/Quota/QuotaController.swift) 实现了顶部刘海的 `NSPanel`、`NotchOutline` 凹肩圆弧裁剪、屏幕刘海几何探测（`auxiliaryTopLeftArea` / `auxiliaryTopRightArea`）与 `DS.Motion.panel` 弹性展开。语音面板应直接复用并升级这套基础能力：
+Sololab 已通过 [QuotaNotch.swift](../../app/Sources/Features/Quota/QuotaNotch.swift) 与 [QuotaController.swift](../../app/Sources/Features/Quota/QuotaController.swift) 实现了顶部刘海的 `NSPanel`、`NotchOutline` 凹肩圆弧裁剪、屏幕刘海几何探测（`auxiliaryTopLeftArea` / `auxiliaryTopRightArea`）与 `DS.Motion.panel` 弹性展开。两者在触发方式与展示期全面解耦：
 
-1. **抽离共享刘海基座（`NotchSurface`）**：将 `NotchOutline`、`NotchWindowPanel`、`NotchPresentation` 和屏幕刘海区域探测抽离为独立共享组件（如 `app/Sources/Features/Notch/`），供 `QuotaNotch` 与 `VoiceNotch` 共同复用。
-2. **互斥协调（`NotchCoordinator`）**：
-   - 语音面板展开期间，自动收起已展开的额度面板，并**暂停**鼠标滑过刘海触发的小幽灵吊坠（`QuotaController.pointerMoved`），避免两块刘海面板重叠或误触。
-   - 语音面板收起后恢复额度吊坠响应。
-3. **无刘海屏幕兼容**：在外接显示器或无物理刘海 Mac 上，沿用 `QuotaController` 的兜底方案——居中锚定在当前激活窗口所在屏幕（或鼠标所在屏幕）顶部边缘，宽度从默认 `pendantWidth` 向下平滑展开。
+1. **触发路径完全正交**：
+   - 用量面板：仅响应**菜单栏图标点击**与**顶部刘海鼠标悬停吊坠点击**；
+   - 语音面板：仅响应**键盘快捷键（默认 `⌥D`）**，不响应刘海悬停、不占用菜单栏图标。
+2. **抽离共享刘海基座（`NotchSurface`）**：将 `NotchOutline`、`NotchWindowPanel`、`NotchPresentation` 和屏幕刘海区域探测抽离为独立共享组件（如 `app/Sources/Features/Notch/`），供 `QuotaNotch` 与 `VoiceNotch` 共同复用。
+3. **展示期互斥协调（`NotchCoordinator`）**：
+   - 语音快捷键触发时，若额度面板或小幽灵吊坠正处于展开态，先平滑收起额度面板，再展开语音刘海面板；
+   - 语音面板处于活跃状态期间，临时**静默**刘海区域的鼠标悬停吊坠探测（`QuotaController.pointerMoved`），避免鼠标划过屏幕顶部时弹出吊坠干扰录音；
+   - 正在录音或转写中点击菜单栏额度图标时，优先保护当前录音不被误中断（不强行顶掉语音面板）；处于 `completed` / `copied` 静态展示态时，点击菜单栏额度图标可直接收起语音面板并切换至额度面板；
+   - 语音面板收起后立即恢复额度面板与刘海悬停吊坠的正常响应。
+4. **无刘海屏幕兼容**：在外接显示器或无物理刘海 Mac 上，沿用 `QuotaController` 的兜底方案——居中锚定在当前激活窗口所在屏幕（或鼠标所在屏幕）顶部边缘，宽度从默认 `pendantWidth` 向下平滑展开。
 
 ### 2.6 设计系统与无障碍规范（对齐 `DESIGN.md`）
 
@@ -334,24 +344,59 @@ VoiceInputController (@Observable @MainActor)
 | `app/Sources/Features/VoiceInput/AudioCaptureEngine.swift` | 封装 `AVAudioEngine`、`AVAudioConverter`、设备选择、权限探测、RMS 电平计算与 16kHz PCM 分帧 |
 | `app/Sources/Features/VoiceInput/GeminiTranscribeClient.swift` | 封装 `URLSessionWebSocketTask` 建连、`setup`、`realtimeInput`、`audioStreamEnd` 与流式字幕事件解析 |
 | `app/Sources/Features/VoiceInput/VoiceInputController.swift` | 核心编排器：快捷键监听、并行预热、状态流转、超时兜底、文本插入 `Composer` 与剪贴板复制 |
-| `app/Sources/Features/VoiceInput/VoiceNotchView.swift` | 刘海语音面板 UI（对齐 `DESIGN.md`，含状态栏、可滚动实时转写区、上下文按钮与快捷键徽章） |
+| `app/Sources/Features/VoiceInput/VoiceNotchView.swift` | 刘海语音面板 UI（对齐 `DESIGN.md`，含状态栏、可滚动实时转写区、上下文按钮与动态快捷键徽章） |
 | `app/Sources/Features/VoiceInput/VoiceGhostView.swift` | 左侧 SoloLab 终端小幽灵 Logo 视图（复用 `LaunchGhost` 矢量绘制基元，实现 6 大状态及 RMS 实时声纹动效） |
+| `app/Sources/Features/Settings/VoiceSettings.swift` | 设置页「语音输入」分区（Gemini API Key 输入/校验、识别模式、语言、自定义词库、麦克风与行为选项） |
+| `app/Sources/Features/Settings/ShortcutsSettings.swift` | 设置页统一「快捷键」分区（集中管理语音输入、消息发送/插话与工作台导航快捷键，含录制器与冲突校验） |
+| `app/Sources/Store/ShortcutRegistry.swift` | 统一快捷键模型（`ShortcutAction`、`ShortcutBinding`）、持久化与冲突检测，供工作台与语音面板共同读取 |
 | `app/Sources/Store/KeychainSecretStore.swift` | 基于 `Security.framework` 的 Keychain 封装，安全存取 Gemini API Key |
 
-### 4.3 设置页配置项
+### 4.3 设置面板设计（语音输入设置 + 统一快捷键设置）
 
-在 [SettingsView.swift](../../app/Sources/Features/Settings/SettingsView.swift) 的 `SettingsSection` 中新增 **「语音输入」**（`mic` 图标），非敏感配置存 `AppSettings`（`UserDefaults`），密钥存 Keychain：
+在 [SettingsView.swift](../../app/Sources/Features/Settings/SettingsView.swift) 的 `SettingsSection` 中新增两个独立侧栏分区：**「语音输入」**（`mic`）与 **「快捷键」**（`command`），沿用既有 `settingsGroup` + `SettingRow` + `ActionButton` 布局风格。非敏感配置存 `AppSettings`（`UserDefaults`），API Key 独立存于 macOS Keychain。
 
-- **API 配置**
-  - Gemini API Key（`SecureField` + 「测试连接」按钮，发起一次轻量 `setup` 握手并立即关闭，验证密钥与网络可用性；显示模型固定为 `gemini-transcribe-live-1` 及参考费率提示）。
-- **快捷键与行为**
-  - 触发快捷键：默认 `⌥D`（支持录制自定义快捷键，禁用无修饰键单字母以防打字冲突）。
-  - 完成后自动收起：`手动关闭（默认）` / `3 秒后` / `5 秒后`。
-- **识别与词库**
-  - 转写模式：`智能顺滑（SMART，推荐）` / `逐字原样（VERBATIM）`。
-  - 语言偏好：`自动检测（支持中英混说）` / 自定义优先语言列表（如 `zh-CN, en-US`）。
-  - 自定义词库：多行文本或标签列表（上限 `1,000` 词，实时计数），默认可一键导入常用开发词（`Sololab`, `ACP`, `SwiftUI`, `Rust`, `UniFFI`, `Codex`, `Antigravity` 等）。
-  - 音频输入设备：`跟随系统默认` 或枚举当前可用 `AVCaptureDevice` 麦克风。
+#### 4.3.1 「语音输入」设置面板（`SettingsSection.voice`）
+
+按职责分为三个配置卡片：
+
+1. **服务与 API 配置（Gemini Transcribe Live 1）**
+   - **启用语音输入**：总开关（`Toggle`），关闭后不响应语音快捷键、不初始化音频会话。
+   - **Gemini API Key**：
+     - 提供 `SecureField` 输入框（带显示/隐藏切换），已保存时显示脱敏状态（如 `已保存 · AIza…9xQ2`），配套 `[ 保存 ]` / `[ 清除 ]` 操作；
+     - 提供 **`[ 测试连接 ]`** 按钮：向 `v1beta` `BidiGenerateContent` 发起一次仅含 `setup` 的轻量握手，收到 `setupComplete` 后立即断开，内联展示测试状态（`未配置` / `测试中…` / `连接正常` / 具体失败原因，如密钥无效或网络不可达）；
+     - 辅助说明行：注明模型固定为 `gemini-transcribe-live-1`、独立于 CLI 凭据、参考官方费率约 `$0.0064/分钟`。
+2. **识别与内容选项**
+   - **转写模式**：分段切换 `智能顺滑（SMART，推荐）`（自动过滤口语语气词、补全自然标点与中英文空格规整）或 `逐字原样（VERBATIM）`（完整保留原话）。
+   - **识别语言**：下拉选择 `自动检测（88 种语言，支持中英混说，默认）`、`中文优先（zh-CN + en-US）`、`英文优先（en-US）` 或 `自定义语言列表`（手动填 BCP-47 代码）。
+   - **自定义词库（Speech Biasing）**：多行词条编辑区（换行或逗号分隔），右上角实时展示词条计数（`N / 1,000`）；提供 `[ 填入常用开发词 ]`（如 `Sololab`, `ACP`, `SwiftUI`, `Rust`, `UniFFI`, `Codex`, `Antigravity`, `Grok`, `Pi`）与 `[ 清空 ]` 按钮。
+   - **自动附加工作区术语**：可选开关（默认开启），开启后自动把当前项目名称及已接入 Agent 名称并入当次 `customVocabulary`（受 1,000 词上限截断），提升中英混说代码术语的命中率。
+3. **音频与交互选项**
+   - **麦克风设备**：下拉选择 `跟随系统默认` 或本机可用 `AVCaptureDevice` 输入设备，并附带当前系统麦克风权限状态标识（已授权 / 未授权 + `[ 打开系统设置 ]` 按钮）。
+   - **完成后自动收起**：下拉选择 `手动关闭（默认）`、`3 秒后自动收起`、`5 秒后自动收起`（注：用户在输入框继续打字或发送消息时也会自动收起）。
+   - **开始 / 结束提示音**：可选开关（默认关闭），开启后在进入聆听与完成写入时播放极轻的系统音效。
+   - **触发快捷键概览**：只读展示当前语音输入快捷键（如 `⌥D`），右侧提供 **`[ 在快捷键设置中修改 ]`** 按钮一键跳转至 `SettingsSection.shortcuts`（单一配置入口，避免两处重复编辑）。
+
+#### 4.3.2 统一「快捷键」设置面板（`SettingsSection.shortcuts`）
+
+将当前分散在 `SettingsView`（「通用 → 发送快捷键」）、[Workbench.swift](../../app/Sources/Window/Workbench.swift)（硬编码 `⌘N`、`⌃⌘S`、`⇧⌘D`）以及新增的语音输入快捷键，全部收拢至统一的「快捷键」面板中集中管理与防冲突校验：
+
+| 分组 | 动作项 | 默认快捷键 | 可编辑性 | 说明 |
+| --- | --- | --- | --- | --- |
+| **语音输入** | 开始 / 结束语音输入 | `⌥D` | 可自定义录制 | 唯一语音触发入口；修改后顶部语音刘海面板内的快捷键徽章同步更新 |
+| **语音输入** | 取消 / 关闭语音面板 | `Esc` | 只读 | 语音面板激活期间生效 |
+| **消息发送与编辑** | 发送消息 / 换行模式 | `Return` 发送 / `⇧Return` 换行 | 可切换模式 | 复用现有 `SendShortcut`（`Return` 或 `⌘Return`），原「通用」中的同项同步收敛至此 |
+| **消息发送与编辑** | 排队发送 / 插话打断 | `⏎` / `⌘⏎`（或 `⌘⏎` / `⌥⌘⏎`） | 随发送模式联动只读展示 | 直观展示忙碌时的排队与插话组合键 |
+| **工作台导航** | 新建无项目分组聊天 | `⌘N` | 可自定义录制 | 替代 `Workbench.swift` 中硬编码键位 |
+| **工作台导航** | 折叠 / 展开侧边栏 | `⌃⌘S` | 可自定义录制 | 替代 `Workbench.swift` 中硬编码键位 |
+| **工作台导航** | 打开设计系统规范总览 | `⇧⌘D` | 可自定义录制 | 替代 `Workbench.swift` 中硬编码键位 |
+| **工作台导航** | 打开设置 | `⌘,` | 只读 | macOS 系统标准偏好设置快捷键 |
+
+**快捷键录制与冲突校验规则**：
+
+- **录制交互（`ShortcutRecorderControl`）**：点击右侧快捷键胶囊进入「按下快捷键…」态；按下合法组合键即保存；按 `Esc` 取消本次录制；支持单行「恢复默认」与面板底部「恢复全部默认快捷键」。
+- **合法性约束**：自定义键位必须包含至少一个修饰键（`⌘` / `⌥` / `⌃` 或组合，禁止纯单字母/数字/空格/纯 `⇧+字符` 以免正常打字误触）。
+- **冲突检测**：保存前实时检索 `ShortcutRegistry` 中所有应用内快捷键及系统保留键（`⌘Q`、`⌘W`、`⌘H`、`⌘M`、`⌘C`、`⌘V`、`⌘X`、`⌘A`、`⌘Z`、`⌘,`）；发生冲突时阻止写入并内联提示具体冲突动作名。
+- **单一数据源**：`ShortcutRegistry` 统一存储于 `AppSettings`，`Workbench` 菜单/命令绑定、`VoiceInputController` 热键监听及 `VoiceNotchView` 按钮内的键帽提示实时读取同一份配置。
 
 ### 4.4 隐私、安全与打包权限
 
@@ -377,7 +422,8 @@ VoiceInputController (@Observable @MainActor)
    - 在 `DESIGN.md` 补充语音面板令牌并运行 `swift scripts/ds-theme.swift`。
    - 实现 `VoiceNotchView` 与 `VoiceGhostView`（与 `LaunchGhost` 共享小幽灵矢量基元），通过 `swift scripts/ds-validate.swift && swift build --package-path app`。
 3. **M3：工作台、设置与打包集成**
-   - 接入 `Composer` 麦克风按钮、`Editor` 光标处插入、`⌥D` / `Esc` 快捷键与「设置 → 语音输入」。
+   - 实现 `ShortcutRegistry`、统一「快捷键」设置面板（`SettingsSection.shortcuts`）及「语音输入」设置面板（`SettingsSection.voice`，含 Gemini API Key 输入与测试连接、内容选项与跳转联动）。
+   - 接入 `VoiceInputController` 快捷键监听（仅快捷键触发，不改 `Composer` 按钮栏）、`Editor` 光标处插入与动态键帽回显。
    - 更新 `scripts/run-app.sh` 的 `Info.plist` 与 Hardened Runtime entitlements。
 4. **M4（可选）：系统级全局听写扩展**
    - 评估需求后再引入全局快捷键、辅助功能权限引导与跨应用写入/剪贴板降级。
@@ -387,6 +433,7 @@ VoiceInputController (@Observable @MainActor)
 - [ ] **协议实测**：真实连接 `models/gemini-transcribe-live-1`，验证中文、英文及中英混说（含自定义词库术语）的流式 interim 与最终 SMART 定稿输出。
 - [ ] **交互还原**：按 `⌥D` 顶部刘海平滑展开，完整经历 `正在准备 → 正在聆听（红点计时 + 小幽灵 Logo 声波/微声柱实时响应 + 实时上屏）→ 正在转写（小幽灵星芒）→ 已填入输入框（轻跃 + 完成角标）→ 已复制到剪贴板（轮廓涟漪）→ 退出收起`，并验证 `error` 摇头与 Reduce Motion 降级。
 - [ ] **防吞字与草稿安全**：按下快捷键后立即说话不丢失开头；已有草稿和附件时在光标处精准插入而不覆盖原内容；不自动发送 ACP 消息。
-- [ ] **刘海互斥**：语音面板开启时自动收起额度面板并抑制悬停小幽灵吊坠；无刘海显示器上居中贴顶正常展示。
+- [ ] **仅快捷键触发与刘海零冲突**：确认主界面无新增语音按钮或菜单栏图标；语音输入仅由快捷键触发，展开时自动收起额度面板并静默顶部悬停小幽灵吊坠，录音中点击菜单栏额度图标不中断录制，关闭后额度面板与吊坠交互完全恢复；无刘海显示器上居中贴顶正常展示。
+- [ ] **设置与统一快捷键面板**：「语音输入」面板支持 API Key 安全保存/清除/测试连接，以及转写模式、语言、词库、麦克风与自动收起配置；「快捷键」面板集中展示并管理语音、发送/插话与工作台全部快捷键，修改语音快捷键后冲突检测生效且刘海面板键帽文案实时同步。
 - [ ] **异常与边界**：覆盖未配置 API Key、拒绝麦克风权限、空语音结束、录制中途断网保留已识别文本、按 `Esc` 立即释放麦克风（系统红点熄灭）与接近 10 分钟自动收尾。
 - [ ] **合规与校验**：`Keychain` 存储无明文泄露；不触碰任何 CLI 凭据与非 ACP 对话路径；`swift scripts/ds-validate.swift && swift build --package-path app` 与 Release 打包签名全部通过。
