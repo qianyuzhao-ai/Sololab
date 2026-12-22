@@ -29,6 +29,33 @@ import Testing
         #expect(store.chats.count == 1 && chat.agent == .agy)
     }
 
+    @Test func sidebarMixesFoldersAndStandaloneChats() {
+        let note = Conversation("速记", .codex, project: nil)
+        let store = WorkbenchStore(chats: [
+            Conversation("一", .agy, project: "A"), note,
+            Conversation("二", .agy, project: "A"),
+            Conversation("三", .agy, project: "B")
+        ], projects: ["Empty", "A", "B"].map { WorkspaceProject(name: $0) })
+
+        let initial: [WorkbenchStore.SidebarItem.ID] = [.folder("A"), .chat(note.id), .folder("B"), .folder("Empty")]
+        #expect(store.sidebarItems.regular.map(\.id) == initial)
+        store.togglePin(note)
+        store.toggleProjectPin("B")
+        #expect(store.sidebarItems.pinned.map(\.id) == [.chat(note.id), .folder("B")])
+        #expect(store.sidebarItems.regular.map(\.id) == [.folder("A"), .folder("Empty")])
+        store.togglePin(note)
+        store.toggleProjectPin("B")
+        #expect(store.sidebarItems.regular.map(\.id) == initial)
+
+        store.newUngroupedChat()
+        let created = store.current
+        #expect(store.sidebarItems.regular.first?.id == .chat(created.id))
+        store.newChat(in: "B")
+        #expect(store.sidebarItems.regular.map(\.id) == [
+            .folder("B"), .chat(created.id), .folder("A"), .chat(note.id), .folder("Empty")
+        ])
+    }
+
     @Test func folderColorsContextMenuActionsUngroupedAndRenaming() {
         let project = WorkspaceProject(name: "Sololab-Swift", folderTint: .gray, directoryMissing: true)
         let first = Conversation("第一条会话", .agy, project: "Sololab-Swift")
@@ -38,7 +65,7 @@ import Testing
         // 1. Top-right new chat creates an ungrouped conversation (project == nil)
         store.newUngroupedChat(agent: .pi)
         #expect(store.current.project == nil)
-        #expect(store.ungroupedChats.count == 1 && store.ungroupedChats.first === store.current)
+        #expect(store.sidebarItems.regular.first?.id == .chat(store.current.id))
 
         // 2. Switch folder color across macOS system tints
         store.setProjectTint("Sololab-Swift", tint: .orange)
@@ -46,9 +73,10 @@ import Testing
 
         // 3. Pin folder & pin chat
         store.toggleProjectPin("Sololab-Swift")
-        #expect(store.pinnedProjects.count == 1)
+        #expect(store.sidebarItems.pinned.map(\.id) == [.folder("Sololab-Swift")])
         store.togglePin(second)
-        #expect(store.pinnedChats.count == 1 && store.folderSessions(in: "Sololab-Swift").count == 1)
+        #expect(store.sidebarItems.pinned.map(\.id) == [.folder("Sololab-Swift"), .chat(second.id)])
+        #expect(store.folderSessions(in: "Sololab-Swift").count == 1)
 
         // 4. Rename folder & verify child chats follow
         store.beginRenamingProject("Sololab-Swift")

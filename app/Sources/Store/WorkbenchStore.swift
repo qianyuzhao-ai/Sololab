@@ -64,14 +64,6 @@ import Observation
         return projects.map { byName[$0] ?? WorkspaceProject(name: $0) }
     }
 
-    var pinnedProjects: [WorkspaceProject] {
-        allWorkspaceProjects.filter(\.isPinned)
-    }
-
-    var unpinnedProjects: [WorkspaceProject] {
-        allWorkspaceProjects.filter { !$0.isPinned }
-    }
-
     var results: [Conversation] {
         chats.filter { chat in
             query.isEmpty || [chat.title, chat.agent.rawValue, chat.model, chat.project ?? ""].contains {
@@ -80,12 +72,52 @@ import Observation
         }
     }
 
-    var pinnedChats: [Conversation] {
-        results.filter(\.isPinned)
+    enum SidebarItem: Identifiable {
+        enum ID: Hashable {
+            case folder(String)
+            case chat(UUID)
+        }
+
+        case folder(WorkspaceProject)
+        case chat(Conversation)
+
+        var id: ID {
+            switch self {
+            case .folder(let project): .folder(project.id)
+            case .chat(let chat): .chat(chat.id)
+            }
+        }
     }
 
-    var ungroupedChats: [Conversation] {
-        results.filter { $0.project == nil && !$0.isPinned }
+    var sidebarItems: (pinned: [SidebarItem], regular: [SidebarItem]) {
+        let folders = allWorkspaceProjects
+        var remaining = Dictionary(uniqueKeysWithValues: folders.map { ($0.name, $0) })
+        var pinned: [SidebarItem] = []
+        var regular: [SidebarItem] = []
+
+        func appendFolder(_ name: String) {
+            guard let folder = remaining.removeValue(forKey: name) else { return }
+            if folder.isPinned {
+                pinned.append(.folder(folder))
+            } else {
+                regular.append(.folder(folder))
+            }
+        }
+
+        // A folder takes the position of its first conversation in the shared order.
+        for chat in results {
+            if chat.isPinned {
+                pinned.append(.chat(chat))
+            } else if let project = chat.project {
+                appendFolder(project)
+            } else {
+                regular.append(.chat(chat))
+            }
+        }
+        for folder in folders {
+            appendFolder(folder.name)
+        }
+        return (pinned, regular)
     }
 
     func folderSessions(in project: String) -> [Conversation] {
@@ -280,8 +312,7 @@ import Observation
         let chosenAgent = agent ?? current.agent
         let created = Conversation("新聊天", chosenAgent, project: nil)
         current = created
-        let insertIndex = chats.firstIndex { $0.project == nil } ?? 0
-        chats.insert(created, at: insertIndex)
+        chats.insert(created, at: 0)
         query = ""
     }
 
@@ -291,10 +322,9 @@ import Observation
         if !workspaceProjects.contains(where: { $0.name == project }) {
             workspaceProjects.append(WorkspaceProject(name: project))
         }
-        let index = chats.firstIndex { $0.project == project } ?? chats.endIndex
         let created = Conversation("新聊天", chosenAgent, project: project)
         current = created
-        chats.insert(created, at: index)
+        chats.insert(created, at: 0)
         query = ""
     }
 }

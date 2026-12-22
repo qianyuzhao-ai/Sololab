@@ -14,11 +14,7 @@ struct Sidebar: View {
     }
 
     var body: some View {
-        let pinnedFolders = store.pinnedProjects
-        let pinnedTabs = store.pinnedChats
-        let unpinnedFolders = store.unpinnedProjects
-        let ungroupedTabs = store.ungroupedChats
-        let hasPinnedItems = !pinnedFolders.isEmpty || !pinnedTabs.isEmpty
+        let items = store.sidebarItems
 
         VStack(spacing: 0) {
             Color.clear.frame(height: DS.Size.barTop)
@@ -26,45 +22,14 @@ struct Sidebar: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: DS.Space.xs) {
-                        if hasPinnedItems {
-                            ForEach(pinnedFolders) { folder in
-                                ProjectFolderGroup(project: folder, store: store)
-                            }
-
-                            ForEach(pinnedTabs) { pinnedChat in
-                                SidebarChatTabRow(
-                                    chat: pinnedChat,
-                                    store: store,
-                                    standalone: true
-                                )
-                                .id(pinnedChat.id)
-                            }
-
+                        rows(items.pinned)
+                        if !items.pinned.isEmpty && !items.regular.isEmpty {
                             sectionDivider
                                 .padding(.vertical, DS.Space.xs)
                         }
+                        rows(items.regular)
 
-                        ForEach(unpinnedFolders) { project in
-                            ProjectFolderGroup(project: project, store: store)
-                        }
-
-                        if !ungroupedTabs.isEmpty {
-                            if !unpinnedFolders.isEmpty {
-                                sectionDivider
-                                    .padding(.vertical, DS.Space.xs)
-                            }
-
-                            ForEach(ungroupedTabs) { chat in
-                                SidebarChatTabRow(
-                                    chat: chat,
-                                    store: store,
-                                    standalone: true
-                                )
-                                .id(chat.id)
-                            }
-                        }
-
-                        if pinnedFolders.isEmpty && unpinnedFolders.isEmpty && ungroupedTabs.isEmpty {
+                        if items.pinned.isEmpty && items.regular.isEmpty {
                             emptyWorkspaceHint
                         }
                     }
@@ -82,6 +47,18 @@ struct Sidebar: View {
             sectionDivider
 
             footerBar
+        }
+    }
+
+    private func rows(_ items: [WorkbenchStore.SidebarItem]) -> some View {
+        ForEach(items) { item in
+            switch item {
+            case .folder(let project):
+                ProjectFolderGroup(project: project, store: store)
+            case .chat(let chat):
+                SidebarChatTabRow(chat: chat, store: store, standalone: true)
+                    .id(chat.id)
+            }
         }
     }
 
