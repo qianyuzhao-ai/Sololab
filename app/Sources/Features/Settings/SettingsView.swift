@@ -36,7 +36,7 @@ struct SettingsView: View {
     @Bindable var settings: AppSettings
     @Bindable var store: WorkbenchStore
     let databaseURL: URL
-    @State private var selection: SettingsSection = .general
+    @Binding var selection: SettingsSection
     @State private var probeTick = 0
     @State private var showingDesignLab = false
 

@@ -46,7 +46,7 @@ struct QuotaPanel: View {
     let close: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var selected: Agent?
-    @State private var hovered: Agent??
+    @State private var hovered: String?
     @State private var activity = QuotaActivity([], agent: nil, now: .now)
 
     var body: some View {
@@ -54,7 +54,7 @@ struct QuotaPanel: View {
             header
             HStack(spacing: DS.Space.xl) {
                 allowances
-                Divider().overlay(DS.Color.borderElevated)
+                Rectangle().fill(DS.Color.notchTrack).frame(width: DS.Size.guideLineWidth / 2)
                 QuotaCharts(activity: activity)
                     .frame(width: DS.Size.quotaChartWidth)
             }
@@ -87,7 +87,8 @@ struct QuotaPanel: View {
             tab(.grok, "Grok")
             Spacer(minLength: 0)
             if let date = model.updated {
-                Text(date.formatted(date: .omitted, time: .shortened))
+                Text(String(format: "%02d:%02d", Calendar.current.component(.hour, from: date),
+                            Calendar.current.component(.minute, from: date)))
                     .font(DS.Typography.caption.monospacedDigit())
                     .foregroundStyle(DS.Color.contentSecondary)
                     .help("上次刷新时间")
@@ -123,15 +124,15 @@ struct QuotaPanel: View {
             .padding(.horizontal, DS.Space.sm)
             .frame(height: DS.Size.editorMinHeight)
             .background {
-                if selected == agent || hovered == .some(agent) {
+                if selected == agent || hovered == title {
                     RoundedRectangle(cornerRadius: DS.Radius.xs)
-                        .fill(selected == agent ? DS.Color.surfaceSelected : DS.Color.surfaceHover)
+                        .fill(selected == agent ? DS.Color.notchSelected : DS.Color.notchCell)
                 }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hovered = $0 ? .some(agent) : nil }
+        .onHover { hovered = $0 ? title : nil }
         .accessibilityAddTraits(selected == agent ? .isSelected : [])
     }
 
@@ -139,8 +140,8 @@ struct QuotaPanel: View {
         VStack(alignment: .leading, spacing: DS.Space.sm) {
             HStack(spacing: DS.Space.lg) {
                 Text("剩余额度").frame(maxWidth: .infinity, alignment: .leading)
-                Text("5 小时").frame(width: DS.Size.editorMaxHeight, alignment: .trailing)
-                Text("每周").frame(width: DS.Size.editorMaxHeight, alignment: .trailing)
+                Text("5 小时").frame(width: DS.Size.quotaMeterWidth, alignment: .trailing)
+                Text("每周").frame(width: DS.Size.quotaMeterWidth, alignment: .trailing)
             }
             .font(DS.Typography.caption)
             .foregroundStyle(DS.Color.contentSecondary)
@@ -169,6 +170,15 @@ struct QuotaPanel: View {
                                     meter(pool.weekly)
                                 }
                                 .frame(height: DS.Size.quotaRow)
+                                if selected != nil {
+                                    HStack(spacing: DS.Space.xl) {
+                                        resetTime(pool.fiveHour, title: "5 小时")
+                                        resetTime(pool.weekly, title: "每周")
+                                        Spacer(minLength: 0)
+                                    }
+                                    .font(DS.Typography.caption)
+                                    .foregroundStyle(DS.Color.contentSecondary)
+                                }
                             }
                         }
                     }
@@ -182,7 +192,7 @@ struct QuotaPanel: View {
                     detail("输出 Token", UsageFormat.value(activity.month, .output))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
+            } else if QuotaModel.agents.reduce(0, { $0 + max(1, model.pools[$1]?.count ?? 0) }) < 4 {
                 Text("— 表示未上报该周期额度")
                     .font(DS.Typography.caption)
                     .foregroundStyle(DS.Color.contentSecondary)
@@ -209,7 +219,7 @@ struct QuotaPanel: View {
         HStack(spacing: DS.Space.xs) {
             if let window {
                 GeometryReader { proxy in
-                    Capsule().fill(DS.Color.surfaceSelected)
+                    Capsule().fill(DS.Color.notchTrack)
                         .overlay(alignment: .leading) {
                             Capsule().fill(DS.Color.contentPrimary)
                                 .frame(width: proxy.size.width * window.remaining)
@@ -221,14 +231,26 @@ struct QuotaPanel: View {
                 .frame(width: DS.Size.metricColumn, alignment: .trailing)
         }
         .foregroundStyle(DS.Color.contentSecondary)
-        .frame(width: DS.Size.editorMaxHeight, alignment: .trailing)
+        .frame(width: DS.Size.quotaMeterWidth, alignment: .trailing)
         .help(resetDescription(window))
+    }
+
+    private func resetDate(_ window: QuotaWindow?) -> Date? {
+        guard let raw = window?.resetsAt else { return nil }
+        return (try? Date(raw, strategy: .iso8601))
+            ?? (try? Date(raw, strategy: .iso8601.time(includingFractionalSeconds: true)))
+    }
+
+    @ViewBuilder private func resetTime(_ window: QuotaWindow?, title: String) -> some View {
+        if let date = resetDate(window) {
+            Text("\(title)额度 · \(date.formatted(.dateTime.month().day().hour().minute())) 重置")
+        }
     }
 
     private func resetDescription(_ window: QuotaWindow?) -> String {
         guard let window else { return "ACP 未上报该周期额度" }
         let text = "剩余 " + UsageFormat.percent(window.remaining)
-        guard let raw = window.resetsAt, let date = try? Date(raw, strategy: .iso8601) else { return text }
+        guard let date = resetDate(window) else { return text }
         return text + " · " + date.formatted(date: .abbreviated, time: .shortened) + " 重置"
     }
 }

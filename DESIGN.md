@@ -30,6 +30,9 @@ primitives:
     ghost.base: "#DFE4FB"
     notch.black: "#000000"
     notch.base: "#1B1F2B"
+    notch.track: "#FFFFFF28"
+    notch.selected: "#FFFFFF3D"
+    notch.cell: "#FFFFFF12"
     neutral.white: "#FFFFFF"
     neutral.shellDark: "#141416"
     neutral.raisedDark: "#282828"
@@ -66,6 +69,15 @@ roles:
     notch-top:
       light: notch.black
       dark: notch.black
+    notch-track:
+      light: notch.track
+      dark: notch.track
+    notch-selected:
+      light: notch.selected
+      dark: notch.selected
+    notch-cell:
+      light: notch.cell
+      dark: notch.cell
     notch-bottom:
       light: notch.base
       dark: notch.base
@@ -290,6 +302,7 @@ roles:
     usage-table-min-width: 496
     quota-width: 748
     quota-height: 244
+    quota-meter-width: 120
     quota-chart-width: 280
     quota-trend-height: 28
     quota-row: 38

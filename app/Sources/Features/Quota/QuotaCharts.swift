@@ -46,7 +46,7 @@ struct QuotaCharts: View {
                 let tokens = day.totals[.total] ?? 0
                 let ratio = peak > 0 ? tokens / peak : 0
                 RoundedRectangle(cornerRadius: DS.Radius.cell)
-                    .fill(tokens > 0 ? DS.Color.contentPrimary : DS.Color.surfaceSelected)
+                    .fill(tokens > 0 ? DS.Color.contentPrimary : DS.Color.notchTrack)
                     .opacity(tokens > 0 ? 0.45 + 0.55 * ratio : 1)
                     .frame(height: max(DS.Size.guideLineWidth, DS.Size.quotaTrendHeight * ratio))
                     .frame(maxHeight: .infinity, alignment: .bottom)
@@ -67,7 +67,7 @@ struct QuotaCharts: View {
                         let intensity = sqrt(Double(day.totals.calls) / Double(max(peak, 1)))
                         let future = day.id > (activity.trend.last?.id ?? .now)
                         RoundedRectangle(cornerRadius: DS.Radius.cell)
-                            .fill(DS.Color.surfaceHover)
+                            .fill(DS.Color.notchCell)
                             .overlay {
                                 RoundedRectangle(cornerRadius: DS.Radius.cell)
                                     .fill(DS.Color.contentPrimary)

@@ -5,6 +5,8 @@ import SwiftUI
     private let settings: AppSettings
     private let store: WorkbenchStore
     private let engine: RustCoreEngineClient
+    private let quota: QuotaController
+    @State private var settingsSection = SettingsSection.general
 
     init() {
         let dbURL = URL.applicationSupportDirectory.appending(path: "Sololab/sololab.db")
@@ -28,6 +30,7 @@ import SwiftUI
                 .codex: appSettings.executableURL(for: .codex)
             ]
         )
+        quota = QuotaController(store: workspace, engine: engine)
         // SwiftPM launches a bare executable without the app bundle's activation policy.
         if Bundle.main.bundleIdentifier == nil {
             NSApplication.shared.setActivationPolicy(.regular)
@@ -37,7 +40,9 @@ import SwiftUI
     var body: some Scene {
         Window("Sololab", id: "workbench") {
             Workbench(store: store, engine: engine, settings: settings)
+                .modifier(QuotaMenu(controller: quota, selection: $settingsSection))
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    quota.stop()
                     engine.shutdown()
                 }
                 .windowFullScreenBehavior(.enabled)
@@ -47,7 +52,7 @@ import SwiftUI
         .windowToolbarStyle(.unified)
 
         Settings {
-            SettingsView(settings: settings, store: store, databaseURL: databaseURL)
+            SettingsView(settings: settings, store: store, databaseURL: databaseURL, selection: $settingsSection)
                 .preferredColorScheme(settings.colorScheme)
         }
         .defaultSize(width: 780, height: 560)
