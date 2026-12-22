@@ -71,6 +71,8 @@ struct Workbench: View {
             )
                 .environment(settings)
                 .id(current.id)
+                .transition(.asymmetric(insertion: .opacity, removal: .identity))
+                .animation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduced), value: current.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(DS.Color.surfaceCanvas)
                 .navigationTitle(current.title)

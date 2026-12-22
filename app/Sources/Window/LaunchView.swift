@@ -7,7 +7,7 @@ struct LaunchView: View {
 
     var body: some View {
         VStack(spacing: DS.Space.md) {
-            TimelineView(.animation(minimumInterval: 1 / 30, paused: reduced)) { tick in
+            TimelineView(.animation(paused: reduced)) { tick in
                 LaunchGhost(stage: stage, elapsed: reduced ? nil : tick.date.timeIntervalSince(start))
             }
             .frame(width: DS.Size.launchArtWidth, height: DS.Size.launchArtHeight)
