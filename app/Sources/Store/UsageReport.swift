@@ -118,6 +118,7 @@ struct UsageRow: Identifiable {
 struct UsageReport {
     struct Bucket: Identifiable {
         let id: Date
+        let lastDay: Date
         var tokens: Double?
     }
 
@@ -152,7 +153,9 @@ struct UsageReport {
         // Keep long histories legible and bounded, even if the workspace spans years.
         let step = max(1, Int(ceil(Double(span) / 90)))
         trend = stride(from: 0, to: span, by: step).compactMap { offset in
-            calendar.date(byAdding: unit, value: offset, to: start).map { Bucket(id: $0) }
+            guard let date = calendar.date(byAdding: unit, value: offset, to: start) else { return nil }
+            let last = calendar.date(byAdding: unit, value: min(offset + step, span) - 1, to: start)
+            return Bucket(id: date, lastDay: last ?? date)
         }
         for (date, tokens) in buckets {
             guard let offset = calendar.dateComponents([unit], from: start, to: date).value(for: unit),
@@ -164,13 +167,16 @@ struct UsageReport {
 
     func count(_ group: UsageGrouping) -> Int { groups[group]?.count ?? 0 }
 
-    func rows(_ group: UsageGrouping, query: String = "", sort: UsageColumn? = .total, ascending: Bool = false) -> [UsageRow] {
+    func rows(_ group: UsageGrouping, query: String = "", sort: UsageColumn? = .total,
+              ascending: Bool = false, percent: Bool = false) -> [UsageRow] {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return (groups[group] ?? [:]).map { UsageRow(id: $0.key, totals: $0.value) }
             .filter { text.isEmpty || $0.title.localizedStandardContains(text) }
             .sorted { a, b in
                 if let sort {
-                    let lhs = a.totals[sort], rhs = b.totals[sort]
+                    let ratio = percent && sort.denominator != nil
+                    let lhs = ratio ? a.totals.ratio(sort) : a.totals[sort]
+                    let rhs = ratio ? b.totals.ratio(sort) : b.totals[sort]
                     if lhs == nil || rhs == nil {
                         if lhs != rhs { return lhs != nil }
                     } else if let lhs, let rhs, lhs != rhs {

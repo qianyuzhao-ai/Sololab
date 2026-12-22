@@ -53,6 +53,16 @@ struct UsageReportTests {
         #expect(filtered.calls == 2 && filtered[.input] == 160 && !filtered.partial(.input))
     }
 
+    @Test func sortingUsesTheDisplayedRatio() {
+        var small = sample(.agy).turn
+        small.input = 50
+        small.cachedRead = 45
+        let report = UsageReport([sample(.codex), UsageSample(agent: .agy, turn: small)],
+                                 period: .month, agents: [.agy, .codex], now: now)
+        #expect(report.rows(.agent, sort: .cached).first?.agent == .codex)
+        #expect(report.rows(.agent, sort: .cached, percent: true).first?.agent == .agy)
+    }
+
     @Test func longHistoryAndEmptySelection() {
         let samples = [sample(.agy, offset: -800 * 86400), sample(.agy)]
         let report = UsageReport(samples, period: .all, agents: [.agy], now: now)

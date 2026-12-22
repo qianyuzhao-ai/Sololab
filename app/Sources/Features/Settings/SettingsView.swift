@@ -4,6 +4,7 @@ import SwiftUI
 enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
     case general
     case agents
+    case usage
     case storage
     case about
 
@@ -13,6 +14,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .general: "通用"
         case .agents: "Agent 与 ACP"
+        case .usage: "用量统计"
         case .storage: "工作区与存储"
         case .about: "关于与诊断"
         }
@@ -22,6 +24,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .general: "gearshape"
         case .agents: "cpu"
+        case .usage: "chart.bar"
         case .storage: "externaldrive"
         case .about: "info.circle"
         }
@@ -78,6 +81,8 @@ struct SettingsView: View {
                         generalSection
                     case .agents:
                         agentsSection
+                    case .usage:
+                        UsageSettings(store: store)
                     case .storage:
                         storageSection
                     case .about:
