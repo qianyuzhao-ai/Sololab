@@ -38,10 +38,10 @@ struct Sidebar: View {
                             .help(error)
                     }
                     if !items.pinned.isEmpty { rows(items.pinned, pinned: true) }
-                    if !items.regular.isEmpty {
-                        rows(items.regular, pinned: false)
-                            .padding(.top, items.pinned.isEmpty ? 0 : DS.Space.lg)
+                    if !items.pinned.isEmpty && !items.regular.isEmpty {
+                        sectionDivider.padding(.vertical, DS.Space.xs)
                     }
+                    if !items.regular.isEmpty { rows(items.regular, pinned: false) }
 
                     if items.pinned.isEmpty && items.regular.isEmpty {
                         if store.query.isEmpty {
