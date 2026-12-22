@@ -36,7 +36,14 @@
 
 - 若握手声明了 `agentCapabilities.quota`，通过 ACP `quota/status` 查询。根据 `window` 区分 5 小时和每周额度，不能依赖返回顺序。
 - Antigravity 也支持[通过 ACP 查询用量](https://antigravity.google/docs/changelog/?tab=cli)。仅在临时探测会话的 `available_commands_update` 声明 `usage` 后，在同一会话通过 `session/prompt` 提交 `/usage`。只解析回复中 Quota 部分各模型组的剩余比例，不写入工作区会话或 Token 统计。
+- Grok Build 在 ACP 握手标识 `_meta.grokShell: true` 且未提供标准额度能力时，使用 [Grok Shell 的只读 ACP 账单扩展](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-shell/src/extensions/billing.rs) `_x.ai/billing`。仅接受明确标记为每周的 `creditUsagePercent`，以 `currentPeriod.end` 作为重置时间。本机 `grok agent stdio` 返回 `grokShell: false`，不支持该查询。
 - 上下文占用和轮次 Token 均不能推算账户剩余额度。未提供可识别额度时，面板隐藏相应行，可在刷新按钮的提示中查看原因。
+
+## 每轮用量
+
+优先使用 ACP `session/prompt` 响应的 `usage`。Grok 还可读取[完整的整轮统计](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-shell/src/agent/mvp_agent/prompt_response_meta_tests.rs) `_meta.usage`，忽略累计和最后一次模型调用的独立字段。
+
+Pi 使用仓库脚本 `scripts/install-pi-acp.sh` 安装适配器。仅在握手标识为 `pi-acp` 0.0.36、支持加载会话且当前会话声明内置 `session` 命令时，通过 ACP 查询发送前后的 `/session`。取两次有效 Token 计数的差值，输入包含缓存读取和写入。统计回复与对话隔离，不录入聊天记录。计数缺失或回退时保留未知状态。
 
 ## 四种权限路径
 

@@ -184,6 +184,29 @@ pub(crate) fn parse_quota(snapshot: &Value) -> Result<Vec<QuotaPool>, String> {
     Ok(result)
 }
 
+// The Grok Shell billing period can also be monthly. A spend cap or
+// auto-top-up budget is not the weekly coding allowance.
+pub(crate) fn parse_grok_quota(snapshot: &Value) -> Result<Vec<QuotaPool>, String> {
+    let config = &snapshot["config"];
+    let period = &config["currentPeriod"];
+    if period["type"] != "USAGE_PERIOD_TYPE_WEEKLY" {
+        return Err("Grok ACP 未上报每周额度".into());
+    }
+    let used = config["creditUsagePercent"]
+        .as_f64()
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .ok_or("Grok ACP 未上报额度使用比例")?;
+    Ok(vec![QuotaPool {
+        id: "grok".into(),
+        label: None,
+        five_hour: None,
+        weekly: Some(QuotaWindow {
+            remaining: (100.0 - used).max(0.0) / 100.0,
+            resets_at: period["end"].as_str().map(String::from),
+        }),
+    }])
+}
+
 // Antigravity's ACP /usage is a Markdown report. Only consume explicit
 // remaining percentages inside the Quota section, never context or token totals.
 pub(crate) fn parse_agy_quota(report: &str) -> Result<Vec<QuotaPool>, String> {
@@ -258,6 +281,15 @@ impl Engine {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn grok_rejects_other_billing_periods_or_missing_credits() {
+        let mut response = serde_json::json!({"config":{"creditUsagePercent":45,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_MONTHLY"}}});
+        assert!(parse_grok_quota(&response).is_err());
+        response["config"]["currentPeriod"]["type"] = "USAGE_PERIOD_TYPE_WEEKLY".into();
+        response["config"]["creditUsagePercent"] = Value::Null;
+        assert!(parse_grok_quota(&response).is_err());
+    }
 
     #[test]
     fn pi_session_deltas_exclude_old_turns_and_reject_inconsistent_reports() {

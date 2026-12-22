@@ -39,6 +39,7 @@ struct Link {
     can_load: bool,
     can_list: bool,
     can_query_quota: bool,
+    grok_shell: bool,
     pi_session_stats: bool,
     can_read_session: bool,
     archive_protocol: ArchiveProtocol,
@@ -273,6 +274,7 @@ impl Link {
             can_load: false,
             can_list: false,
             can_query_quota: false,
+            grok_shell: false,
             pi_session_stats: false,
             can_read_session: false,
             archive_protocol: ArchiveProtocol::None,
@@ -441,6 +443,7 @@ impl Link {
         self.resources = prompts["embeddedContext"] == true;
         self.images = prompts["image"] == true;
         self.can_load = init["agentCapabilities"]["loadSession"] == true;
+        self.grok_shell = self.provider == Provider::Grok && init["_meta"]["grokShell"] == true;
         self.pi_session_stats = self.provider == Provider::Pi
             && self.can_load
             && init["agentInfo"]["name"] == "pi-acp"
@@ -2483,6 +2486,12 @@ impl Catalog {
             if client.can_query_quota {
                 client.send("quota/status", json!({}))?;
                 return Ok(super::usage::parse_quota(&client.response().await?));
+            }
+            // Grok Shell exposes a read-only billing extension. Other Grok
+            // ACP servers can return -32601 for this method.
+            if client.grok_shell {
+                client.send("_x.ai/billing", json!({}))?;
+                return Ok(super::usage::parse_grok_quota(&client.response().await?));
             }
             if client.provider == Provider::Antigravity {
                 if client.session.is_empty() {
