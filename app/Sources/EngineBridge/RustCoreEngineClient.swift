@@ -68,6 +68,13 @@ import SololabCore
         for task in tasks { await task.value }
     }
 
+    func accountQuota(for agent: Agent) async throws -> [QuotaPool] {
+        guard let client = clients[agent] else {
+            throw HistoryError.Unavailable(message: "尚未接入 ACP")
+        }
+        return try await client.accountQuota()
+    }
+
     func history(for agent: Agent = .agy) async throws -> [HistoryEntry] {
         try await clients[agent]?.history() ?? []
     }
@@ -101,6 +108,12 @@ import SololabCore
         self.store = store
         self.agent = agent
         self.core = core
+    }
+
+    func accountQuota() async throws -> [QuotaPool] {
+        try await Task.detached(priority: .userInitiated) { [core] in
+            try core.accountQuota()
+        }.value
     }
 
     func close(_ id: UUID) {

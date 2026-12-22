@@ -31,6 +31,7 @@ struct Link {
     request: u64,
     can_load: bool,
     can_list: bool,
+    can_query_quota: bool,
     skip_permissions: bool,
     new_session: bool,
     previous_cost: Option<super::UsageCost>,
@@ -238,6 +239,7 @@ impl Link {
             request: 0,
             can_load: false,
             can_list: false,
+            can_query_quota: false,
             new_session: false,
             previous_cost: None,
             pending_commands: Vec::new(),
@@ -327,6 +329,7 @@ impl Link {
         self.resources = prompts["embeddedContext"] == true;
         self.images = prompts["image"] == true;
         self.can_load = init["agentCapabilities"]["loadSession"] == true;
+        self.can_query_quota = init["agentCapabilities"]["quota"].is_object();
         self.can_list = init["agentCapabilities"]["sessionCapabilities"]["list"].is_object();
         Ok(())
     }
@@ -2167,6 +2170,35 @@ pub(super) struct Catalog {
 
 impl Catalog {
     pub async fn fetch(&self, program: &Program, list: bool) -> Result<Vec<HistoryEntry>> {
+        self.read(program, async |client| {
+            if list {
+                client.entries(None).await
+            } else {
+                Ok(Vec::new())
+            }
+        })
+        .await
+    }
+
+    pub async fn quota(&self, program: &Program) -> Result<Vec<super::QuotaPool>> {
+        // Keep a healthy catalog connection even when quota is unsupported.
+        let snapshot = self
+            .read(program, async |client| {
+                if !client.can_query_quota {
+                    return Ok(None);
+                }
+                client.send("quota/status", json!({}))?;
+                client.response().await.map(Some)
+            })
+            .await?;
+        super::usage::parse_quota(&snapshot.ok_or("当前 ACP 入口不支持额度查询")?)
+    }
+
+    async fn read<T>(
+        &self,
+        program: &Program,
+        query: impl AsyncFn(&mut Link) -> Result<T>,
+    ) -> Result<T> {
         let mut stopped = self.stopped.subscribe();
         let mut slot = self.link.lock().await;
         if *stopped.borrow() {
@@ -2183,16 +2215,12 @@ impl Catalog {
                 if fresh {
                     client.handshake().await?;
                 }
-                if list {
-                    client.entries(None).await
-                } else {
-                    Ok(Vec::new())
-                }
+                query(&mut client).await
             };
             let result = tokio::select! {
                 _ = stopped.changed() => Err("引擎已关闭".into()),
                 reply = timeout(Duration::from_secs(15), request) =>
-                    reply.unwrap_or_else(|_| Err("连接 CLI 或读取列表超时".into())),
+                    reply.unwrap_or_else(|_| Err("读取 ACP 数据超时".into())),
             };
             if result.is_ok() {
                 *slot = Some(client);

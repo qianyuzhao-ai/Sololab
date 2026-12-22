@@ -1,3 +1,4 @@
+use super::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -72,10 +73,90 @@ impl TurnUsage {
     }
 }
 
+#[derive(Debug, uniffi::Record)]
+pub struct QuotaWindow {
+    pub remaining: f64,
+    pub resets_at: Option<String>,
+}
+
+#[derive(Debug, uniffi::Record)]
+pub struct QuotaPool {
+    pub id: String,
+    pub label: Option<String>,
+    pub five_hour: Option<QuotaWindow>,
+    pub weekly: Option<QuotaWindow>,
+}
+
+// ACP quota/status reports account limits, independent of per-session context usage.
+// Primary can be weekly. Only a known duration identifies the corresponding column.
+pub(crate) fn parse_quota(snapshot: &Value) -> Result<Vec<QuotaPool>, String> {
+    let mut result = Vec::new();
+    for pool in snapshot["pools"].as_array().ok_or("ACP 额度数据格式异常")? {
+        let id = pool["poolId"].as_str().ok_or("ACP 额度缺少分组")?;
+        let mut row = QuotaPool {
+            id: id.into(),
+            label: pool["label"].as_str().map(String::from),
+            five_hour: None,
+            weekly: None,
+        };
+        for meter in pool["meters"].as_array().ok_or("ACP 额度缺少计量信息")? {
+            let column = match meter["window"].as_str() {
+                Some("PT5H" | "PT300M") => &mut row.five_hour,
+                Some("P7D" | "P1W" | "PT168H") => &mut row.weekly,
+                _ => continue,
+            };
+            if let Some(used) = meter["usedPercent"]
+                .as_f64()
+                .filter(|n| n.is_finite() && *n >= 0.0)
+            {
+                *column = Some(QuotaWindow {
+                    remaining: (100.0 - used).max(0.0) / 100.0,
+                    resets_at: meter["resetsAt"].as_str().map(String::from),
+                });
+            }
+        }
+        if row.five_hour.is_some() || row.weekly.is_some() {
+            result.push(row);
+        }
+    }
+    Ok(result)
+}
+
+#[uniffi::export]
+impl Engine {
+    pub fn account_quota(&self) -> Result<Vec<QuotaPool>, super::HistoryError> {
+        let program = self.program.as_ref().map_err(Clone::clone)?;
+        Ok(self.runtime.block_on(self.catalog.quota(program))?)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn quota_uses_durations_and_skips_unreported_or_unrelated_meters() {
+        let rows = parse_quota(&json!({"pools":[
+            {"poolId":"codex","meters":[
+                {"meterId":"primary","window":"P7D","usedPercent":39,"resetsAt":"2026-10-06T18:00:00Z"},
+                {"window":"PT5H","used":10,"size":100}
+            ]},
+            {"poolId":"credits","meters":[{"remaining":50}]},
+            {"poolId":"other","label":"Other","meters":[
+                {"window":"PT5H","usedPercent":55.1},{"window":"P7D","usedPercent":101}
+            ]}
+        ]})).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].five_hour.is_none());
+        let weekly = rows[0].weekly.as_ref().unwrap();
+        assert_eq!(weekly.remaining, 0.61);
+        assert_eq!(weekly.resets_at.as_deref(), Some("2026-10-06T18:00:00Z"));
+        assert_eq!(rows[1].five_hour.as_ref().unwrap().remaining, 0.449);
+        assert_eq!(rows[1].weekly.as_ref().unwrap().remaining, 0.0);
+        assert!(parse_quota(&json!({"pools":[]})).unwrap().is_empty());
+        assert!(parse_quota(&json!({})).is_err());
+    }
 
     #[test]
     fn context_and_missing_metrics_are_not_token_totals() {

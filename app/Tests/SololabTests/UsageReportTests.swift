@@ -16,6 +16,26 @@ struct UsageReportTests {
         ))
     }
 
+    @Test func panelAlignsLocalWeeksAndKeepsActivityWithoutTokenReports() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        calendar.firstWeekday = 2
+        let today = calendar.startOfDay(for: now)
+        let first = calendar.date(byAdding: .day, value: -29, to: today)!.timeIntervalSince(now)
+        let samples = [sample(.agy), sample(.codex, offset: 1), sample(.codex, reported: false),
+                       sample(.codex, offset: first), sample(.codex, offset: first - 1)]
+        let panel = QuotaActivity(samples, agent: .codex, now: now, calendar: calendar)
+        #expect(panel.trend.count == 30 && panel.weeks.count == 20)
+        #expect(panel.month.calls == 2 && panel.month[.total] == 100)
+        #expect(panel.month.partial(.total))
+        #expect(panel.trend.first?.totals[.total] == 100)
+        #expect(panel.trend.last?.totals[.total] == nil)
+        #expect(panel.weeks.last?[1].id == today)
+        #expect(panel.weeks.last?[1].totals.calls == 1)
+        #expect(panel.weeks.flatMap { $0 }.reduce(0) { $0 + $1.totals.calls } == 3)
+        #expect(QuotaActivity(samples, agent: nil, now: now, calendar: calendar).month[.total] == 200)
+    }
+
     @Test func periodUsesLocalDaysAndFiltersAgents() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
