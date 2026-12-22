@@ -15,6 +15,7 @@ struct Sidebar: View {
     @Bindable var store: WorkbenchStore
     @Binding var theme: ColorScheme?
     var onOpenDesignLab: (() -> Void)?
+    var onOpenHistory: (() -> Void)?
     var onOpenSettings: (() -> Void)?
 
     private var nextAppearanceIcon: String {
@@ -101,6 +102,9 @@ struct Sidebar: View {
                 theme = currentAppearance == .light ? .dark : .light
             }
 
+            if let onOpenHistory {
+                IconButton("clock.arrow.circlepath", label: "Antigravity 会话历史", action: onOpenHistory)
+            }
             if let onOpenDesignLab {
                 IconButton("flask", label: "规范总览  ⇧⌘D", action: onOpenDesignLab)
             }

@@ -5,12 +5,13 @@ struct Workbench: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var theme: ColorScheme?
     let store: WorkbenchStore
-    let engine: any CoreEngineClient
+    let engine: RustCoreEngineClient
     @State private var isFullScreen = false
     @State private var sidebar = true
     @State private var sidebarWidth: CGFloat = DS.Size.sidebarWidth
     @State private var dragStartWidth: CGFloat?
     @State private var lab = false
+    @State private var history = false
     private var current: Conversation { store.current }
 
     private var toolbarInset: CGFloat {
@@ -28,6 +29,7 @@ struct Workbench: View {
                     store: store,
                     theme: $theme,
                     onOpenDesignLab: { lab = true },
+                    onOpenHistory: { history = true },
                     onOpenSettings: { lab = true }
                 )
                 .frame(width: sidebarWidth)
@@ -63,6 +65,16 @@ struct Workbench: View {
 
                     Spacer()
 
+                    if current.syncing {
+                        ProgressView().controlSize(.small).accessibilityLabel("正在同步会话")
+                    }
+                    if let native = current.native {
+                        IconButton("doc.on.doc", label: "复制 Antigravity 会话 ID") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(native.sessionId, forType: .string)
+                        }
+                        .help("复制会话 ID · " + native.cwd)
+                    }
                     AgentBadge(
                         agent: current.agent,
                         model: current.model,
@@ -118,6 +130,17 @@ struct Workbench: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { _ in
             isFullScreen = false
         }
+        .task(id: current.id) { [current] in
+            if !history { await engine.sync(current) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if !history { Task { [current] in await engine.sync(current) } }
+        }
+        .task(id: current.draft) { [current] in
+            do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+            store.persist(current)
+        }
+        .onChange(of: current.files) { store.persist(current) }
         .alert("工作区存储", isPresented: Binding(
             get: { store.storageError != nil },
             set: { if !$0 { store.storageError = nil } }
@@ -127,6 +150,7 @@ struct Workbench: View {
             Text(store.storageError ?? "")
         }
         .preferredColorScheme(theme)
+        .sheet(isPresented: $history) { HistoryBrowser(engine: engine) }
         .sheet(isPresented: $lab) { DesignLab() }
     }
 

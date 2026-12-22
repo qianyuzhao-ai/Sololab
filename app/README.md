@@ -17,10 +17,12 @@
 - `⌘N` 新建无项目分组会话，`⌃⌘S` 折叠/展开侧栏，`⇧⌘D`（或点击侧栏左下角实验瓶按钮）打开设计系统规范总览（`DesignLab`）。
 - 侧栏与主画布交界处支持 `200–360pt` 手动拖拽调宽（双击恢复默认 `240pt`）；右键点击项目文件夹或对话可打开原生浮层菜单（支持切换 8 种 macOS 文件夹主题色及卡片联动染色、置顶、内联重命名、归档等）。
 - `Return` 发送，`Shift + Return` 换行。`@` 可选择总计不超过 256 KiB 的 UTF-8 文本，发送时会将文件路径和内容一起交给 CLI。
-- 左下角添加真实目录。在文件夹里新建会话时，CLI 的工作目录为所选路径。无项目会话使用独立临时目录。工作目录不限制 CLI 的文件访问范围。
-- 每个会话首次发送时启动独立的 `agy acp` 进程，多轮对话复用 sessionId。CLI 可能按本机规则执行命令或修改文件。只有 CLI 发出的审批请求才会显示选项，Sololab 不自动批准。准备阶段停止会撤销发送，已发起的轮次通过 `session/cancel` 停止，超时后关闭进程。
-- 项目路径、显示名称、颜色、排序和置顶信息由 Rust 保存在 `~/Library/Application Support/Sololab/sololab.db`，首次启动自动读取原 UserDefaults 布局。聊天和消息仍为进程内状态，未接入 CLI 历史恢复。侧栏归档和删除仅影响当前应用中的会话，不删除 CLI 管理的记录。
-- `swift test --package-path app` 默认离线。运行 `SOLOLAB_LIVE_AGY=1 swift test --package-path app --filter liveAntigravity` 可在独立临时目录验证双轮对话，会使用当前登录账号的模型额度。
+- 左下角添加真实目录。在文件夹里新建会话时，CLI 的工作目录为所选路径。新建的无项目会话使用 ~/Library/Application Support/Sololab/Sessions/ 下的独立目录。工作目录不限制 CLI 的文件访问范围。
+- 支持恢复的 agy 每轮结束后释放进程，下次发送按原 sessionId 和工作目录加载。CLI 可能按本机规则执行命令或修改文件。只有 CLI 发出的审批请求才会显示选项，Sololab 不自动批准。准备阶段停止会撤销发送，已发起的轮次通过 `session/cancel` 停止，超时后关闭进程。
+- 项目路径、显示名称、颜色、排序和置顶信息由 Rust 保存在 `~/Library/Application Support/Sololab/sololab.db`，首次启动自动读取原 UserDefaults 布局。聊天记录、草稿、附件路径和当前选择也保存在这个本地数据库。侧栏归档和删除只移除本地记录。
+- 点击侧栏的「Antigravity 会话历史」查找并导入终端会话。打开会话、返回应用和再次发送时同步当前会话。复制会话 ID 后，可在原目录执行 `agy --conversation <ID>` 继续。请交替使用两个客户端，避免同时向同一会话发送。
+- 失去 CLI、目录或登录状态时仍能查看本地记录。回放缺少轮次或提问不一致时保留本地内容并停止续接。应用不会自动重发中断的消息或恢复过期审批。
+- `swift test --package-path app` 默认离线。运行 `SOLOLAB_LIVE_AGY=1 swift test --package-path app --filter liveAntigravity` 可在独立会话目录验证双轮对话，会使用当前登录账号的模型额度。
 
 ## 代码结构
 
