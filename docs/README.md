@@ -37,6 +37,7 @@
 | [设计系统与交互规范](./V1/design-system-and-ux.md) | 视觉语言、核心界面、动效与无障碍适配 |
 | [技术架构](./V1/architecture.md) | Swift 与 Rust 分层、UniFFI 桥接、单仓构建、进程管理与数据归属 |
 | [ACP 兼容性与权限审批](./V1/acp-compatibility.md) | 四个 CLI 的启动命令、握手记录与审批差异 |
+| [浏览器操作方案（草案）](./V1/browser-automation.md) | 通过 ACP 按会话提供 Chrome DevTools MCP，控制本机 Chrome 的授权、并发与验收条件 |
 | [引擎契约](./V1/engine-contract.md) | UniFFI 命令与 Rust 快照、事件、审批和进程生命周期 |
 | [实施路线图](./V1/roadmap.md) | Phase 0 至 Phase 4 的目标与交付范围 |
 | [验收标准](./V1/acceptance-criteria.md) | 各阶段的测试场景与通过条件 |

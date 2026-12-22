@@ -1,0 +1,82 @@
+# 浏览器操作方案
+
+**状态**　2026-12-23 草案，尚未实现。已核对本机 ACP 握手，四个 CLI 均未完成浏览器端到端验收。
+
+Sololab 复用用户电脑上正在运行的 Google Chrome。用户在 Chrome 中查看网页、登录和接管操作，在 Sololab 中发起任务、处理审批和查看结果。首版不内嵌浏览器、不打包 Chromium，也不在应用内传输实时画面。
+
+## 一次浏览器任务
+
+例如，用户在当前对话启用「使用 Chrome」，要求 Agent 检查本地登录页，点击登录按钮并报告控制台错误。
+
+1. **首次配置**　用户在 Chrome 144 或更高版本中打开 `chrome://inspect/#remote-debugging`，允许远程调试。Sololab 提示连接后 Agent 可能访问当前浏览器中已登录的网站。
+2. **会话授权**　浏览器工具默认关闭。用户为当前会话开启后，Rust 在创建或续接该会话时通过 ACP 提供工具配置。普通聊天、启动预连接、能力探测和历史同步不注入浏览器工具。
+3. **使用浏览器**　Agent 调用工具时，官方 Chrome DevTools MCP 通过 CDP 连接 Chrome。连接请求由用户在 Chrome 中确认。优先为任务新开标签页，用户可直接在 Chrome 中观察操作。
+4. **查看结果**　Sololab 根据 ACP 实际返回的工具事件、审批请求和结果更新[对话时间线](conversation-stream.md)。仅在收到截图内容时展示截图。配置已发送、工具已调用、网页操作成功是三个不同状态。
+5. **停止或接管**　用户可停止当前轮次并直接操作 Chrome。需要撤销工具访问时，关闭该会话的浏览器授权，按下文规则断开连接。保留浏览器窗口和用户的标签页。
+
+## 接入边界
+
+```text
+Sololab（SwiftUI → Rust Core）
+    │ ACP stdio，创建或续接会话、发送任务、处理审批与取消
+    ▼
+选定的 CLI 或 ACP 适配器
+    │ MCP stdio，由 Agent 侧启动和管理工具服务
+    ▼
+Chrome DevTools MCP
+    │ CDP，连接用户授权的浏览器
+    ▼
+本机 Google Chrome
+```
+
+遵循 [ACP 连接规则](acp-compatibility.md#连接规则)。Sololab 只与 ACP 入口通信，不直接启动普通 CLI、调用私有服务或自行连接 Chrome 调试端口。各 CLI 复用同一套工具配置，分别管理自己的连接。无需修改 CLI 全局配置，也不依赖反重力桌面端的浏览器或特定的 `/browser` 命令。
+
+### 注册工具与按需连接
+
+[Rust 会话实现](../../core/crates/sololab-core/src/session.rs) 当前在 `session/new` 和 `session/load` 中传入空的 `mcpServers`。根据 [ACP 会话规范](https://agentclientprotocol.com/protocol/v1/session-setup)，拟仅在已授权且通过兼容性验证的交互会话中加入以下配置。示例路径需替换为本机可信、固定版本的官方服务绝对路径。
+
+```json
+{
+  "mcpServers": [
+    {
+      "name": "sololab-browser",
+      "command": "/absolute/path/to/chrome-devtools-mcp",
+      "args": ["--autoConnect", "--no-usage-statistics", "--no-performance-crux"],
+      "env": []
+    }
+  ]
+}
+```
+
+- 按 [Chrome 官方配置](https://developer.chrome.com/docs/devtools/agents/get-started/configuration)连接已运行的 Chrome，通过[服务参数](https://github.com/ChromeDevTools/chrome-devtools-mcp)关闭使用统计与性能分析时的 CrUX 网址上报。发布前核对固定版本的参数与运行时依赖。缺少依赖时提示配置，不在任务中临时下载最新版。
+- **按需的粒度**　会话建立时注册 MCP 工具，目标是首次使用工具时才连接 Chrome。适配器可能提前启动 MCP 进程。验收时分别记录服务启动、浏览器连接与授权弹窗的时机。
+- **中途启用**　不假设所有 CLI 都支持热更新。已连接的会话先等当前轮结束，经用户确认后用原 `sessionId` 和原目录重新加载并传入配置。无法续接时保留当前会话和草稿，提示限制，禁止另建会话替代。
+
+## CLI 兼容性
+
+下表记录本机 ACP v1 `initialize` 的结果。HTTP 声明只表示 MCP 传输能力。首版采用 stdio，最终以指定工具能否发现、调用并返回可核验结果为准。
+
+| ACP 入口 | MCP HTTP 声明 | 首版验证范围 |
+| --- | --- | --- |
+| Antigravity 1.6.2 | 支持 | [官方支持会话级 stdio 配置](https://antigravity.google/docs/ide/extensions/acp/)，验证调用的是注入的服务，排除自带浏览器工具干扰 |
+| Codex ACP 2.16.1 | 支持 | 验证 stdio 工具发现、调用、审批与原会话续接 |
+| Grok Build | 支持 | 握手未返回版本，验证 stdio 配置是否生效及工具结果回传 |
+| Pi ACP 0.0.36 | 不支持 | [适配器说明](https://github.com/svkozak/pi-acp)指出会保存 MCP 配置但尚未转交给 Pi。暂不开放，适配器更新后复测 |
+
+## 并发、权限与失败处理
+
+- **一次授权一个会话**　首版由 Rust 在注入配置前检查占用。其他会话仍可正常聊天，申请使用 Chrome 时提示当前占用会话。切换画布不释放授权。该限制只覆盖 Sololab 注入的工具，无法约束 CLI 自带工具或外部程序。
+- **停止与撤权分开**　停止当前轮次发送 `session/cancel`，不把取消回复当成浏览器已断开的证明。撤权、关闭会话或退出应用时，按[引擎契约](engine-contract.md)回收对应 ACP 连接和所属工具进程。未确认释放前禁止移交，提示用户在 Chrome 中关闭远程调试。不得结束用户的 Chrome 进程。
+- **登录与隐私**　新标签页共享浏览器登录状态，不能隔离账号或限制读取其他标签页。遇到登录、验证码等步骤交给用户。Sololab 不主动提取 Cookie、凭据或调试地址，不额外存储网页快照、网络请求正文或原始工具参数。告知用户网页内容可能随工具结果进入 Agent 上下文。
+- **审批边界**　Chrome 连接授权与 Agent 的单次工具审批分别处理。Sololab 只显示真实的 ACP 审批请求。若需要强制限制域名、标签页或敏感写操作，需另行设计可执行这些限制的工具层，不能依赖提示词。
+- **不可用时**　Chrome 未运行、远程调试关闭、用户拒绝、MCP 启动失败或连接中断时，展示可确认的原因和恢复办法。停止受影响操作，保留原对话和草稿，不自动改用其他浏览器、协议或账号。
+
+## 验收清单
+
+先用独立测试配置和本地测试页逐个验证 CLI，再按通过结果开放。调试脚本与自动化测试同样只经 ACP 接入。
+
+- [ ] 未授权会话、预连接与历史同步均不启动浏览器工具，不触发 Chrome 授权。
+- [ ] 通过 ACP 新建授权会话，确认调用来源为 `sololab-browser`。打开本地测试页，点击按钮，读回点击后生成的随机文本并核对控制台消息。
+- [ ] 使用原 ID 续接后重新验证工具可用性。撤销授权后再续接，确认不再注入工具。
+- [ ] 两个不同 CLI 同时申请时仅一个获得授权。验证取消、撤权、崩溃和退出后的进程清理及控制权移交。
+- [ ] 覆盖拒绝授权、依赖缺失、Chrome 退出和适配器忽略配置。确认没有虚假成功、自动回退或草稿丢失。
