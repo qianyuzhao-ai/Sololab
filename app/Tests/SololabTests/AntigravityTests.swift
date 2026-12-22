@@ -3,9 +3,9 @@ import Testing
 @testable import Sololab
 
 @MainActor struct AntigravityTests {
-    @Test func cleanLaunchAndMissingCLI() {
+    @Test func cleanLaunchAndMissingCLI() async throws {
         let store = WorkbenchStore(workspaceDefaults: nil)
-        let engine = AntigravityEngine(store: store, executable: nil)
+        let engine = RustCoreEngineClient(store: store, executable: URL(fileURLWithPath: "/missing/agy"))
         let chat = store.current
         #expect(store.chats.count == 1 && store.projects.isEmpty)
         #expect(chat.agent == .agy && chat.blocks.isEmpty && chat.project == nil)
@@ -14,6 +14,7 @@ import Testing
         #expect(chat.blocks.isEmpty)
         chat.draft = "保留草稿"
         engine.send(chat)
+        try await waitUntil { !chat.running }
         #expect(chat.draft == "保留草稿" && !chat.running)
         #expect(chat.blocks.count == 1)
     }
@@ -29,21 +30,22 @@ import Testing
         test "$1" = "acp"
         receive() { IFS= read -r line; printf '%s\n' "$line" >> frames; }
         receive
-        echo '{"id":1,"result":{"protocolVersion":1,"agentCapabilities":{"promptCapabilities":{"embeddedContext":true}}}}'
+        echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"promptCapabilities":{"embeddedContext":true}}}}'
         receive
-        echo '{"id":2,"result":{"sessionId":"example","models":{"currentModelId":"example-model"}}}'
+        echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"example","models":{"currentModelId":"example-model"}}}'
         receive
-        echo '{"method":"session/update","params":{"sessionId":"other","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"wrong chat"}}}}'
-        echo '{"method":"session/update","params":{"sessionId":"example","update":{"sessionUpdate":"tool_call","toolCallId":"t","title":"Read"}}}'
-        echo '{"method":"session/request_permission","id":"approval","params":{"sessionId":"example","toolCall":{"title":"Read"},"options":[{"name":"Once","optionId":"once-42"},{"name":"No","optionId":"deny-13"}]}}'
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"other","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"wrong chat"}}}}'
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example","update":{"sessionUpdate":"tool_call","toolCallId":"t","title":"Read"}}}'
+        echo '{"jsonrpc":"2.0","method":"session/request_permission","id":"approval","params":{"sessionId":"example","toolCall":{"title":"Read"},"options":[{"name":"Once","optionId":"once-42"},{"name":"No","optionId":"deny-13"}]}}'
         receive
-        echo '{"method":"session/update","params":{"sessionId":"example","update":{"sessionUpdate":"tool_call_update","toolCallId":"t","status":"completed"}}}'
-        echo '{"method":"session/update","params":{"sessionId":"example","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"你"}}}}'
-        echo '{"method":"session/update","params":{"sessionId":"example","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"好"}}}}'
-        echo '{"id":3,"result":{"stopReason":"end_turn"}}'
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example","update":{"sessionUpdate":"tool_call_update","toolCallId":"t","status":"completed"}}}'
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"你"}}}}'
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"好"}}}}'
+        echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
         receive
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"example","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"partial"}}}}'
         receive
-        echo '{"id":4,"result":{"stopReason":"cancelled"}}'
+        echo '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"cancelled"}}'
         receive
         """#
         try script.write(to: executable, atomically: true, encoding: .utf8)
@@ -51,7 +53,7 @@ import Testing
         let store = WorkbenchStore(chats: [])
         store.addProject(root)
         store.newChat(in: root.lastPathComponent)
-        let engine = AntigravityEngine(store: store, executable: executable)
+        let engine = RustCoreEngineClient(store: store, executable: executable)
         defer { engine.shutdown() }
         let chat = store.current
         let attachment = root.appendingPathComponent("context.txt")
@@ -71,6 +73,7 @@ import Testing
                                 .note("Read · Once"), .prose("你好")])
         chat.draft = "next"
         engine.send(chat)
+        try await waitUntil { chat.blocks.last == .prose("partial") }
         engine.stop(chat)
         try await waitUntil { !chat.running }
         #expect(chat.blocks.last == .note("已停止"))
@@ -90,6 +93,35 @@ import Testing
         #expect(store.chats.count == 1 && store.current !== chat)
     }
 
+    @Test func cancelDuringHandshakeRestoresDraft() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = root.appendingPathComponent("agy")
+        let script = """
+        #!/bin/sh
+        read -r hello
+        touch handshake
+        if read -r unexpected; then touch unexpected; fi
+        """
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let store = WorkbenchStore(chats: [])
+        store.addProject(root)
+        store.newChat(in: root.lastPathComponent)
+        let engine = RustCoreEngineClient(store: store, executable: executable)
+        defer { engine.shutdown() }
+        let chat = store.current
+        chat.draft = "尚未提交"
+        engine.send(chat)
+        try await waitUntil { FileManager.default.fileExists(atPath: root.appendingPathComponent("handshake").path) }
+        engine.stop(chat)
+        try await waitUntil { !chat.running }
+        #expect(chat.draft == "尚未提交")
+        #expect(chat.blocks == [.note("已停止")])
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("unexpected").path))
+    }
+
     private func waitUntil(_ ready: () -> Bool) async throws {
         for _ in 0..<200 {
             if ready() { return }
@@ -101,7 +133,7 @@ import Testing
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SOLOLAB_LIVE_AGY"] == "1"))
     func liveAntigravity() async throws {
         let store = WorkbenchStore(chats: [])
-        let engine = AntigravityEngine(store: store)
+        let engine = RustCoreEngineClient(store: store)
         defer { engine.shutdown() }
         let chat = store.current
         for prompt in ["Do not use tools. Reply with exactly SOLOLAB-7186.", "Do not use tools. Repeat the exact previous reply."] {

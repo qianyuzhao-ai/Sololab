@@ -12,6 +12,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate Design System (Tokens, Metadata, Contracts & Baseline)
         run: swift scripts/ds-validate.swift --ci
+      - name: Build Rust library and Swift bindings
+        run: ./scripts/build-core.sh
       - name: Build Sololab
         run: swift build --package-path app
       - name: Run Unit Tests

@@ -2,12 +2,12 @@ import SwiftUI
 
 @main struct SololabApp: App {
     private let store: WorkbenchStore
-    private let engine: AntigravityEngine
+    private let engine: RustCoreEngineClient
 
     init() {
         let workspace = WorkbenchStore(workspaceDefaults: UserDefaults(suiteName: "dev.sololab.swift.preview"))
         store = workspace
-        engine = AntigravityEngine(store: workspace)
+        engine = RustCoreEngineClient(store: workspace)
         // SwiftPM launches a bare executable without the app bundle's activation policy.
         if Bundle.main.bundleIdentifier == nil {
             NSApplication.shared.setActivationPolicy(.regular)

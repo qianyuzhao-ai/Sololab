@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/../app"
+../scripts/build-core.sh
 swift build
 bin=$(swift build --show-bin-path)
 bundle="$PWD/.build/Sololab.app"

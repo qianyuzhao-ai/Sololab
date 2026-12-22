@@ -1,0 +1,209 @@
+//! The only application engine. Swift owns editor state and renders turn snapshots.
+mod prompt;
+mod session;
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
+use tokio::{runtime::Runtime, sync::mpsc, task::JoinHandle};
+
+uniffi::setup_scaffolding!();
+
+#[derive(Clone, uniffi::Enum)]
+pub enum Output {
+    Text {
+        text: String,
+    },
+    Tool {
+        title: String,
+        status: String,
+        detail: String,
+    },
+    Note {
+        text: String,
+    },
+}
+
+#[derive(Clone, uniffi::Record)]
+pub struct Decision {
+    pub token: u64,
+    pub title: String,
+    pub choices: Vec<String>,
+}
+
+#[derive(Default, Clone, uniffi::Record)]
+pub struct TurnView {
+    pub running: bool,
+    pub submitted: bool,
+    pub model: Option<String>,
+    pub blocks: Vec<Output>,
+    pub decision: Option<Decision>,
+}
+
+#[derive(Default)]
+struct State {
+    view: TurnView,
+    dirty: bool,
+    cancel_requested: bool,
+}
+
+type Shared = Arc<Mutex<State>>;
+
+fn update(state: &Shared, change: impl FnOnce(&mut TurnView)) {
+    let mut state = state.lock().unwrap();
+    change(&mut state.view);
+    state.dirty = true;
+}
+
+enum Command {
+    Send(String, Vec<String>),
+    Answer(u64, String),
+    Cancel,
+}
+
+struct Session {
+    commands: mpsc::Sender<Command>,
+    state: Shared,
+    worker: JoinHandle<()>,
+}
+
+#[derive(uniffi::Object)]
+pub struct Engine {
+    sessions: Mutex<HashMap<String, Session>>,
+    closing: Mutex<Vec<JoinHandle<()>>>,
+    runtime: Runtime,
+    executable: Option<PathBuf>,
+}
+
+#[uniffi::export]
+impl Engine {
+    #[uniffi::constructor]
+    pub fn new(executable: Option<String>) -> Self {
+        Self {
+            sessions: Mutex::default(),
+            closing: Mutex::default(),
+            runtime: tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap(),
+            executable: executable.map(PathBuf::from).or_else(prompt::find_agy),
+        }
+    }
+
+    pub fn submit(
+        &self,
+        id: String,
+        directory: Option<String>,
+        text: String,
+        files: Vec<String>,
+    ) -> Option<String> {
+        let Some(exe) = &self.executable else {
+            return Some(
+                "未找到 Antigravity CLI。请安装 agy，运行 agy login 后重启 Sololab。".into(),
+            );
+        };
+        if !exe.is_absolute() {
+            return Some("请指定 agy 的绝对路径。".into());
+        }
+        if text.trim().is_empty() {
+            return Some("请输入消息。".into());
+        }
+        let mut sessions = self.sessions.lock().unwrap();
+        let session = sessions.entry(id).or_insert_with(|| {
+            let (tx, rx) = mpsc::channel(8);
+            let state = Shared::default();
+            let worker =
+                self.runtime
+                    .spawn(session::run(exe.clone(), directory, rx, state.clone()));
+            Session {
+                commands: tx,
+                state,
+                worker,
+            }
+        });
+        let mut state = session.state.lock().unwrap();
+        if state.view.running {
+            return Some("当前会话正在运行。".into());
+        }
+        if session
+            .commands
+            .try_send(Command::Send(text, files))
+            .is_err()
+        {
+            return Some("当前会话已断开，请新建聊天。".into());
+        }
+        state.cancel_requested = false;
+        state.view = TurnView {
+            running: true,
+            ..Default::default()
+        };
+        state.dirty = true;
+        None
+    }
+
+    /// At most one pending snapshot, regardless of how many chunks arrived.
+    pub fn take_update(&self, id: String) -> Option<TurnView> {
+        let sessions = self.sessions.lock().unwrap();
+        let mut state = sessions.get(&id)?.state.lock().unwrap();
+        if !std::mem::take(&mut state.dirty) {
+            return None;
+        }
+        Some(state.view.clone())
+    }
+
+    pub fn cancel(&self, id: String) {
+        if let Some(s) = self.sessions.lock().unwrap().get(&id) {
+            let mut state = s.state.lock().unwrap();
+            if state.view.running && !state.cancel_requested {
+                state.cancel_requested = s.commands.try_send(Command::Cancel).is_ok();
+            }
+        }
+    }
+
+    pub fn answer(&self, id: String, token: u64, choice: String) {
+        if let Some(s) = self.sessions.lock().unwrap().get(&id) {
+            let mut state = s.state.lock().unwrap();
+            if !state.cancel_requested
+                && state
+                    .view
+                    .decision
+                    .as_ref()
+                    .is_some_and(|p| p.token == token && p.choices.contains(&choice))
+                && s.commands.try_send(Command::Answer(token, choice)).is_ok()
+            {
+                state.view.decision = None;
+                state.dirty = true;
+            }
+        }
+    }
+
+    pub fn close(&self, id: String) {
+        if let Some(s) = self.sessions.lock().unwrap().remove(&id) {
+            drop(s.commands);
+            let mut closing = self.closing.lock().unwrap();
+            closing.retain(|job| !job.is_finished());
+            closing.push(s.worker);
+        }
+    }
+
+    pub fn shutdown(&self) {
+        let mut jobs = std::mem::take(&mut *self.closing.lock().unwrap());
+        for (_, s) in self.sessions.lock().unwrap().drain() {
+            drop(s.commands);
+            jobs.push(s.worker);
+        }
+        self.runtime.block_on(async {
+            for job in jobs {
+                let _ = job.await;
+            }
+        });
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.shutdown()
+    }
+}

@@ -1,0 +1,25 @@
+[package]
+name = "sololab-core"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[dependencies]
+uniffi = "0.31"
+tokio.workspace = true
+libc.workspace = true
+serde_json.workspace = true
+sololab-acp = { path = "../sololab-acp" }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[[bin]]
+name = "sololab-bindgen"
+path = "src/bindgen.rs"
+required-features = ["bindgen"]
