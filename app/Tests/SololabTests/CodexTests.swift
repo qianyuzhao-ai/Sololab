@@ -133,6 +133,55 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("unexpected").path))
     }
 
+    @Test func lockedSessionForkRequiresCapabilityAndDistinctID() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = root.appendingPathComponent("codex-acp")
+        let script = #"""
+        #!/bin/sh
+        cd "$(dirname "$0")"
+        while IFS= read -r line; do
+            id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+            case "$line" in
+            *initialize*)
+                caps='{}'
+                if test -f target; then caps='{"fork":{}}'; fi
+                result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":'"$caps"'}}' ;;
+            *session/fork*)
+                case "$line" in *'"sessionId":"source"'*) ;; *) touch unexpected; exit 1 ;; esac
+                echo fork >> calls
+                result='{"sessionId":"'"$(cat target)"'"}' ;;
+            *) touch unexpected; exit 1 ;;
+            esac
+            echo '{"jsonrpc":"2.0","id":'"$id"',"result":'"$result"'}'
+        done
+        """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let chat = Conversation("原会话", .codex, project: nil)
+        chat.native = NativeSession(sessionId: "source", cwd: root.path)
+        chat.draft = "未发送"
+        chat.isExternallyLocked = true
+        let store = WorkbenchStore(chats: [chat])
+        let engine = RustCoreEngineClient(store: store, endpoints: [.codex: executable])
+        defer { engine.shutdown() }
+
+        await engine.fork(chat)
+        #expect(chat.syncError?.contains("不支持") == true && store.current === chat)
+        let target = root.appendingPathComponent("target")
+        try Data("source".utf8).write(to: target)
+        await engine.fork(chat)
+        #expect(chat.syncError != nil && store.chats.count == 1)
+        try Data("branch".utf8).write(to: target)
+        await engine.fork(chat)
+        #expect(store.current.native == NativeSession(sessionId: "branch", cwd: root.path))
+        #expect(store.current.draft.isEmpty && !store.current.isExternallyLocked)
+        #expect(chat.isExternallyLocked && chat.draft == "未发送" && !chat.isForking && chat.syncError == nil)
+        #expect(try String(contentsOf: root.appendingPathComponent("calls"), encoding: .utf8) == "fork\nfork\n")
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("unexpected").path))
+    }
+
     // Use a disposable external ACP session. Only load the supplied ID.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SOLOLAB_CODEX_TEST_ID"] != nil))
     func liveCodexHistory() async throws {

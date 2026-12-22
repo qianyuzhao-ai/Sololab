@@ -216,6 +216,16 @@ impl Engine {
         self.fetch_catalog(true)
     }
 
+    pub fn fork_session(&self, source: NativeSession) -> Result<NativeSession, HistoryError> {
+        let exe = self.program.as_ref().map_err(failure)?;
+        self.runtime.block_on(async {
+            timeout(Duration::from_secs(45), session::fork(exe, &source))
+                .await
+                .map_err(|_| failure("创建分支超时，请先刷新会话列表确认结果。"))?
+                .map_err(failure)
+        })
+    }
+
     pub fn read_history(&self, native: NativeSession) -> Result<HistoryReplay, HistoryError> {
         let exe = self.program.as_ref().map_err(failure)?;
         self.runtime.block_on(async {
