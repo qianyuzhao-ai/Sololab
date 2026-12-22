@@ -467,7 +467,7 @@ import SololabCore
         }
         var pinned = folders.filter(\.isPinned).map(SidebarItem.folder)
         var regular = folders.filter { !$0.isPinned }.map(SidebarItem.folder)
-        for chat in recentFirst(matches.filter { $0.isPinned || $0.project == nil }) {
+        for chat in sidebarChats(matches.filter { $0.isPinned || $0.project == nil }) {
             if chat.isPinned {
                 pinned.append(.chat(chat))
             } else {
@@ -477,9 +477,19 @@ import SololabCore
         return (pinned, regular)
     }
 
-    private func recentFirst(_ conversations: [Conversation]) -> [Conversation] {
+    private func sidebarChats(_ conversations: [Conversation]) -> [Conversation] {
         // Stable sorting preserves the original order for chats without a recorded reply.
-        conversations.sorted { ($0.lastReplyAt ?? 0) > ($1.lastReplyAt ?? 0) }
+        let recent = conversations.sorted { ($0.lastReplyAt ?? 0) > ($1.lastReplyAt ?? 0) }
+        var waiting: [Conversation] = []
+        var others: [Conversation] = []
+        for chat in recent {
+            if chat.waiting {
+                waiting.append(chat)
+            } else {
+                others.append(chat)
+            }
+        }
+        return waiting + others
     }
 
     func moveSidebarItems(_ sources: [SidebarItem.ID], before target: SidebarItem.ID?) {
@@ -498,7 +508,7 @@ import SololabCore
     }
 
     func folderSessions(in project: String) -> [Conversation] {
-        recentFirst(results.filter { $0.project == project && !$0.isPinned })
+        sidebarChats(results.filter { $0.project == project && !$0.isPinned })
     }
 
     func allSessionsCount(in project: String) -> Int {

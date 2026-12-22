@@ -85,6 +85,19 @@ import Testing
         #expect(store.sidebarItems.regular.map(\.id) == [.folder("Empty"), .folder("B"), newest])
     }
 
+    @Test func pendingApprovalTemporarilyLeadsFolder() {
+        let completed = Conversation("已完成", .agy, project: "A")
+        let requesting = Conversation("申请授权", .agy, project: "A")
+        let store = WorkbenchStore(chats: [completed, requesting])
+        completed.lastReplyAt = 2
+        requesting.lastReplyAt = 1
+        requesting.blocks = [.question("允许执行？", ["允许", "拒绝"])]
+        #expect(store.folderSessions(in: "A").first === requesting)
+        #expect(store.current === completed)
+        requesting.blocks = []
+        #expect(store.folderSessions(in: "A").first === completed)
+    }
+
     @Test func replyOrderIsScopedAndSurvivesDraftEditsAndRelaunch() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

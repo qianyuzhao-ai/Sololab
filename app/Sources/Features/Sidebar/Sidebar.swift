@@ -422,7 +422,7 @@ private struct SidebarChatTabRow: View {
                     store.current = chat
                 },
                 leading: {
-                    AgentBadge(agent: chat.agent, model: chat.model, isRunning: chat.running, style: .mark)
+                    AgentBadge(agent: chat.agent, model: chat.model, style: .mark)
                 },
                 trailing: {
                     trailingContent
