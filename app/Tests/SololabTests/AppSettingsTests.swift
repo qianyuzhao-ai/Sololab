@@ -86,4 +86,40 @@ struct AppSettingsTests {
         #expect(store.current.model == "6.2 Sol")
         #expect(store.current.thoughtLevel == "medium")
     }
+
+    @Test func userAvatarAndMessageColorPreferencesPersistAndImportCleanly() throws {
+        let suite = "dev.sololab.tests.avatar.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let settings = AppSettings(defaults: defaults, avatarStorageDirectory: tempDir)
+        #expect(settings.userAvatarPreset == .person)
+        #expect(settings.userMessageColorMode == .system)
+
+        settings.userAvatarPreset = .cat
+        settings.userMessageColorMode = .custom
+        settings.userMessageCustomHex = "#5E5CE6"
+
+        let samplePNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")!
+        let sourceFile = tempDir.appendingPathComponent("input.png")
+        try samplePNG.write(to: sourceFile)
+        #expect(settings.importCustomAvatar(from: sourceFile) == true)
+        #expect(settings.userAvatarPreset == .customImage)
+        #expect(settings.cachedCustomAvatarImage != nil)
+
+        let reloaded = AppSettings(defaults: defaults, avatarStorageDirectory: tempDir)
+        #expect(reloaded.userAvatarPreset == .customImage)
+        #expect(reloaded.cachedCustomAvatarImage != nil)
+        #expect(reloaded.userMessageColorMode == .custom)
+        #expect(reloaded.userMessageCustomHex == "#5E5CE6")
+
+        reloaded.resetCustomAvatar()
+        #expect(reloaded.userAvatarPreset == .person)
+        #expect(reloaded.cachedCustomAvatarImage == nil)
+    }
 }

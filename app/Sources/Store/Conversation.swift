@@ -529,6 +529,9 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable, Codable {
             modeId = defaultModeId
             modeName = catalog.modes.first { $0.id == defaultModeId }?.name ?? defaultModeId
         }
+        if (!onlyIfUnset || availableCommands.isEmpty), !catalog.availableCommands.isEmpty {
+            availableCommands = catalog.availableCommands
+        }
     }
 }
 

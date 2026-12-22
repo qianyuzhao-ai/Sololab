@@ -5,6 +5,7 @@ struct Editor: NSViewRepresentable {
     @Binding var height: CGFloat
     var sendShortcut: SendShortcut = .returnKey
     var onFocusChange: ((Bool) -> Void)?
+    var onSlashKeyCommand: ((SlashKeyAction) -> Bool)?
     let submit: () -> Void
 
     final class Delegate: NSObject, NSTextViewDelegate {
@@ -25,7 +26,29 @@ struct Editor: NSViewRepresentable {
         }
 
         func textView(_ view: NSTextView, doCommandBy selector: Selector) -> Bool {
-            guard selector == #selector(NSResponder.insertNewline(_:)), !view.hasMarkedText() else { return false }
+            guard !view.hasMarkedText() else { return false }
+
+            if let slashHandler = owner.onSlashKeyCommand {
+                switch selector {
+                case #selector(NSResponder.moveUp(_:)):
+                    if slashHandler(.moveUp) { return true }
+                case #selector(NSResponder.moveDown(_:)):
+                    if slashHandler(.moveDown) { return true }
+                case #selector(NSResponder.insertTab(_:)):
+                    if slashHandler(.confirm) { return true }
+                case #selector(NSResponder.cancelOperation(_:)):
+                    if slashHandler(.dismiss) { return true }
+                case #selector(NSResponder.insertNewline(_:)):
+                    let modifiers = NSApp.currentEvent?.modifierFlags ?? []
+                    if !modifiers.contains(.shift), slashHandler(.confirm) {
+                        return true
+                    }
+                default:
+                    break
+                }
+            }
+
+            guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
             let modifiers = NSApp.currentEvent?.modifierFlags ?? []
             switch owner.sendShortcut {
             case .returnKey:
@@ -106,6 +129,7 @@ struct Editor: NSViewRepresentable {
         view.delegate = context.coordinator
         view.onCommandReturn = { [weak coordinator = context.coordinator] in
             guard let coordinator, coordinator.owner.sendShortcut == .commandReturn else { return }
+            if coordinator.owner.onSlashKeyCommand?(.confirm) == true { return }
             coordinator.owner.submit()
         }
         view.onFocusStateChanged = { [weak coordinator = context.coordinator] focused in
@@ -121,6 +145,7 @@ struct Editor: NSViewRepresentable {
         guard let view = scroll.documentView as? ComposerTextView else { return }
         view.onCommandReturn = { [weak coordinator = context.coordinator] in
             guard let coordinator, coordinator.owner.sendShortcut == .commandReturn else { return }
+            if coordinator.owner.onSlashKeyCommand?(.confirm) == true { return }
             coordinator.owner.submit()
         }
         view.onFocusStateChanged = { [weak coordinator = context.coordinator] focused in
@@ -128,6 +153,8 @@ struct Editor: NSViewRepresentable {
         }
         if view.string != text && !view.hasMarkedText() {
             view.string = text
+            let endPos = (text as NSString).length
+            view.setSelectedRange(NSRange(location: endPos, length: 0))
         }
         DispatchQueue.main.async {
             guard let container = view.textContainer, let layout = view.layoutManager else { return }

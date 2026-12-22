@@ -7,11 +7,14 @@ struct Composer: View {
     @Bindable var chat: Conversation
     let engine: any CoreEngineClient
     var catalog: SessionCatalog? = nil
+    var projectPath: String? = nil
     let selectAgent: (Agent) -> Void
     var sendShortcut: SendShortcut = .returnKey
     @State private var height: CGFloat = DS.Size.editorMinHeight
     @State private var isFocused = false
     @State private var isDropTargeted = false
+    @State private var selectedSkillIndex = 0
+    @State private var dismissedSlashDraft: String?
 
     private var busy: Bool { chat.running || chat.waiting }
     private var disabled: Bool {
@@ -23,8 +26,40 @@ struct Composer: View {
         return sendShortcut == .commandReturn ? "发送  ⌘⏎" : "发送  ⏎"
     }
 
+    private var activeSlashQuery: String? {
+        guard !busy, dismissedSlashDraft != chat.draft else { return nil }
+        return SkillCatalog.activeSlashQuery(in: chat.draft)
+    }
+
+    private var matchingSkills: [SlashCommandItem] {
+        guard let query = activeSlashQuery else { return [] }
+        let all = SkillCatalog.mergedSkills(
+            chatCommands: chat.availableCommands,
+            catalogCommands: catalog?.availableCommands ?? [],
+            projectPath: projectPath ?? chat.native?.cwd
+        )
+        return SkillCatalog.filter(skills: all, query: query)
+    }
+
+    private var isSkillPanelVisible: Bool {
+        activeSlashQuery != nil && !matchingSkills.isEmpty
+    }
+
     var body: some View {
+        let skills = matchingSkills
+        let clampedSelection = skills.isEmpty ? 0 : min(max(0, selectedSkillIndex), skills.count - 1)
+
         VStack(alignment: .leading, spacing: DS.Space.md) {
+            if isSkillPanelVisible {
+                SlashSkillPickerPanel(
+                    skills: skills,
+                    selectedIndex: clampedSelection,
+                    onHoverIndex: { idx in selectedSkillIndex = idx },
+                    onSelect: { skill in applySkill(skill) }
+                )
+                .transition(.opacity)
+            }
+
             if !chat.files.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: DS.Space.sm) {
@@ -42,7 +77,7 @@ struct Composer: View {
 
             ZStack(alignment: .topLeading) {
                 if chat.draft.isEmpty {
-                    Text("向 \(chat.agent.rawValue) 提问…")
+                    Text("向 \(chat.agent.rawValue) 提问，输入 / 选择技能…")
                         .font(DS.Typography.bodyReading)
                         .lineSpacing(DS.Typography.bodyReadingLineSpacing)
                         .foregroundStyle(DS.Color.contentTertiary)
@@ -56,6 +91,9 @@ struct Composer: View {
                         withAnimation(DS.Motion.resolved(DS.Motion.press, reduceMotion: reduceMotion)) {
                             isFocused = focused
                         }
+                    },
+                    onSlashKeyCommand: { action in
+                        handleSlashKey(action, skills: skills, currentIndex: clampedSelection)
                     }
                 ) {
                     engine.send(chat)
@@ -89,45 +127,10 @@ struct Composer: View {
                 AccessModePicker(chat: chat, catalog: catalog)
                     .disabled(busy)
 
-                if !chat.availableCommands.isEmpty {
-                    Menu {
-                        ForEach(Array(chat.availableCommands.enumerated()), id: \.offset) { _, cmd in
-                            Button {
-                                let prefix = "/\(cmd.name) "
-                                if chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                    chat.draft = prefix
-                                } else if !chat.draft.hasPrefix(prefix) {
-                                    chat.draft = prefix + chat.draft
-                                }
-                            } label: {
-                                if cmd.description.isEmpty {
-                                    Text("/\(cmd.name)")
-                                } else {
-                                    Text("/\(cmd.name) — \(cmd.description)")
-                                }
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "slash.circle")
-                            .font(DS.Typography.control)
-                            .foregroundStyle(DS.Color.contentSecondary)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .disabled(busy)
-                    .help("可用命令")
-                }
-
                 Spacer(minLength: DS.Space.md)
 
                 if let pct = chat.contextUsagePercent, let ctx = chat.contextUsage {
-                    Text("上下文 \(pct)%")
-                        .font(DS.Typography.caption)
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                        .foregroundStyle(pct >= 85 ? DS.Color.statusWarning : DS.Color.contentSecondary)
-                        .padding(.trailing, DS.Space.xs)
-                        .help("上下文占用 \(ctx.used) / \(ctx.size)")
+                    ContextUsageRingView(usage: ctx, percent: pct)
                 }
 
                 ActionButton(
@@ -157,6 +160,12 @@ struct Composer: View {
                     .allowsHitTesting(false)
             }
         }
+        .onChange(of: chat.draft) { _, newValue in
+            selectedSkillIndex = 0
+            if dismissedSlashDraft != nil && dismissedSlashDraft != newValue {
+                dismissedSlashDraft = nil
+            }
+        }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             guard !busy else { return false }
             for provider in providers {
@@ -172,5 +181,203 @@ struct Composer: View {
             }
             return true
         }
+    }
+
+    private func handleSlashKey(
+        _ action: SlashKeyAction,
+        skills: [SlashCommandItem],
+        currentIndex: Int
+    ) -> Bool {
+        guard isSkillPanelVisible, !skills.isEmpty else { return false }
+        switch action {
+        case .moveUp:
+            selectedSkillIndex = currentIndex > 0 ? currentIndex - 1 : skills.count - 1
+            return true
+        case .moveDown:
+            selectedSkillIndex = (currentIndex + 1) % skills.count
+            return true
+        case .confirm:
+            applySkill(skills[currentIndex])
+            return true
+        case .dismiss:
+            dismissedSlashDraft = chat.draft
+            return true
+        }
+    }
+
+    private func applySkill(_ skill: SlashCommandItem) {
+        dismissedSlashDraft = nil
+        selectedSkillIndex = 0
+        chat.draft = "/\(skill.name) "
+    }
+}
+
+// MARK: - Circular Context Window Usage Ring Gauge
+
+struct ContextUsageRingView: View {
+    let usage: ContextUsage
+    let percent: Int
+    @State private var hovered = false
+    @State private var showingDetail = false
+
+    private var clampedFraction: CGFloat {
+        guard usage.size > 0 else { return 0 }
+        let ratio = CGFloat(usage.used) / CGFloat(usage.size)
+        return min(1.0, max(0.03, ratio))
+    }
+
+    private var ringColor: Color {
+        if percent >= 85 {
+            return DS.Color.statusDanger
+        }
+        if percent >= 65 {
+            return DS.Color.statusWarning
+        }
+        return DS.Color.accent
+    }
+
+    private var tooltipText: String {
+        "上下文占用 \(percent)%（\(usage.used) / \(usage.size)）"
+    }
+
+    var body: some View {
+        Button {
+            showingDetail.toggle()
+        } label: {
+            ZStack {
+                Circle()
+                    .stroke(DS.Color.borderSubtle, lineWidth: DS.Size.guideLineWidth)
+                    .frame(width: DS.Size.iconLg, height: DS.Size.iconLg)
+
+                Circle()
+                    .trim(from: 0, to: clampedFraction)
+                    .stroke(
+                        ringColor,
+                        style: StrokeStyle(lineWidth: DS.Size.guideLineWidth, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+                    .frame(width: DS.Size.iconLg, height: DS.Size.iconLg)
+            }
+            .frame(width: DS.Size.controlSm, height: DS.Size.controlSm)
+            .background(
+                hovered ? DS.Color.surfaceHover : Color.clear,
+                in: Circle()
+            )
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help(tooltipText)
+        .accessibilityLabel("上下文占用")
+        .accessibilityValue("\(percent)%")
+        .popover(isPresented: $showingDetail, arrowEdge: .top) {
+            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                HStack(spacing: DS.Space.sm) {
+                    Text("上下文占用")
+                        .font(DS.Typography.captionMedium)
+                        .foregroundStyle(DS.Color.contentSecondary)
+                    Spacer(minLength: DS.Space.md)
+                    Text("\(percent)%")
+                        .font(DS.Typography.controlSemibold)
+                        .monospacedDigit()
+                        .foregroundStyle(ringColor)
+                }
+
+                Text("\(usage.used) / \(usage.size)")
+                    .font(DS.Typography.code)
+                    .monospacedDigit()
+                    .foregroundStyle(DS.Color.contentPrimary)
+            }
+            .padding(DS.Space.lg)
+        }
+    }
+}
+
+// MARK: - Slash `/` Triggered Skill Selection Panel
+
+private struct SlashSkillPickerPanel: View {
+    let skills: [SlashCommandItem]
+    let selectedIndex: Int
+    let onHoverIndex: (Int) -> Void
+    let onSelect: (SlashCommandItem) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: DS.Space.sm) {
+                Text("技能与命令")
+                    .font(DS.Typography.captionMedium)
+                    .foregroundStyle(DS.Color.contentSecondary)
+
+                Text("\(skills.count)")
+                    .font(DS.Typography.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(DS.Color.contentTertiary)
+
+                Spacer(minLength: DS.Space.sm)
+
+                Text("↑↓ 选择 · ⏎ 确认 · Esc 关闭")
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Color.contentTertiary)
+            }
+            .padding(.horizontal, DS.Space.md)
+            .frame(height: DS.Size.controlSm)
+
+            Rectangle()
+                .fill(DS.Color.borderSubtle)
+                .frame(height: 0.5)
+                .opacity(0.5)
+
+            ScrollViewReader { proxy in
+                BoundedScrollArea(maxHeight: DS.Size.toolDetailMaxHeight, allowsHorizontalScroll: false) {
+                    VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                        ForEach(Array(skills.enumerated()), id: \.offset) { index, skill in
+                            let isSelected = index == selectedIndex
+                            Button {
+                                onSelect(skill)
+                            } label: {
+                                HStack(alignment: .firstTextBaseline, spacing: DS.Space.md) {
+                                    Text("/\(skill.name)")
+                                        .font(DS.Typography.code)
+                                        .foregroundStyle(DS.Color.contentPrimary)
+                                        .lineLimit(1)
+
+                                    if !skill.description.isEmpty {
+                                        Text(skill.description)
+                                            .font(DS.Typography.caption)
+                                            .foregroundStyle(DS.Color.contentSecondary)
+                                            .lineLimit(1)
+                                            .truncationMode(.tail)
+                                    }
+
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, DS.Space.md)
+                                .padding(.vertical, DS.Space.sm)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(
+                                    isSelected ? DS.Color.surfaceSelected : Color.clear,
+                                    in: .rect(cornerRadius: DS.Radius.sm, style: .continuous)
+                                )
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .id(index)
+                            .onHover { hovering in
+                                if hovering { onHoverIndex(index) }
+                            }
+                        }
+                    }
+                    .padding(DS.Space.xs)
+                }
+                .onChange(of: selectedIndex) { _, newIdx in
+                    proxy.scrollTo(newIdx, anchor: .center)
+                }
+            }
+        }
+        .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.md, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
+                .strokeBorder(DS.Color.borderSubtle, lineWidth: 0.5)
+        )
     }
 }

@@ -262,5 +262,18 @@ import Testing
         let chat = Conversation("测试", .pi)
         chat.contextUsage = live.contextUsage
         #expect(chat.contextUsagePercent == 25)
+
+        // 4. Slash `/` skill trigger query & filtering
+        #expect(SkillCatalog.activeSlashQuery(in: "/") == "")
+        #expect(SkillCatalog.activeSlashQuery(in: "/com") == "com")
+        #expect(SkillCatalog.activeSlashQuery(in: "/compact now") == nil)
+        #expect(SkillCatalog.activeSlashQuery(in: "普通提问 / 路径") == nil)
+
+        let skills = [
+            SlashCommandItem(name: "compact", description: "压缩上下文"),
+            SlashCommandItem(name: "plan", description: "进入分步规划")
+        ]
+        let filtered = SkillCatalog.filter(skills: skills, query: "规")
+        #expect(filtered.map(\.name) == ["plan"])
     }
 }

@@ -13,7 +13,7 @@
 | 层级组件 | 表面与圆角 | 垂直间距 | 职责 |
 | --- | --- | --- | --- |
 | `EmptySessionStageView` | 直铺 `surface-canvas` | 避开底部安全区居中偏上 | 空会话展示当前 Agent、工作目录及同步或恢复状态 |
-| `PromptBlockView` | `surface-sunken` · `radius-md (12pt)` · 无描边 | 距上轮尾部 `24pt (xxl)`，距下方响应 `16pt (xl)` | 左对齐展示 `@` 附件胶囊与用户提问原文，悬停显示复制按钮 |
+| `PromptBlockView` | 跟随 macOS 主题色或自定义配色 · `radius-md (12pt)` | 距上轮尾部 `24pt (xxl)`，距下方响应 `16pt (xl)` | 靠右对齐且最大占阅读栏宽度的 `80%`，右侧配用户头像，支持 `@` 附件胶囊与悬停复制 |
 | `TurnWaitingRow` | 直铺 `surface-canvas` · 呼吸态 `AgentBadge` 圆点 | `12pt (lg)` | 请求发出后、首帧内容到达前的等待反馈 |
 | `ProcessGroupView` | 无框内联行 · 展开态左侧 `2pt` `border-subtle` 引导线 | 组内行距 `2pt (xxs)`，组上下 `12pt (lg)` | 聚合连续的 `Thought` 与 `Tool`；运行中展开，完成后收束为单行摘要 |
 | `PlanBlockView` | `surface-sunken` · `radius-md (12pt)` | 上下 `12pt (lg)` | 常驻展示 `plan` 步骤清单或 `plan_update` Markdown 计划，不并入过程折叠组 |
@@ -57,9 +57,9 @@ stateDiagram-v2
 - 正在拉取远端回放且本地无缓存（`chat.syncing && chat.blocks.isEmpty`）时，仅展示单行小号 `ProgressView` 与 `正在通过 ACP 回放会话记录…`。
 - 目录失效、`chat.origin == .interrupted` 或 `chat.syncError != nil` 时，在流尾部或输入框上方展示紧凑 `surface-sunken` 提示条，写明原因与可执行操作，不自动重发上一轮请求。
 
-### 3.2 用户提问块 (`PromptBlockView`)
+### 3.2 用户提问块 (`PromptBlockView`) 与用户头像 (`UserAvatarView`)
 
-提问块左对齐排入阅读栏，使用 `DS.Color.surfaceSunken`、`DS.Radius.md (12pt)` 和 `12pt × 16pt` 内边距。若包含附件，顶部横向排列只读 `ContextPill`。文本支持自由拖选，指针悬停在块内时右上角显示 `IconButton("doc.on.doc", label: "复制提问")`，点击后图标在 2 秒内切换为 `checkmark`。
+提问块与右侧 `28pt` 圆形用户头像整体靠右对齐，总宽度不超过阅读栏宽度的 `80%`，圆角 `DS.Radius.md (12pt)`，内边距 `12pt × 16pt`。气泡背景色在设置中支持「跟随系统」（动态读取 macOS 系统强调色并自适应浅色与深色透明度）和「自己选择」（预设色板或自由取色）。用户头像可在设置中切换内置图标预设或导入本地图片。块内多行文本保持左对齐阅读与自由拖选，悬停时右上角显示 `IconButton("doc.on.doc", label: "复制提问")`。
 
 ### 3.3 思考链 (`ThoughtRowView`) 与计划块 (`PlanBlockView`)
 
@@ -146,7 +146,7 @@ flowchart LR
   - 扩展 `Tool { id, kind, title, status, locations, diffs, terminal_output, media, raw_input_json, raw_output_json, detail }`：独立渲染 `locations` 文件定位与可折叠脱敏键值结构树（`JSONTreeSectionView`），已展示结构化结果的不再重复平铺原始输出，超长纯文本按 200 行分段加载。
   - 新增 `DecisionRecord { category, title, choice, outcome }`：覆盖 `Selected`、`Cancelled`、`Expired`（进程断连失效）与 `Failed`（管道写回失败）四种终态。
 - 非正文通知与诊断处理：
-  - `usage_update` 的 `context_usage` 在输入框控制栏独立展示上下文占用百分比（不混入累计消耗，缺失费用不显示为零）；`session_info_update` 更新未手动改名的会话标题；`available_commands_update` 提供输入框斜杠命令菜单；`config_option_update` 仅在实时会话更新配置，历史回放不覆盖当前连接设置；子进程 `stderr` 写入 16 KiB 脱敏诊断缓冲并在异常时支持折叠查看。
+  - `usage_update` 的 `context_usage` 在输入框控制栏以圆环进度图标（`ContextUsageRingView`）独立呈现（悬停或点击查看百分比与用量比值，无数据时不占位）；输入 `/` 时在输入框上方弹出键盘与鼠标可导航的技能选择面板（合并 ACP `available_commands_update` 与工作区 `SKILL.md`），不设常驻技能按钮；`session_info_update` 更新未手动改名的会话标题；`config_option_update` 仅在实时会话更新配置；子进程 `stderr` 写入 16 KiB 脱敏诊断缓冲并在异常时支持折叠查看。
   - `DesignLab`（`⇧⌘D`）内置基于 `replay_acp_frames` 的逐帧/连续/暂停/重放播放器，支持四组协议样本与实时/历史双栏并排对照。
 
 ---

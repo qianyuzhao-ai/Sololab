@@ -315,10 +315,13 @@ private struct ACPFrameReplayPlayground: View {
 
                 if let ctx = liveView.contextUsage, ctx.size > 0 {
                     let pct = Int(min(100, round(Double(ctx.used) * 100.0 / Double(ctx.size))))
-                    Text("上下文占用 \(pct)%（\(ctx.used)/\(ctx.size)）")
-                        .font(DS.Typography.captionMedium)
-                        .monospacedDigit()
-                        .foregroundStyle(DS.Color.contentPrimary)
+                    HStack(spacing: DS.Space.xs) {
+                        ContextUsageRingView(usage: ctx, percent: pct)
+                        Text("\(pct)%")
+                            .font(DS.Typography.captionMedium)
+                            .monospacedDigit()
+                            .foregroundStyle(DS.Color.contentSecondary)
+                    }
                 }
 
                 if let title = liveView.sessionTitle {

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
     case general
@@ -99,7 +100,10 @@ struct SettingsView: View {
         .navigationSplitViewStyle(.balanced)
         .frame(minWidth: 620, idealWidth: 780, maxWidth: .infinity, minHeight: 420, idealHeight: 560, maxHeight: .infinity)
         .background(ResizableSettingsWindowHelper())
-        .sheet(isPresented: $showingDesignLab) { DesignLab() }
+        .sheet(isPresented: $showingDesignLab) {
+            DesignLab()
+                .environment(settings)
+        }
     }
 
     // MARK: - General
@@ -116,6 +120,60 @@ struct SettingsView: View {
                     .labelsHidden()
                     .pickerStyle(.segmented)
                     .fixedSize()
+                }
+            }
+
+            settingsGroup("用户消息与头像") {
+                SettingRow("用户头像", subtitle: "显示在每条已发送用户消息右侧，可选预设图标或本地图片") {
+                    HStack(spacing: DS.Space.sm) {
+                        UserAvatarView(settings: settings)
+
+                        HStack(spacing: DS.Space.xs) {
+                            ForEach(UserAvatarPreset.builtInPresets) { preset in
+                                avatarPresetButton(preset)
+                            }
+                        }
+
+                        ActionButton("选择图片…", variant: .secondary) {
+                            if let url = chooseAvatarImageFile() {
+                                _ = settings.importCustomAvatar(from: url)
+                            }
+                        }
+
+                        if settings.customAvatarPath != nil {
+                            ActionButton("清除图片", variant: .secondary) {
+                                settings.resetCustomAvatar()
+                            }
+                        }
+                    }
+                }
+
+                rowDivider
+
+                SettingRow("消息背景颜色", subtitle: "默认跟随 macOS 系统强调色主题，也可自己选择配色") {
+                    Picker("消息背景颜色", selection: $settings.userMessageColorMode) {
+                        ForEach(UserMessageColorMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                }
+
+                if settings.userMessageColorMode == .custom {
+                    rowDivider
+
+                    SettingRow("自定义消息色", subtitle: "自动适配浅色与深色模式下的文字对比度") {
+                        HStack(spacing: DS.Space.sm) {
+                            ForEach(UserMessageColorSwatch.presets) { swatch in
+                                messageColorSwatchButton(swatch)
+                            }
+
+                            ColorPicker("", selection: $settings.customMessagePickerColor, supportsOpacity: false)
+                                .labelsHidden()
+                        }
+                    }
                 }
             }
 
@@ -502,6 +560,66 @@ struct SettingsView: View {
         panel.canChooseDirectories = true
         panel.prompt = "选择目录"
         return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    @MainActor
+    private func chooseAvatarImageFile() -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.image]
+        panel.prompt = "选择头像图片"
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    private func avatarPresetButton(_ preset: UserAvatarPreset) -> some View {
+        let selected = settings.userAvatarPreset == preset
+        return Button {
+            settings.userAvatarPreset = preset
+        } label: {
+            Image(systemName: preset.symbolName)
+                .font(DS.Typography.captionMedium)
+                .foregroundStyle(selected ? DS.Color.contentPrimary : DS.Color.contentSecondary)
+                .frame(width: DS.Size.swatchRing, height: DS.Size.swatchRing)
+                .background(
+                    selected ? DS.Color.surfaceSelected : Color.clear,
+                    in: Circle()
+                )
+                .overlay {
+                    if selected {
+                        Circle()
+                            .strokeBorder(DS.Color.accent, lineWidth: 1.5)
+                    }
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(preset.title)
+        .accessibilityLabel("头像预设：\(preset.title)")
+    }
+
+    private func messageColorSwatchButton(_ swatch: UserMessageColorSwatch) -> some View {
+        let isSelected = settings.userMessageCustomHex.caseInsensitiveCompare(swatch.hex) == .orderedSame
+        return Button {
+            settings.userMessageCustomHex = swatch.hex
+        } label: {
+            ZStack {
+                if isSelected {
+                    Circle()
+                        .stroke(DS.Color.accent, lineWidth: 1.5)
+                        .frame(width: DS.Size.swatchDot, height: DS.Size.swatchDot)
+                }
+                Circle()
+                    .fill(AppSettings.swatchPreviewColor(hex: swatch.hex))
+                    .frame(width: DS.Size.iconMd, height: DS.Size.iconMd)
+            }
+            .frame(width: DS.Size.swatchDot, height: DS.Size.swatchDot)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(swatch.title)
+        .accessibilityLabel("消息颜色：\(swatch.title)")
     }
 }
 

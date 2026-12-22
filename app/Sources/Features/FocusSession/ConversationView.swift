@@ -111,6 +111,7 @@ struct ConversationView: View {
                             chat: chat,
                             engine: engine,
                             catalog: catalog,
+                            projectPath: projectInfo?.path,
                             selectAgent: selectAgent,
                             sendShortcut: sendShortcut
                         )

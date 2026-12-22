@@ -1,13 +1,81 @@
 import AppKit
 import SwiftUI
 
+struct UserAvatarView: View {
+    var settings: AppSettings?
+
+    private var preset: UserAvatarPreset {
+        settings?.userAvatarPreset ?? .person
+    }
+
+    private var avatarBackground: Color {
+        settings?.resolvedUserAvatarBackground ?? AppSettings.systemAccentAvatarBackground
+    }
+
+    var body: some View {
+        Group {
+            if preset == .customImage, let nsImage = settings?.cachedCustomAvatarImage {
+                Image(nsImage: nsImage)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: DS.Size.controlSm, height: DS.Size.controlSm)
+                    .clipShape(Circle())
+            } else {
+                ZStack {
+                    Circle()
+                        .fill(avatarBackground)
+                    Image(systemName: preset.symbolName)
+                        .font(DS.Typography.captionMedium)
+                        .foregroundStyle(DS.Color.contentPrimary)
+                }
+                .frame(width: DS.Size.controlSm, height: DS.Size.controlSm)
+            }
+        }
+        .overlay(
+            Circle()
+                .strokeBorder(DS.Color.borderSubtle, lineWidth: 0.5)
+        )
+        .accessibilityLabel("用户头像")
+    }
+}
+
 struct PromptBlockView: View {
+    @Environment(AppSettings.self) private var appSettings: AppSettings?
     let text: String
     let files: [String]
     @State private var hovered = false
     @State private var copied = false
+    @State private var columnWidth: CGFloat = DS.Size.readingMaxWidth - DS.Space.xxxl * 2
+
+    private var maxClusterWidth: CGFloat {
+        max(DS.Size.sidebarMinWidth, floor(columnWidth * 0.8))
+    }
+
+    private var bubbleBackground: Color {
+        appSettings?.resolvedUserMessageBackground ?? AppSettings.systemAccentBubbleBackground
+    }
 
     var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            Spacer(minLength: 0)
+
+            HStack(alignment: .top, spacing: DS.Space.md) {
+                bubbleBody
+                UserAvatarView(settings: appSettings)
+            }
+            .frame(maxWidth: maxClusterWidth, alignment: .trailing)
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { newWidth in
+            if newWidth > 0, abs(columnWidth - newWidth) > 0.5 {
+                columnWidth = newWidth
+            }
+        }
+    }
+
+    private var bubbleBody: some View {
         VStack(alignment: .leading, spacing: DS.Space.md) {
             if !files.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -23,14 +91,14 @@ struct PromptBlockView: View {
                 .font(DS.Typography.bodyReading)
                 .foregroundStyle(DS.Color.contentPrimary)
                 .lineSpacing(DS.Typography.bodyReadingLineSpacing)
+                .multilineTextAlignment(.leading)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.trailing, DS.Space.xxl)
         }
         .padding(.horizontal, DS.Space.xl)
         .padding(.vertical, DS.Space.lg)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.md, style: .continuous))
+        .background(bubbleBackground, in: .rect(cornerRadius: DS.Radius.md, style: .continuous))
         .overlay(alignment: .topTrailing) {
             HStack(spacing: 0) {
                 IconButton(copied ? "checkmark" : "doc.on.doc", label: copied ? "已复制提问" : "复制提问") {
@@ -43,7 +111,7 @@ struct PromptBlockView: View {
                     }
                 }
             }
-            .padding(DS.Space.sm)
+            .padding(DS.Space.xs)
             .opacity(hovered || copied ? 1 : 0)
         }
         .onHover { hovered = $0 }

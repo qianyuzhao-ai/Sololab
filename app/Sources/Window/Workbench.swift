@@ -163,7 +163,10 @@ struct Workbench: View {
         } message: {
             Text(store.storageError ?? "")
         }
-        .sheet(isPresented: $lab) { DesignLab() }
+        .sheet(isPresented: $lab) {
+            DesignLab()
+                .environment(settings)
+        }
     }
 
     private func toggleSidebar() {
