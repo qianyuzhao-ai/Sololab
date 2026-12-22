@@ -478,18 +478,16 @@ import SololabCore
     }
 
     private func sidebarChats(_ conversations: [Conversation]) -> [Conversation] {
-        // Stable sorting preserves the original order for chats without a recorded reply.
-        let recent = conversations.sorted { ($0.lastReplyAt ?? 0) > ($1.lastReplyAt ?? 0) }
-        var waiting: [Conversation] = []
-        var others: [Conversation] = []
-        for chat in recent {
-            if chat.waiting {
-                waiting.append(chat)
-            } else {
-                others.append(chat)
-            }
+        // Keep the new composer visible above approvals until the first prompt is sent.
+        conversations.map { chat in
+            let composing = chat === current && chat.localCreationTime != nil
+                && chat.lastReplyAt == nil && chat.blocks.isEmpty && !chat.running
+            let priority = composing ? 2 : (chat.waiting ? 1 : 0)
+            let activity = chat.lastReplyAt ?? chat.localCreationTime ?? 0
+            return (chat: chat, rank: (priority, activity))
         }
-        return waiting + others
+        .sorted { $0.rank > $1.rank }
+        .map(\.chat)
     }
 
     func moveSidebarItems(_ sources: [SidebarItem.ID], before target: SidebarItem.ID?) {
@@ -879,26 +877,20 @@ import SololabCore
     }
 
     func newUngroupedChat(agent: Agent? = nil) {
-        let chosenAgent = agent ?? preferredDefaultAgent?() ?? current.agent
-        let created = Conversation("新聊天", chosenAgent, project: nil)
-        if let catalog = agentCatalogs[chosenAgent] {
-            created.applyCatalogDefaults(
-                catalog,
-                preferredModelId: preferredDefaultModelId?(chosenAgent),
-                onlyIfUnset: false
-            )
-        }
-        current = created
-        chats.insert(created, at: 0)
-        query = ""
+        createChat(project: nil, agent: agent)
     }
 
     func newChat(in project: String, agent: Agent? = nil) {
-        let chosenAgent = agent ?? preferredDefaultAgent?() ?? current.agent
         let isNewProject = !workspaceProjects.contains { $0.name == project }
         if isNewProject { workspaceProjects.append(WorkspaceProject(name: project)) }
         if expandedProjects.insert(project).inserted || isNewProject { saveSidebarLayout() }
+        createChat(project: project, agent: agent)
+    }
+
+    private func createChat(project: String?, agent: Agent?) {
+        let chosenAgent = agent ?? preferredDefaultAgent?() ?? current.agent
         let created = Conversation("新聊天", chosenAgent, project: project)
+        created.localCreationTime = Date().timeIntervalSince1970
         if let catalog = agentCatalogs[chosenAgent] {
             created.applyCatalogDefaults(
                 catalog,

@@ -478,6 +478,7 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
     var files: [String] = []
     var queuedPrompts: [QueuedPrompt] = []
     var pendingInterjection: QueuedPrompt?
+    var localCreationTime: TimeInterval?
     var lastReplyAt: TimeInterval?
     var running = false
     var native: NativeSession?

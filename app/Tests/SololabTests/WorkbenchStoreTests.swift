@@ -85,6 +85,26 @@ import Testing
         #expect(store.sidebarItems.regular.map(\.id) == [.folder("Empty"), .folder("B"), newest])
     }
 
+    @Test func newChatsLeadTheirSectionBeforeFirstReply() {
+        let completed = Conversation("已完成", .agy, project: "A")
+        let note = Conversation("速记", .agy, project: nil)
+        completed.lastReplyAt = 10
+        note.lastReplyAt = 20
+        let store = WorkbenchStore(chats: [completed, note])
+        store.newChat(in: "A")
+        let created = store.current
+        #expect(store.folderSessions(in: "A").first === created)
+        #expect(created.lastReplyAt == nil)
+        store.newUngroupedChat()
+        #expect(store.sidebarItems.regular.map(\.id) == [.folder("A"), .chat(store.current.id), .chat(note.id)])
+        #expect(store.folderSessions(in: "A").first === created)
+        completed.blocks = [.question("允许执行？", ["允许", "拒绝"])]
+        store.newChat(in: "A")
+        #expect(store.folderSessions(in: "A").first === store.current)
+        store.current.blocks = [.prompt("开始", [])]
+        #expect(store.folderSessions(in: "A").first === completed)
+    }
+
     @Test func pendingApprovalTemporarilyLeadsFolder() {
         let completed = Conversation("已完成", .agy, project: "A")
         let requesting = Conversation("申请授权", .agy, project: "A")
