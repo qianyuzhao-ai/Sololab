@@ -397,7 +397,6 @@ impl Link {
         blocks: &[Value],
     ) -> std::result::Result<Vec<Output>, HistoryError> {
         self.handshake().await?;
-        self.validate_prompt(blocks)?;
         let replay = Shared::default();
         let session = if let Some(target) = native {
             if !self.can_load {
@@ -428,8 +427,11 @@ impl Link {
             {
                 return Err("CLI 会话 ID 不一致，已中止续接。".into());
             }
+            // Surface active-writer locks before attachment errors on an existing session.
+            self.validate_prompt(blocks)?;
             session
         } else {
+            self.validate_prompt(blocks)?;
             self.send("session/new", json!({"cwd":cwd,"mcpServers":[]}))?;
             self.response().await?
         };
