@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor
 enum AgentLogo {
     private static var cache: [Agent: NSImage] = [:]
+    private static var menuCache: [Agent: NSImage] = [:]
 
     static func image(for agent: Agent, size: CGFloat = DS.Size.iconLg) -> NSImage {
         let base: NSImage
@@ -19,6 +20,48 @@ enum AgentLogo {
         copy.size = NSSize(width: size, height: size)
         copy.isTemplate = agent != .agy
         return copy
+    }
+
+    /// Returns a crisp Retina bitmap NSImage suitable for AppKit NSMenuItem.image.
+    static func menuImage(for agent: Agent, size: CGFloat = DS.Size.iconLg) -> NSImage {
+        if let cached = menuCache[agent] {
+            return cached
+        }
+        let source = image(for: agent, size: size)
+        let scale = 2
+        let px = Int(ceil(size)) * scale
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: px,
+            pixelsHigh: px,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )
+        let rendered = NSImage(size: NSSize(width: size, height: size))
+        if let rep {
+            rep.size = NSSize(width: size, height: size)
+            NSGraphicsContext.saveGraphicsState()
+            if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+                NSGraphicsContext.current = ctx
+                ctx.imageInterpolation = .high
+                source.draw(
+                    in: NSRect(x: 0, y: 0, width: size, height: size),
+                    from: .zero,
+                    operation: .sourceOver,
+                    fraction: 1.0
+                )
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            rendered.addRepresentation(rep)
+        }
+        rendered.isTemplate = agent != .agy
+        menuCache[agent] = rendered
+        return rendered
     }
 
     private static func svg(for agent: Agent) -> String {

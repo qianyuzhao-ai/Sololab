@@ -1,61 +1,108 @@
+import AppKit
 import SwiftUI
 
 struct AgentPicker: View {
     let chat: Conversation
     let selectAgent: (Agent) -> Void
     @State private var hovered = false
+    @State private var anchorView: NSView?
     @Environment(\.isEnabled) private var isEnabled
 
     private let orderedAgents: [Agent] = [.agy, .codex, .grok, .pi]
 
     var body: some View {
-        Menu {
-            ForEach(orderedAgents, id: \.self) { agent in
-                if agent.provider != nil {
-                    Button {
-                        selectAgent(agent)
-                    } label: {
-                        Label {
-                            Text(agent == chat.agent ? "\(agent.rawValue) ✓" : agent.rawValue)
-                        } icon: {
-                            Image(nsImage: AgentLogo.image(for: agent, size: DS.Size.iconLg))
-                        }
-                    }
-                    .disabled(agent == chat.agent)
-                } else {
-                    Button {} label: {
-                        Label {
-                            Text("\(agent.rawValue) · 暂未接入")
-                        } icon: {
-                            Image(nsImage: AgentLogo.image(for: agent, size: DS.Size.iconLg))
-                        }
-                    }
-                    .disabled(true)
-                }
-            }
+        Button {
+            presentMenu()
         } label: {
-            Image(nsImage: AgentLogo.image(for: chat.agent, size: DS.Size.iconLg))
-                .renderingMode(chat.agent == .agy ? .original : .template)
-                .interpolation(.high)
-                .resizable()
-                .scaledToFit()
-                .foregroundStyle(DS.Color.contentPrimary)
-                .frame(width: DS.Size.iconLg, height: DS.Size.iconLg)
-                .frame(width: DS.Size.controlSm, height: DS.Size.controlSm)
-                .background(
-                    hovered && isEnabled ? DS.Color.surfaceHover : Color.clear,
-                    in: Circle()
-                )
-                .contentShape(Circle())
+            ZStack {
+                AgentBadge(agent: chat.agent)
+            }
+            .frame(width: DS.Size.controlSm, height: DS.Size.controlSm)
+            .background(
+                hovered && isEnabled ? DS.Color.surfaceHover : Color.clear,
+                in: Circle()
+            )
+            .contentShape(Circle())
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
+        .buttonStyle(DSPressButtonStyle())
+        .background(MenuAnchorView(anchorView: $anchorView))
         .fixedSize()
         .opacity(isEnabled ? 1.0 : 0.55)
         .onHover { hovered = $0 }
         .help("选择 CLI：\(chat.agent.rawValue)")
         .accessibilityLabel("选择 CLI，当前为 \(chat.agent.rawValue)")
+    }
+
+    private func presentMenu() {
+        guard isEnabled, let anchorView else { return }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+
+        let target = AgentMenuActionTarget { agent in
+            if agent != chat.agent {
+                selectAgent(agent)
+            }
+        }
+
+        for agent in orderedAgents {
+            let isAvailable = agent.provider != nil
+            let title = isAvailable ? agent.rawValue : "\(agent.rawValue) · 暂未接入"
+            let item = NSMenuItem(
+                title: title,
+                action: isAvailable ? #selector(AgentMenuActionTarget.selectItem(_:)) : nil,
+                keyEquivalent: ""
+            )
+            item.target = target
+            item.representedObject = agent
+            item.image = AgentLogo.menuImage(for: agent, size: DS.Size.iconLg)
+            item.state = agent == chat.agent ? .on : .off
+            item.isEnabled = isAvailable
+            menu.addItem(item)
+        }
+
+        // Keep action target alive for the duration of the modal menu tracking loop.
+        withExtendedLifetime(target) {
+            _ = menu.popUp(
+                positioning: nil,
+                at: NSPoint(x: 0, y: anchorView.bounds.height + DS.Space.xs),
+                in: anchorView
+            )
+        }
+    }
+}
+
+@MainActor
+private final class AgentMenuActionTarget: NSObject {
+    private let onSelect: (Agent) -> Void
+
+    init(onSelect: @escaping (Agent) -> Void) {
+        self.onSelect = onSelect
+    }
+
+    @objc func selectItem(_ sender: NSMenuItem) {
+        if let agent = sender.representedObject as? Agent {
+            onSelect(agent)
+        }
+    }
+}
+
+private struct MenuAnchorView: NSViewRepresentable {
+    @Binding var anchorView: NSView?
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            anchorView = view
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        if anchorView !== nsView {
+            DispatchQueue.main.async {
+                anchorView = nsView
+            }
+        }
     }
 }
 
