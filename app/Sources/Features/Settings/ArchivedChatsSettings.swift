@@ -92,12 +92,15 @@ struct ArchivedChatItem: Identifiable, Sendable {
         isNativeArchive ? "原生归档" : "本地隐藏"
     }
 
-    var sortTimestamp: TimeInterval {
+    let sortTimestamp: TimeInterval
+
+    init(source: Source) {
+        self.source = source
         switch source {
         case let .native(_, entry):
-            return ArchivedDateParser.parseISO8601(entry.updatedAt)?.timeIntervalSince1970 ?? 0
+            sortTimestamp = ArchivedDateParser.parseISO8601(entry.updatedAt)?.timeIntervalSince1970 ?? 0
         case let .local(record):
-            return record.archivedAt > 0 ? record.archivedAt : (record.chat.lastReplyAt ?? 0)
+            sortTimestamp = record.archivedAt > 0 ? record.archivedAt : (record.chat.lastReplyAt ?? 0)
         }
     }
 
@@ -115,14 +118,8 @@ struct ArchivedChatItem: Identifiable, Sendable {
 enum ArchivedDateParser {
     static func parseISO8601(_ raw: String) -> Date? {
         guard !raw.isEmpty else { return nil }
-        let withFractional = ISO8601DateFormatter()
-        withFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = withFractional.date(from: raw) {
-            return date
-        }
-        let basic = ISO8601DateFormatter()
-        basic.formatOptions = [.withInternetDateTime]
-        return basic.date(from: raw)
+        return (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(raw))
+            ?? (try? Date.ISO8601FormatStyle().parse(raw))
     }
 
     static func displayHomeRelativePath(_ path: String) -> String {
@@ -131,6 +128,120 @@ enum ArchivedDateParser {
             return "~" + path.dropFirst(home.count)
         }
         return path
+    }
+}
+
+struct ArchivedChatSources: Equatable {
+    let nativeEntries: [Agent: [HistoryEntry]]
+    let local: [ArchivedChatRecord]
+
+    func sortedItems() -> [ArchivedChatItem] {
+        var nativeCodexIDs = Set<String>()
+        var combined: [ArchivedChatItem] = []
+
+        for (agent, entries) in nativeEntries {
+            for entry in entries {
+                if agent == .codex {
+                    nativeCodexIDs.insert(entry.native.sessionId)
+                }
+                combined.append(ArchivedChatItem(source: .native(agent: agent, entry: entry)))
+            }
+        }
+
+        for record in local {
+            if record.chat.provider == .codex,
+               let sid = record.chat.native?.sessionId,
+               nativeCodexIDs.contains(sid) {
+                continue
+            }
+            combined.append(ArchivedChatItem(source: .local(record)))
+        }
+
+        return combined.sorted { lhs, rhs in
+            if lhs.sortTimestamp != rhs.sortTimestamp {
+                return lhs.sortTimestamp > rhs.sortTimestamp
+            }
+            return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
+        }
+    }
+}
+
+// Keep one layout child per record so SwiftUI can skip offscreen controls.
+struct ArchivedChatRows<Row: View>: View {
+    let items: [ArchivedChatItem]
+    @ViewBuilder let row: (ArchivedChatItem) -> Row
+
+    var body: some View {
+        let firstID = items.first?.id
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(items) { item in
+                row(item)
+                    .overlay(alignment: .top) {
+                        if item.id != firstID {
+                            Divider()
+                        }
+                    }
+            }
+        }
+    }
+}
+
+struct ArchivedChatRow: View {
+    let item: ArchivedChatItem
+    let isBusy: Bool
+    let preview: () -> Void
+    let restore: () -> Void
+
+    var body: some View {
+        let metadataText = rowSubtitle(for: item)
+
+        return HStack(spacing: DS.Space.md) {
+            AgentBadge(agent: item.agent, style: .mark)
+
+            VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                Text(item.title)
+                    .font(DS.Typography.controlMedium)
+                    .foregroundStyle(DS.Color.contentPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Text(metadataText)
+                    .font(DS.Typography.caption.monospacedDigit())
+                    .foregroundStyle(DS.Color.contentSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+
+            Spacer(minLength: DS.Space.md)
+
+            HStack(spacing: DS.Space.sm) {
+                ActionButton("查看", variant: .secondary) {
+                    preview()
+                }
+                .disabled(isBusy)
+                .fixedSize()
+
+                ActionButton(isBusy ? "恢复中…" : "取消归档", variant: .secondary) {
+                    restore()
+                }
+                .disabled(isBusy)
+                .fixedSize()
+            }
+        }
+        .padding(.vertical, DS.Space.md)
+    }
+
+    private func rowSubtitle(for item: ArchivedChatItem) -> String {
+        var parts: [String] = [item.agent.rawValue, item.archiveKindLabel]
+        if let project = item.projectName, !project.isEmpty {
+            parts.append(project)
+        } else if let cwd = item.cwd, !cwd.isEmpty {
+            parts.append(ArchivedDateParser.displayHomeRelativePath(cwd))
+        }
+        if let date = item.displayDate {
+            parts.append(date.formatted(date: .abbreviated, time: .shortened))
+        }
+        return parts.joined(separator: " · ")
     }
 }
 
@@ -148,38 +259,11 @@ struct ArchivedChatsSettings: View {
     @State private var busyItemIDs: Set<String> = []
     @State private var previewItem: ArchivedChatItem?
 
-    private var allItems: [ArchivedChatItem] {
-        var nativeCodexIDs = Set<String>()
-        var combined: [ArchivedChatItem] = []
-
-        for (agent, entries) in nativeEntries {
-            for entry in entries {
-                if agent == .codex {
-                    nativeCodexIDs.insert(entry.native.sessionId)
-                }
-                combined.append(ArchivedChatItem(source: .native(agent: agent, entry: entry)))
-            }
-        }
-
-        for record in store.archivedLocalChats {
-            if record.chat.provider == .codex,
-               let sid = record.chat.native?.sessionId,
-               nativeCodexIDs.contains(sid) {
-                continue
-            }
-            combined.append(ArchivedChatItem(source: .local(record)))
-        }
-
-        return combined.sorted { lhs, rhs in
-            if lhs.sortTimestamp != rhs.sortTimestamp {
-                return lhs.sortTimestamp > rhs.sortTimestamp
-            }
-            return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
-        }
-    }
+    @State private var allItems: [ArchivedChatItem] = []
 
     private var filteredItems: [ArchivedChatItem] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty && filter == .all { return allItems }
         return allItems.filter { item in
             guard filter.matches(item.agent) else { return false }
             guard !trimmed.isEmpty else { return true }
@@ -227,6 +311,10 @@ struct ArchivedChatsSettings: View {
             }
 
             archivedListSection
+        }
+        .onChange(of: ArchivedChatSources(nativeEntries: nativeEntries, local: store.archivedLocalChats),
+                  initial: true) { _, sources in
+            allItems = sources.sortedItems()
         }
         .task {
             await refreshArchived()
@@ -313,14 +401,11 @@ struct ArchivedChatsSettings: View {
             if items.isEmpty {
                 emptyState
             } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                        if index > 0 {
-                            Rectangle()
-                                .fill(DS.Color.borderSubtle)
-                                .frame(height: 0.5)
-                        }
-                        archivedRow(item)
+                ArchivedChatRows(items: items) { item in
+                    ArchivedChatRow(item: item, isBusy: busyItemIDs.contains(item.id)) {
+                        previewItem = item
+                    } restore: {
+                        Task { _ = await unarchive(item) }
                     }
                 }
                 .padding(.horizontal, DS.Space.xl)
@@ -357,59 +442,6 @@ struct ArchivedChatsSettings: View {
         .padding(DS.Space.xl)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.md, style: .continuous))
-    }
-
-    private func archivedRow(_ item: ArchivedChatItem) -> some View {
-        let isBusy = busyItemIDs.contains(item.id)
-        let metadataText = rowSubtitle(for: item)
-
-        return HStack(spacing: DS.Space.md) {
-            AgentBadge(agent: item.agent, style: .mark)
-
-            VStack(alignment: .leading, spacing: DS.Space.xxs) {
-                Text(item.title)
-                    .font(DS.Typography.controlMedium)
-                    .foregroundStyle(DS.Color.contentPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Text(metadataText)
-                    .font(DS.Typography.caption.monospacedDigit())
-                    .foregroundStyle(DS.Color.contentSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-
-            Spacer(minLength: DS.Space.md)
-
-            HStack(spacing: DS.Space.sm) {
-                ActionButton("查看", variant: .secondary) {
-                    previewItem = item
-                }
-                .disabled(isBusy)
-                .fixedSize()
-
-                ActionButton(isBusy ? "恢复中…" : "取消归档", variant: .secondary) {
-                    Task { _ = await unarchive(item) }
-                }
-                .disabled(isBusy)
-                .fixedSize()
-            }
-        }
-        .padding(.vertical, DS.Space.md)
-    }
-
-    private func rowSubtitle(for item: ArchivedChatItem) -> String {
-        var parts: [String] = [item.agent.rawValue, item.archiveKindLabel]
-        if let project = item.projectName, !project.isEmpty {
-            parts.append(project)
-        } else if let cwd = item.cwd, !cwd.isEmpty {
-            parts.append(ArchivedDateParser.displayHomeRelativePath(cwd))
-        }
-        if let date = item.displayDate {
-            parts.append(date.formatted(date: .abbreviated, time: .shortened))
-        }
-        return parts.joined(separator: " · ")
     }
 
     private func inlineBanner<Trailing: View>(
