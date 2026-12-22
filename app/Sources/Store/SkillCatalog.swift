@@ -11,6 +11,20 @@ enum SlashKeyAction: Sendable {
 enum SkillCatalog {
     @MainActor private static var directoryCache: [String: [SlashCommandItem]] = [:]
 
+    private static let codexEphemeralCommands: Set<String> = [
+        "status", "mcp", "skills", "plan", "compact", "rename", "logout"
+    ]
+    private static let agyEphemeralCommands: Set<String> = [
+        "usage", "compact"
+    ]
+    private static let grokEphemeralCommands: Set<String> = [
+        "context", "session-info", "always-approve", "memory", "flush", "compact", "feedback"
+    ]
+    private static let piEphemeralCommands: Set<String> = [
+        "session", "compact", "autocompact", "export", "name",
+        "steering", "follow-up", "changelog", "mcp"
+    ]
+
     /// Extracts the active `/query` token when the draft begins with `/` and has no whitespace yet.
     static func activeSlashQuery(in draft: String) -> String? {
         guard draft.hasPrefix("/") else { return nil }
@@ -19,6 +33,34 @@ enum SkillCatalog {
             return nil
         }
         return String(rest)
+    }
+
+    /// Extracts the leading `/command` token (without `/`, lowercased) from a submitted message.
+    static func leadingSlashCommandName(in text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("/") else { return nil }
+        let rest = trimmed.dropFirst()
+        guard let first = rest.first, !first.isWhitespace, !first.isNewline else {
+            return nil
+        }
+        let token = rest.prefix { !$0.isWhitespace && !$0.isNewline }
+        return token.isEmpty ? nil : String(token).lowercased()
+    }
+
+    /// Returns true for built-in CLI inspection/control slash commands that CLIs execute
+    /// transiently without persisting a turn in session history replay.
+    static func isEphemeralSlashCommand(_ text: String, for agent: Agent) -> Bool {
+        guard let command = leadingSlashCommandName(in: text) else { return false }
+        switch agent {
+        case .codex:
+            return codexEphemeralCommands.contains(command)
+        case .agy:
+            return agyEphemeralCommands.contains(command)
+        case .grok:
+            return grokEphemeralCommands.contains(command)
+        case .pi:
+            return piEphemeralCommands.contains(command)
+        }
     }
 
     @MainActor static func mergedSkills(

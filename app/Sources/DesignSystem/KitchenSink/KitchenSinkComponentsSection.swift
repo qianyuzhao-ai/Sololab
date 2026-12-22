@@ -141,7 +141,7 @@ struct KitchenSinkComponentsSection: View {
 
                     verticalHairline
 
-                    componentCell("SidebarRow · 对话会话行（选中 / 待审批 / 运行中）") {
+                    componentCell("SidebarRow · 对话会话行（选中 / 待审批 / 未读）") {
                         VStack(alignment: .leading, spacing: DS.Space.xxs) {
                             SidebarRow(
                                 "优化流式消息渲染与局部重排",
@@ -152,12 +152,25 @@ struct KitchenSinkComponentsSection: View {
                             SidebarRow(
                                 "检查启动流程并运行单元测试",
                                 selected: false,
+                                emphasized: true,
                                 action: {},
                                 leading: { AgentBadge(agent: .agy, isRunning: false) },
                                 trailing: {
                                     Image(systemName: "hand.raised.fill")
                                         .font(DS.Typography.caption)
                                         .foregroundStyle(DS.Color.statusWarning)
+                                }
+                            )
+                            SidebarRow(
+                                "整理系统通知与未读红点状态",
+                                selected: false,
+                                emphasized: true,
+                                action: {},
+                                leading: { AgentBadge(agent: .grok, isRunning: false) },
+                                trailing: {
+                                    Circle()
+                                        .fill(DS.Color.accent)
+                                        .frame(width: DS.Size.agentDot, height: DS.Size.agentDot)
                                 }
                             )
                         }

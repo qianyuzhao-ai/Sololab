@@ -413,36 +413,90 @@ impl Engine {
 
 // Replay is a complete transcript. Preserve local-only details on matching turns
 // and append only new CLI turns. Never truncate the cache on an incomplete replay.
+// Local slash-command turns that CLIs execute transiently without persisting to
+// session/load replay (e.g. /status, /usage, /mcp) are skipped during matching
+// when they contain no tool/plan/decision work.
 #[uniffi::export]
 pub fn reconcile_history(
     local: Vec<Output>,
     remote: Vec<Output>,
 ) -> Result<Vec<Output>, HistoryError> {
-    fn prompts(blocks: &[Output]) -> Vec<(usize, &str)> {
-        blocks
+    struct TurnSpan<'a> {
+        start: usize,
+        end: usize,
+        text: &'a str,
+        ephemeral_slash: bool,
+    }
+
+    fn is_slash_command(text: &str) -> bool {
+        text.strip_prefix('/')
+            .and_then(|rest| rest.chars().next())
+            .is_some_and(|ch| !ch.is_whitespace())
+    }
+
+    fn collect_turns(blocks: &[Output]) -> Vec<TurnSpan<'_>> {
+        let positions: Vec<(usize, &str, bool)> = blocks
             .iter()
             .enumerate()
             .filter_map(|(i, b)| match b {
-                Output::Prompt { text, .. } => Some((i, text.trim())),
+                Output::Prompt {
+                    text,
+                    files,
+                    local_paths,
+                } => Some((i, text.trim(), files.is_empty() && local_paths.is_empty())),
                 _ => None,
+            })
+            .collect();
+        positions
+            .iter()
+            .enumerate()
+            .map(|(idx, &(start, text, no_files))| {
+                let end = positions.get(idx + 1).map_or(blocks.len(), |v| v.0);
+                let has_agent_work = blocks[start + 1..end].iter().any(|b| {
+                    matches!(
+                        b,
+                        Output::Tool { .. }
+                            | Output::Plan { .. }
+                            | Output::QuestionSummary { .. }
+                            | Output::DecisionRecord { .. }
+                            | Output::Media { .. }
+                    )
+                });
+                TurnSpan {
+                    start,
+                    end,
+                    text,
+                    ephemeral_slash: no_files && is_slash_command(text) && !has_agent_work,
+                }
             })
             .collect()
     }
-    let old = prompts(&local);
-    let new = prompts(&remote);
-    if new.len() < old.len() || old.iter().zip(&new).any(|(a, b)| a.1 != b.1) {
-        return Err(failure("CLI 回放与本地记录不一致，已保留本地记录。"));
-    }
+
+    let old = collect_turns(&local);
+    let new = collect_turns(&remote);
     if old.is_empty() {
         return Ok(remote);
     }
+
+    let mut matched_old: Vec<Option<usize>> = vec![None; new.len()];
+    let mut ni = 0;
+    for (oi, old_turn) in old.iter().enumerate() {
+        if ni < new.len() && old_turn.text == new[ni].text {
+            matched_old[ni] = Some(oi);
+            ni += 1;
+        } else if old_turn.ephemeral_slash {
+            continue;
+        } else {
+            return Err(failure("CLI 回放与本地记录不一致，已保留本地记录。"));
+        }
+    }
+
     let mut result = Vec::new();
-    for (i, (start, _)) in new.iter().enumerate() {
-        let end = new.get(i + 1).map_or(remote.len(), |v| v.0);
-        let incoming = &remote[*start..end];
-        if let Some((from, _)) = old.get(i) {
-            let until = old.get(i + 1).map_or(local.len(), |v| v.0);
-            let saved = &local[*from..until];
+    for (i, new_turn) in new.iter().enumerate() {
+        let incoming = &remote[new_turn.start..new_turn.end];
+        if let Some(oi) = matched_old[i] {
+            let old_turn = &old[oi];
+            let saved = &local[old_turn.start..old_turn.end];
             let text = |blocks: &[Output]| {
                 blocks
                     .iter()
@@ -533,6 +587,57 @@ mod tests {
         let local = vec![prompt("a"), reply("yes")];
         assert!(reconcile_history(local.clone(), vec![]).is_err());
         assert!(reconcile_history(local, vec![prompt("b")]).is_err());
+    }
+
+    #[test]
+    fn skips_unpersisted_ephemeral_slash_commands_and_recovers_history() {
+        let note = Output::Note {
+            text: "CLI 回放与本地记录不一致，已保留本地记录。".into(),
+        };
+        let local = vec![
+            prompt("a"),
+            reply("yes"),
+            prompt("/status 他是可以查询的啊"),
+            reply("Model: gpt-6.3-astra"),
+            note.clone(),
+        ];
+        let remote = vec![prompt("a"), reply("yes")];
+        let merged = reconcile_history(local.clone(), remote.clone()).unwrap();
+        assert_eq!(merged, remote);
+
+        // Also works when new remote turns exist after the unpersisted slash command.
+        let remote_with_new = vec![prompt("a"), reply("yes"), prompt("next"), reply("ok")];
+        let merged_new = reconcile_history(local, remote_with_new.clone()).unwrap();
+        assert_eq!(merged_new, remote_with_new);
+
+        // Persisted slash skills present in remote are preserved verbatim.
+        let skill_local = vec![prompt("/grill-me plan"), reply("sure")];
+        assert_eq!(
+            reconcile_history(skill_local.clone(), skill_local.clone()).unwrap(),
+            skill_local
+        );
+
+        // A slash turn with real tool work must still fail on truncated replay.
+        let tool_slash_local = vec![
+            prompt("a"),
+            reply("yes"),
+            prompt("/emil-animate fix"),
+            Output::Tool {
+                id: "t1".into(),
+                kind: crate::ToolKind::Edit,
+                title: "edit".into(),
+                status: crate::ToolStatus::Completed,
+                locations: vec![],
+                diffs: vec![],
+                terminal_output: None,
+                media: vec![],
+                raw_input_json: None,
+                raw_output_json: None,
+                detail: String::new(),
+            },
+            reply("done"),
+        ];
+        assert!(reconcile_history(tool_slash_local, remote).is_err());
     }
 
     #[test]

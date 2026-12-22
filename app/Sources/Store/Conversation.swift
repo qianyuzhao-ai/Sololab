@@ -427,6 +427,13 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable, Codable {
     }
 }
 
+struct EphemeralCommandOutput: Equatable, Sendable {
+    var command: String
+    var text: String
+    var isRunning: Bool
+    var isError: Bool = false
+}
+
 struct QueuedPrompt: Identifiable, Equatable, Sendable {
     let id: UUID
     var text: String
@@ -482,9 +489,39 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
     var isExternallyLocked = false
     var contextUsage: ContextUsage?
     var availableCommands: [SlashCommandItem] = []
+    var commandOutput: EphemeralCommandOutput?
     var lastDiagnostic: String?
     var usage: [TurnUsage] = []
     var streamRevision: UInt64 = 0
+    var hasUnreadReply = false
+
+    var latestReplyPreview: String? {
+        for block in blocks.reversed() {
+            switch block {
+            case .prose(let text):
+                let cleaned = text
+                    .replacingOccurrences(of: "\r", with: " ")
+                    .replacingOccurrences(of: "\n", with: " ")
+                    .split(whereSeparator: \.isWhitespace)
+                    .joined(separator: " ")
+                if !cleaned.isEmpty {
+                    return cleaned.count > 120 ? String(cleaned.prefix(120)) + "…" : cleaned
+                }
+            case .code(_, let source):
+                let cleaned = source
+                    .split(whereSeparator: \.isWhitespace)
+                    .joined(separator: " ")
+                if !cleaned.isEmpty {
+                    return cleaned.count > 120 ? String(cleaned.prefix(120)) + "…" : cleaned
+                }
+            case .prompt:
+                return nil
+            default:
+                continue
+            }
+        }
+        return nil
+    }
 
     var contextUsagePercent: Int? {
         guard let ctx = contextUsage, ctx.size > 0 else { return nil }

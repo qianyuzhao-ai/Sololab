@@ -5,6 +5,7 @@ import SwiftUI
     private let settings: AppSettings
     private let store: WorkbenchStore
     private let engine: RustCoreEngineClient
+    private let notifications: NotificationCoordinator
     private let quota: QuotaController
     @State private var settingsSection = SettingsSection.general
 
@@ -23,13 +24,28 @@ import SwiftUI
         databaseURL = dbURL
         settings = appSettings
         store = workspace
-        engine = RustCoreEngineClient(
+        let engineClient = RustCoreEngineClient(
             store: workspace,
             endpoints: Dictionary(uniqueKeysWithValues: Agent.allCases.map {
                 ($0, appSettings.executableURL(for: $0))
             })
         )
-        quota = QuotaController(store: workspace, engine: engine)
+        let notificationCoordinator = NotificationCoordinator(
+            store: workspace,
+            settings: appSettings
+        )
+        engineClient.onReplyCompleted = { [weak notificationCoordinator] chat, succeeded in
+            notificationCoordinator?.handleReplyCompleted(for: chat, succeeded: succeeded)
+        }
+        engineClient.onActionRequired = { [weak notificationCoordinator] chat, decision in
+            notificationCoordinator?.handleActionRequired(for: chat, decision: decision)
+        }
+        engineClient.onDecisionResolved = { [weak notificationCoordinator] chat, token in
+            notificationCoordinator?.handleDecisionResolved(for: chat, token: token)
+        }
+        engine = engineClient
+        notifications = notificationCoordinator
+        quota = QuotaController(store: workspace, engine: engineClient)
         // SwiftPM launches a bare executable without the app bundle's activation policy.
         if Bundle.main.bundleIdentifier == nil {
             NSApplication.shared.setActivationPolicy(.regular)
@@ -38,7 +54,7 @@ import SwiftUI
 
     var body: some Scene {
         Window("Sololab", id: "workbench") {
-            Workbench(store: store, engine: engine, settings: settings)
+            Workbench(store: store, engine: engine, settings: settings, notifications: notifications)
                 .modifier(QuotaMenu(controller: quota, selection: $settingsSection))
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     quota.stop()
@@ -51,7 +67,14 @@ import SwiftUI
         .windowToolbarStyle(.unified)
 
         Settings {
-            SettingsView(settings: settings, store: store, engine: engine, databaseURL: databaseURL, selection: $settingsSection)
+            SettingsView(
+                settings: settings,
+                store: store,
+                engine: engine,
+                notifications: notifications,
+                databaseURL: databaseURL,
+                selection: $settingsSection
+            )
                 .preferredColorScheme(settings.colorScheme)
         }
         .defaultSize(width: 780, height: 560)

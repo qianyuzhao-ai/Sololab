@@ -78,11 +78,17 @@ struct Sidebar: View {
     private func rows(_ items: [WorkbenchStore.SidebarItem], pinned: Bool) -> some View {
         let folders = items.prefix(while: \.id.isFolder)
         let chats = items.dropFirst(folders.count)
+        let chatModels: [Conversation] = chats.compactMap { item in
+            if case .chat(let chat) = item { return chat }
+            return nil
+        }
+        let recentWaitingCount = chatModels.filter(\.waiting).count
+        let recentUnreadCount = chatModels.filter { $0.hasUnreadReply && !$0.waiting && !$0.running }.count
         return VStack(alignment: .leading, spacing: DS.Space.xs) {
             if !folders.isEmpty { projectRows(folders) }
             if !chats.isEmpty {
                 if !pinned {
-                    recentHeader
+                    recentHeader(waitingCount: recentWaitingCount, unreadCount: recentUnreadCount)
                         .padding(.top, folders.isEmpty ? 0 : DS.Space.lg)
                 } else if !folders.isEmpty {
                     sectionDivider.padding(.vertical, DS.Space.xs)
@@ -99,7 +105,7 @@ struct Sidebar: View {
         }
     }
 
-    private var recentHeader: some View {
+    private func recentHeader(waitingCount: Int, unreadCount: Int) -> some View {
         // Search and creation can reveal a group without overwriting the saved preference.
         let visible = recentExpanded || revealRecent
         return SidebarRow("最近", density: .compact, action: {
@@ -114,6 +120,24 @@ struct Sidebar: View {
                 .frame(width: DS.Size.iconLg)
                 .rotationEffect(.degrees(visible ? 90 : 0))
                 .accessibilityHidden(true)
+        }, trailing: {
+            if !visible && (waitingCount > 0 || unreadCount > 0) {
+                HStack(spacing: DS.Space.xs) {
+                    if waitingCount > 0 {
+                        Image(systemName: "hand.raised.fill")
+                            .font(DS.Typography.caption)
+                            .foregroundStyle(DS.Color.statusWarning)
+                            .help("\(waitingCount) 项等待审批")
+                    }
+                    if unreadCount > 0 {
+                        Circle()
+                            .fill(DS.Color.accent)
+                            .frame(width: DS.Size.agentDot, height: DS.Size.agentDot)
+                            .help("\(unreadCount) 条未读回复")
+                            .accessibilityLabel("\(unreadCount) 条未读回复")
+                    }
+                }
+            }
         })
         .accessibilityLabel(visible ? "折叠最近聊天" : "展开最近聊天")
     }
@@ -211,6 +235,10 @@ private struct ProjectFolderGroup: View {
         sessions.filter(\.waiting).count
     }
 
+    private var unreadCount: Int {
+        sessions.filter { $0.hasUnreadReply && !$0.waiting && !$0.running }.count
+    }
+
     private var containerBackground: Color {
         if isExpanded || isCurrentProject {
             return project.folderTint.backgroundWash
@@ -269,12 +297,21 @@ private struct ProjectFolderGroup: View {
                     .frame(width: DS.Size.iconLg)
             },
             trailing: {
-                HStack(spacing: DS.Space.xxs) {
-                    if !isExpanded && waitingCount > 0 && !headerHovered {
-                        Image(systemName: "hand.raised.fill")
-                            .font(DS.Typography.caption)
-                            .foregroundStyle(DS.Color.statusWarning)
-                            .help("\(waitingCount) 项等待审批")
+                HStack(spacing: DS.Space.xs) {
+                    if !isExpanded && !headerHovered {
+                        if waitingCount > 0 {
+                            Image(systemName: "hand.raised.fill")
+                                .font(DS.Typography.caption)
+                                .foregroundStyle(DS.Color.statusWarning)
+                                .help("\(waitingCount) 项等待审批")
+                        }
+                        if unreadCount > 0 {
+                            Circle()
+                                .fill(DS.Color.accent)
+                                .frame(width: DS.Size.agentDot, height: DS.Size.agentDot)
+                                .help("\(unreadCount) 条未读回复")
+                                .accessibilityLabel("\(unreadCount) 条未读回复")
+                        }
                     }
 
                     if !project.directoryMissing && headerHovered {
@@ -355,11 +392,16 @@ private struct SidebarChatTabRow: View {
     }
 
     private var tooltipText: String {
+        let statusSuffix: String = {
+            if chat.waiting { return " · 等待操作" }
+            if chat.hasUnreadReply { return " · 未读" }
+            return ""
+        }()
         if let project = chat.project {
-            return "\(chat.agent.rawValue) (\(chat.model)) · \(project) · \(chat.title)"
+            return "\(chat.agent.rawValue) (\(chat.model)) · \(project) · \(chat.title)\(statusSuffix)"
         }
         let directory = chat.native?.cwd ?? "无项目分组"
-        return "\(chat.agent.rawValue) (\(chat.model)) · \(directory) · \(chat.title)"
+        return "\(chat.agent.rawValue) (\(chat.model)) · \(directory) · \(chat.title)\(statusSuffix)"
     }
 
     var body: some View {
@@ -367,6 +409,7 @@ private struct SidebarChatTabRow: View {
             SidebarRow(
                 chat.title,
                 selected: isSelected,
+                emphasized: chat.hasUnreadReply || chat.waiting,
                 density: .regular,
                 selectionAppearance: .elevatedCard,
                 fadesOverflow: true,
@@ -424,6 +467,12 @@ private struct SidebarChatTabRow: View {
         } else if chat.running {
             ProgressView()
                 .controlSize(.mini)
+        } else if chat.hasUnreadReply {
+            Circle()
+                .fill(DS.Color.accent)
+                .frame(width: DS.Size.agentDot, height: DS.Size.agentDot)
+                .help("回复已完成，未读")
+                .accessibilityLabel("有未读回复")
         }
     }
 }

@@ -5,6 +5,9 @@ import SololabCore
 @MainActor final class RustCoreEngineClient: CoreEngineClient {
     private let clients: [Agent: AgentConnection]
     var configuredAgents: [Agent] { Agent.allCases.filter { clients[$0] != nil } }
+    var onReplyCompleted: ((Conversation, Bool) -> Void)?
+    var onActionRequired: ((Conversation, PendingDecision) -> Void)?
+    var onDecisionResolved: ((Conversation, UInt64) -> Void)?
     private var starting = false
     private weak var store: WorkbenchStore?
 
@@ -21,10 +24,22 @@ import SololabCore
         var connections: [Agent: AgentConnection] = [:]
         for (agent, url) in endpoints {
             guard let provider = agent.provider else { continue }
-            connections[agent] = AgentConnection(store: store, agent: agent,
+            let connection = AgentConnection(store: store, agent: agent,
                 core: Engine(executable: url?.path, provider: provider))
+            connections[agent] = connection
         }
         clients = connections
+        for connection in connections.values {
+            connection.onReplyCompleted = { [weak self] chat, succeeded in
+                self?.onReplyCompleted?(chat, succeeded)
+            }
+            connection.onActionRequired = { [weak self] chat, decision in
+                self?.onActionRequired?(chat, decision)
+            }
+            connection.onDecisionResolved = { [weak self] chat, token in
+                self?.onDecisionResolved?(chat, token)
+            }
+        }
         store.onRemoveChat = { [weak self] id in
             self?.clients.values.forEach { $0.close(id) }
         }
@@ -144,6 +159,9 @@ import SololabCore
     private var closed = false
     private var decisions: [UUID: UInt64] = [:]
     private var stoppedByUser: Set<UUID> = []
+    var onReplyCompleted: ((Conversation, Bool) -> Void)?
+    var onActionRequired: ((Conversation, PendingDecision) -> Void)?
+    var onDecisionResolved: ((Conversation, UInt64) -> Void)?
 
     init(store: WorkbenchStore, agent: Agent, core: Engine) {
         self.store = store
@@ -296,20 +314,28 @@ import SololabCore
             return false
         }
         var start = chat.blocks.count
+        var isEphemeral = files.isEmpty && SkillCatalog.isEphemeralSlashCommand(trimmed, for: agent)
         let names = files.map { URL(fileURLWithPath: $0).lastPathComponent }
         let prompt = Block.prompt(trimmed, names, localPaths: files)
         let suggestedTitle = String((trimmed.isEmpty ? names.first ?? "新聊天" : trimmed).prefix(32))
         chat.origin = .active
         chat.syncedAt = nil
         if let native = chat.native { versions[native.sessionId] = nil }
-        chat.pendingInput = (trimmed, files)
-        chat.blocks.append(prompt)
+        if isEphemeral {
+            chat.pendingInput = nil
+            chat.commandOutput = EphemeralCommandOutput(command: trimmed, text: "", isRunning: true, isError: false)
+        } else {
+            chat.commandOutput = nil
+            chat.pendingInput = (trimmed, files)
+            chat.blocks.append(prompt)
+        }
         if clearsDraft {
             chat.draft = ""
             chat.files = []
         }
         chat.running = true
         chat.lastDiagnostic = nil
+        store?.markChatRead(chat)
         chat.bumpRevision()
         store?.persist(chat)
         observers[id] = Task { [weak self, weak chat] in
@@ -351,45 +377,105 @@ import SololabCore
                     if let remoteTitle = view.sessionTitle, !remoteTitle.isEmpty {
                         let followsRemote = chat.title == "新聊天"
                             || chat.title == chat.sourceTitle
-                            || chat.title == suggestedTitle
+                            || (!isEphemeral && chat.title == suggestedTitle)
                         chat.sourceTitle = remoteTitle
                         if followsRemote {
                             chat.title = remoteTitle
                         }
                     }
-                    // The terminal snapshot is consumed once. Replay and streaming updates never add turns.
-                    if !view.running, var usage = view.turnUsage {
-                        usage.model = usage.model ?? submittedModel
-                        chat.usage.append(usage)
+
+                    let requiresTranscript = view.decision != nil || view.blocks.contains { output in
+                        switch output {
+                        case .tool, .plan, .questionSummary, .media, .decisionRecord:
+                            return true
+                        case .prompt, .thought, .code, .text, .note:
+                            return false
+                        }
                     }
+                    if isEphemeral && requiresTranscript {
+                        isEphemeral = false
+                        chat.commandOutput = nil
+                    }
+
                     var blocks = view.blocks.map(Block.init)
                     if view.sessionInUse { chat.isExternallyLocked = true }
-                    if view.running || view.submitted {
-                        blocks.insert(prompt, at: 0)
+                    if isEphemeral {
+                        let rendered = Self.renderEphemeralOutput(view.blocks)
+                        let endedWithNote: Bool = {
+                            if case .note = blocks.last { return true }
+                            return false
+                        }()
+                        if view.sessionInUse {
+                            chat.commandOutput = nil
+                            chat.restoreInputToDraft(text: rawDraft, files: files)
+                        } else if !view.running && !view.submitted {
+                            chat.restoreInputToDraft(text: rawDraft, files: files)
+                            chat.commandOutput = EphemeralCommandOutput(
+                                command: trimmed,
+                                text: rendered.isEmpty ? "命令未能执行。" : rendered,
+                                isRunning: false,
+                                isError: true
+                            )
+                        } else {
+                            let body = (!view.running && rendered.isEmpty) ? "命令已执行。" : rendered
+                            chat.commandOutput = EphemeralCommandOutput(
+                                command: trimmed,
+                                text: body,
+                                isRunning: view.running,
+                                isError: !view.running && endedWithNote
+                            )
+                        }
+                        chat.running = view.running
+                        chat.bumpRevision()
+                        if changed || !view.running || Date().timeIntervalSince(checkpoint) >= 1 {
+                            store?.persist(chat)
+                            checkpoint = Date()
+                        }
                     } else {
-                        // A failed preflight must preserve both the original input and any new edits.
-                        chat.restoreInputToDraft(text: rawDraft, files: files)
-                    }
-                    if view.submitted && chat.title == "新聊天" { chat.title = suggestedTitle }
-                    decisions[id] = view.decision?.token
-                    if let decision = view.decision {
-                        blocks.append(.pendingDecision(PendingDecision(
-                            token: decision.token,
-                            category: decision.category,
-                            title: decision.title,
-                            toolKind: decision.toolKind,
-                            detail: decision.detail,
-                            diffs: decision.diffs,
-                            options: decision.options
-                        )))
-                    }
-                    chat.blocks.replaceSubrange(start..., with: blocks)
-                    chat.running = view.running
-                    chat.bumpRevision()
-                    if let completedAt = view.replyCompletedAt { chat.lastReplyAt = completedAt }
-                    if changed || !view.running || Date().timeIntervalSince(checkpoint) >= 1 {
-                        store?.persist(chat)
-                        checkpoint = Date()
+                        // The terminal snapshot is consumed once. Replay and streaming updates never add turns.
+                        if !view.running, var usage = view.turnUsage {
+                            usage.model = usage.model ?? submittedModel
+                            chat.usage.append(usage)
+                        }
+                        if view.running || view.submitted {
+                            blocks.insert(prompt, at: 0)
+                        } else {
+                            // A failed preflight must preserve both the original input and any new edits.
+                            chat.restoreInputToDraft(text: rawDraft, files: files)
+                        }
+                        if view.submitted && chat.title == "新聊天" { chat.title = suggestedTitle }
+                        let previousDecisionToken = decisions[id]
+                        decisions[id] = view.decision?.token
+                        var newlyArrivedDecision: PendingDecision?
+                        if let decision = view.decision {
+                            let pending = PendingDecision(
+                                token: decision.token,
+                                category: decision.category,
+                                title: decision.title,
+                                toolKind: decision.toolKind,
+                                detail: decision.detail,
+                                diffs: decision.diffs,
+                                options: decision.options
+                            )
+                            blocks.append(.pendingDecision(pending))
+                            if previousDecisionToken != decision.token {
+                                newlyArrivedDecision = pending
+                            }
+                        }
+                        chat.blocks.replaceSubrange(start..., with: blocks)
+                        chat.running = view.running
+                        chat.bumpRevision()
+                        if let completedAt = view.replyCompletedAt { chat.lastReplyAt = completedAt }
+                        if changed || !view.running || Date().timeIntervalSince(checkpoint) >= 1 {
+                            store?.persist(chat)
+                            checkpoint = Date()
+                        }
+                        if let previousDecisionToken, previousDecisionToken != view.decision?.token {
+                            onDecisionResolved?(chat, previousDecisionToken)
+                        }
+                        if let newlyArrivedDecision {
+                            onActionRequired?(chat, newlyArrivedDecision)
+                        }
                     }
                     if !view.running {
                         observers[id] = nil
@@ -404,10 +490,13 @@ import SololabCore
                             && view.diagnostic == nil
                             && !endedWithNote
 
+                        var continuedToNextTurn = false
                         if let interjection = chat.pendingInterjection {
                             chat.pendingInterjection = nil
                             if !closed && !chat.isExternallyLocked && !view.sessionInUse {
-                                if !submit(text: interjection.text, rawDraft: interjection.text, files: interjection.files, in: chat, clearsDraft: false) {
+                                if submit(text: interjection.text, rawDraft: interjection.text, files: interjection.files, in: chat, clearsDraft: false) {
+                                    continuedToNextTurn = true
+                                } else {
                                     chat.queuedPrompts.insert(interjection, at: 0)
                                 }
                             } else {
@@ -415,9 +504,14 @@ import SololabCore
                             }
                         } else if !wasStoppedByUser && completedNormally && !closed && !chat.queuedPrompts.isEmpty {
                             let next = chat.queuedPrompts.removeFirst()
-                            if !submit(text: next.text, rawDraft: next.text, files: next.files, in: chat, clearsDraft: false) {
+                            if submit(text: next.text, rawDraft: next.text, files: next.files, in: chat, clearsDraft: false) {
+                                continuedToNextTurn = true
+                            } else {
                                 chat.queuedPrompts.insert(next, at: 0)
                             }
+                        }
+                        if !isEphemeral && !continuedToNextTurn && !wasStoppedByUser && !closed && view.submitted {
+                            onReplyCompleted?(chat, completedNormally)
                         }
                         return
                     }
@@ -426,6 +520,28 @@ import SololabCore
             }
         }
         return true
+    }
+
+    private static func renderEphemeralOutput(_ outputs: [SololabCore.Output]) -> String {
+        var parts: [String] = []
+        for output in outputs {
+            switch output {
+            case let .text(text):
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { parts.append(trimmed) }
+            case let .code(language, source):
+                let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    parts.append("```\(language)\n\(trimmed)\n```")
+                }
+            case let .note(text):
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { parts.append(trimmed) }
+            default:
+                break
+            }
+        }
+        return parts.joined(separator: "\n\n")
     }
 
     func stop(_ chat: Conversation) {
@@ -442,6 +558,8 @@ import SololabCore
 
     func answer(_ choice: String, in chat: Conversation) {
         guard let token = decisions[chat.id] else { return }
+        store?.markChatRead(chat)
+        onDecisionResolved?(chat, token)
         core.answer(id: chat.id.uuidString, token: token, choice: choice)
     }
 

@@ -39,6 +39,7 @@ struct SettingsView: View {
     @Bindable var settings: AppSettings
     @Bindable var store: WorkbenchStore
     let engine: RustCoreEngineClient
+    let notifications: NotificationCoordinator
     let databaseURL: URL
     @Binding var selection: SettingsSection
     @State private var probeTick = 0
@@ -109,6 +110,14 @@ struct SettingsView: View {
         .sheet(isPresented: $showingDesignLab) {
             DesignLab()
                 .environment(settings)
+        }
+        .task {
+            await notifications.refreshAuthorizationState()
+        }
+        .onChange(of: settings.notificationsEnabled) { _, enabled in
+            if enabled {
+                Task { await notifications.requestAuthorizationIfNeeded() }
+            }
         }
     }
 
@@ -216,6 +225,76 @@ struct SettingsView: View {
                         .labelsHidden()
                 }
             }
+
+            settingsGroup("通知") {
+                SettingRow("桌面通知", subtitle: notificationStatusSubtitle) {
+                    Toggle("", isOn: $settings.notificationsEnabled)
+                        .labelsHidden()
+                }
+
+                if settings.notificationsEnabled {
+                    rowDivider
+
+                    SettingRow("对话完成时通知", subtitle: "Agent 回复完成后发送系统通知提醒") {
+                        Toggle("", isOn: $settings.notifyOnReplyComplete)
+                            .labelsHidden()
+                    }
+
+                    rowDivider
+
+                    SettingRow("需要操作时通知", subtitle: "遇到权限确认或扩展询问时发送系统通知提醒") {
+                        Toggle("", isOn: $settings.notifyOnActionRequired)
+                            .labelsHidden()
+                    }
+
+                    rowDivider
+
+                    SettingRow("仅后台或非当前会话时通知", subtitle: "正在前台查看该会话时不弹出横幅，避免打扰") {
+                        Toggle("", isOn: $settings.notifyOnlyWhenInactive)
+                            .labelsHidden()
+                    }
+
+                    rowDivider
+
+                    SettingRow("通知提示音", subtitle: "发送桌面通知时播放系统提示音") {
+                        Toggle("", isOn: $settings.notificationSoundEnabled)
+                            .labelsHidden()
+                    }
+
+                    rowDivider
+
+                    SettingRow(
+                        "通知权限与测试",
+                        subtitle: notifications.lastTestResult ?? "当前系统权限：\(notifications.authorizationState.statusLabel)"
+                    ) {
+                        HStack(spacing: DS.Space.sm) {
+                            if notifications.authorizationState == .denied {
+                                ActionButton("系统设置", variant: .secondary) {
+                                    notifications.openSystemNotificationSettings()
+                                }
+                                .fixedSize()
+                            }
+                            ActionButton("发送测试", variant: .secondary) {
+                                Task { await notifications.sendTestNotification() }
+                            }
+                            .fixedSize()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var notificationStatusSubtitle: String {
+        switch notifications.authorizationState {
+        case .authorized:
+            "在对话完成或需要你确认操作时推送 macOS 桌面通知"
+        case .notDetermined:
+            "开启后将向 macOS 请求桌面通知权限"
+        case .denied:
+            "macOS 通知权限已关闭，请点击下方「系统设置」重新允许"
+        case .unavailable:
+            "当前为命令行调试进程，打包为 .app 启动后可推送系统通知"
         }
     }
 

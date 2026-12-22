@@ -108,6 +108,22 @@ enum SidebarNativeMenus {
             store.togglePin(chat)
         })
 
+        if chat.hasUnreadReply {
+            menu.addItem(ActionMenuItem(
+                title: "标为已读",
+                systemImage: "checkmark.circle"
+            ) {
+                store.markChatRead(chat)
+            })
+        } else if !chat.blocks.isEmpty && !chat.running && store.current.id != chat.id {
+            menu.addItem(ActionMenuItem(
+                title: "标为未读",
+                systemImage: "circle.fill"
+            ) {
+                store.markChatUnread(chat)
+            })
+        }
+
         menu.addItem(ActionMenuItem(
             title: "重命名",
             systemImage: "character.cursor.ibeam"

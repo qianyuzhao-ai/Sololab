@@ -133,6 +133,111 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("unexpected").path))
     }
 
+    @Test func ephemeralStatusCommandStaysOutOfTranscriptAndDoesNotBreakSubsequentTurns() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = root.appendingPathComponent("codex-acp")
+        let script = #"""
+        #!/bin/sh
+        cd "$(dirname "$0")"
+        while IFS= read -r line; do
+            id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+            case "$line" in
+            *initialize*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}}}}' ;;
+            *session/list*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessions":[{"sessionId":"cx","cwd":"'"$PWD"'","updatedAt":"1"}]}}' ;;
+            *session/new*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessionId":"cx","models":{"currentModelId":"gpt-test"}}}' ;;
+            *session/load*)
+                if test -f turn1; then
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"hello"}}}}'
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}}}}'
+                fi
+                if test -f turn2; then
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"next question"}}}}'
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"next reply"}}}}'
+                fi
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessionId":"cx"}}' ;;
+            *session/prompt*'"/status'* )
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"**Model:** gpt-test\n**Context window:** 10% used"}}}}'
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"stopReason":"end_turn"}}' ;;
+            *session/prompt*'"hello"'*)
+                touch turn1
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}}}}'
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"stopReason":"end_turn"}}' ;;
+            *session/prompt*'"next question"'*)
+                touch turn2
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"next reply"}}}}'
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"stopReason":"end_turn"}}' ;;
+            *) exit 1 ;;
+            esac
+        done
+        """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+
+        let db = root.appendingPathComponent("state.db")
+        let store = WorkbenchStore.openWorkspace(at: db, legacy: nil)
+        store.addProject(root)
+        store.newChat(in: root.lastPathComponent, agent: .codex)
+        let engine = RustCoreEngineClient(store: store, endpoints: [.codex: executable])
+        defer { engine.shutdown() }
+
+        let chat = store.current
+        chat.draft = "hello"
+        engine.send(chat)
+        for _ in 0..<400 where chat.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(chat.blocks == [.prompt("hello", []), .prose("hi")])
+        #expect(chat.usage.count == 1)
+
+        // Running /status must display in ephemeral commandOutput, never in chat.blocks or SQLite.
+        chat.draft = "/status 他是可以查询的啊"
+        engine.send(chat)
+        for _ in 0..<400 where chat.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(chat.blocks == [.prompt("hello", []), .prose("hi")])
+        #expect(chat.usage.count == 1)
+        let output = try #require(chat.commandOutput)
+        #expect(output.command == "/status 他是可以查询的啊")
+        #expect(!output.isRunning && !output.isError)
+        #expect(output.text.contains("gpt-test"))
+
+        // Reopening SQLite must not contain /status in blocks or mark chat as interrupted.
+        let restored = WorkbenchStore.openWorkspace(at: db, legacy: nil)
+        let restoredChat = try #require(restored.chats.first { $0.id == chat.id })
+        #expect(restoredChat.blocks == [.prompt("hello", []), .prose("hi")])
+        #expect(restoredChat.origin == .active)
+
+        // Next normal message succeeds without replay mismatch and clears commandOutput.
+        chat.draft = "next question"
+        engine.send(chat)
+        for _ in 0..<400 where chat.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(chat.commandOutput == nil)
+        #expect(chat.blocks == [
+            .prompt("hello", []), .prose("hi"),
+            .prompt("next question", []), .prose("next reply")
+        ])
+        await engine.sync(chat, checkAccess: true)
+        #expect(chat.syncError == nil)
+
+        // Legacy cached session already polluted with /status recovers cleanly on sync.
+        let legacy = Conversation("旧会话", .codex, [
+            .prompt("hello", []), .prose("hi"),
+            .prompt("/status 他是可以查询的啊", []),
+            .prose("Model: gpt-test"),
+            .note("CLI 回放与本地记录不一致，已保留本地记录。")
+        ], project: root.lastPathComponent)
+        legacy.native = NativeSession(sessionId: "cx", cwd: root.path)
+        legacy.syncError = "CLI 回放与本地记录不一致，已保留本地记录。"
+        await engine.sync(legacy, checkAccess: true)
+        #expect(legacy.syncError == nil)
+        #expect(legacy.blocks == [
+            .prompt("hello", []), .prose("hi"),
+            .prompt("next question", []), .prose("next reply")
+        ])
+    }
+
     // Use a disposable external ACP session. Only load the supplied ID.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SOLOLAB_CODEX_TEST_ID"] != nil))
     func liveCodexHistory() async throws {

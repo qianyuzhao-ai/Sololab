@@ -128,6 +128,11 @@ extension Agent {
         static let userAvatarCustomPath = "settings.userAvatarCustomPath.v1"
         static let userMessageColorMode = "settings.userMessageColorMode.v1"
         static let userMessageCustomHex = "settings.userMessageCustomHex.v1"
+        static let notificationsEnabled = "settings.notificationsEnabled.v1"
+        static let notifyOnReplyComplete = "settings.notifyOnReplyComplete.v1"
+        static let notifyOnActionRequired = "settings.notifyOnActionRequired.v1"
+        static let notifyOnlyWhenInactive = "settings.notifyOnlyWhenInactive.v1"
+        static let notificationSoundEnabled = "settings.notificationSoundEnabled.v1"
         static func executable(_ agent: Agent) -> String { "settings.executable.\(agent.rawValue).v1" }
         static func defaultModel(_ agent: Agent) -> String { "settings.defaultModel.\(agent.rawValue).v1" }
     }
@@ -174,6 +179,26 @@ extension Agent {
         didSet { defaults.set(userMessageCustomHex, forKey: Key.userMessageCustomHex) }
     }
 
+    var notificationsEnabled: Bool {
+        didSet { defaults.set(notificationsEnabled, forKey: Key.notificationsEnabled) }
+    }
+
+    var notifyOnReplyComplete: Bool {
+        didSet { defaults.set(notifyOnReplyComplete, forKey: Key.notifyOnReplyComplete) }
+    }
+
+    var notifyOnActionRequired: Bool {
+        didSet { defaults.set(notifyOnActionRequired, forKey: Key.notifyOnActionRequired) }
+    }
+
+    var notifyOnlyWhenInactive: Bool {
+        didSet { defaults.set(notifyOnlyWhenInactive, forKey: Key.notifyOnlyWhenInactive) }
+    }
+
+    var notificationSoundEnabled: Bool {
+        didSet { defaults.set(notificationSoundEnabled, forKey: Key.notificationSoundEnabled) }
+    }
+
     private(set) var customExecutablePaths: [Agent: String]
     private(set) var preferredModelIds: [Agent: String]
 
@@ -195,6 +220,11 @@ extension Agent {
         self.autoFollowOutput = defaults.object(forKey: Key.autoFollowOutput) as? Bool ?? true
         self.sendShortcut = defaults.string(forKey: Key.sendShortcut).flatMap(SendShortcut.init(rawValue:)) ?? .returnKey
         self.autoRefreshHistory = defaults.object(forKey: Key.autoRefreshHistory) as? Bool ?? true
+        self.notificationsEnabled = defaults.object(forKey: Key.notificationsEnabled) as? Bool ?? true
+        self.notifyOnReplyComplete = defaults.object(forKey: Key.notifyOnReplyComplete) as? Bool ?? true
+        self.notifyOnActionRequired = defaults.object(forKey: Key.notifyOnActionRequired) as? Bool ?? true
+        self.notifyOnlyWhenInactive = defaults.object(forKey: Key.notifyOnlyWhenInactive) as? Bool ?? true
+        self.notificationSoundEnabled = defaults.object(forKey: Key.notificationSoundEnabled) as? Bool ?? true
 
         let savedAvatarPath = defaults.string(forKey: Key.userAvatarCustomPath)
         let loadedAvatarImage: NSImage? = {

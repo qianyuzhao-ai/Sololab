@@ -14,6 +14,7 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
 
     let title: String
     let selected: Bool
+    let emphasized: Bool
     let density: Density
     let selectionAppearance: SelectionAppearance
     let fadesOverflow: Bool
@@ -34,6 +35,7 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
     init(
         _ title: String,
         selected: Bool = false,
+        emphasized: Bool = false,
         density: Density = .regular,
         selectionAppearance: SelectionAppearance = .subtle,
         fadesOverflow: Bool = false,
@@ -50,6 +52,7 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
     ) {
         self.title = title
         self.selected = selected
+        self.emphasized = emphasized
         self.density = density
         self.selectionAppearance = selectionAppearance
         self.fadesOverflow = fadesOverflow
@@ -68,6 +71,7 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
     init(
         _ title: String,
         selected: Bool = false,
+        emphasized: Bool = false,
         density: Density = .regular,
         selectionAppearance: SelectionAppearance = .subtle,
         fadesOverflow: Bool = false,
@@ -84,6 +88,7 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
         self.init(
             title,
             selected: selected,
+            emphasized: emphasized,
             density: density,
             selectionAppearance: selectionAppearance,
             fadesOverflow: fadesOverflow,
@@ -115,7 +120,7 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
     private var titleForeground: Color {
         guard isEnabled else { return DS.Color.contentTertiary }
         if selectionAppearance == .elevatedCard {
-            return (selected || hovered) ? DS.Color.contentPrimary : DS.Color.contentSecondary
+            return (selected || hovered || emphasized) ? DS.Color.contentPrimary : DS.Color.contentSecondary
         }
         return DS.Color.contentPrimary
     }
@@ -208,7 +213,7 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(alignment: .leading) {
                     Text(title)
-                        .font(DS.Typography.controlMedium)
+                        .font(emphasized && !selected ? DS.Typography.controlSemibold : DS.Typography.controlMedium)
                         .foregroundStyle(titleForeground)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -227,7 +232,7 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
                 )
         } else {
             Text(title)
-                .font(selectionAppearance == .headerOnly ? DS.Typography.controlMedium : DS.Typography.control)
+                .font(emphasized && !selected ? DS.Typography.controlSemibold : (selectionAppearance == .headerOnly ? DS.Typography.controlMedium : DS.Typography.control))
                 .foregroundStyle(titleForeground)
                 .lineLimit(1)
                 .truncationMode(truncation)

@@ -9,6 +9,9 @@ import SololabCore
     var current: Conversation {
         didSet {
             persist(oldValue)
+            if current.hasUnreadReply {
+                markChatRead(current)
+            }
             do { try database?.selectChat(id: current.id.uuidString) }
             catch { storageError = "无法保存当前会话。\(error)" }
         }
@@ -31,12 +34,16 @@ import SololabCore
     }
     private var hiddenSessions: [Agent: Set<String>] = [:]
     private var database: WorkspaceDb?
+    private let unreadDefaults: UserDefaults?
+    private static let unreadStorageKey = "workspace.unreadChatIDs.v1"
     private(set) var archivedLocalChats: [ArchivedChatRecord] = []
     private(set) var archivingChatIDs: Set<UUID> = []
     var storageError: String?
     var onRemoveChat: ((UUID) -> Void)?
     var onArchiveNative: ((Agent, UUID, NativeSession) async throws -> Void)?
     var onUnarchiveNative: ((Agent, NativeSession) async throws -> Void)?
+    var onChatRead: ((UUID) -> Void)?
+    var onAttentionStateChanged: (() -> Void)?
     private var sidebarOrder: [SidebarItem.ID] = []
     private(set) var expandedProjects: Set<String>
 
@@ -46,16 +53,20 @@ import SololabCore
     var renamingChatID: UUID?
     var renamingChatDraft = ""
 
-    static func openWorkspace(at url: URL, legacy: UserDefaults?) -> WorkbenchStore {
+    static func openWorkspace(
+        at url: URL,
+        legacy: UserDefaults?,
+        unreadDefaults: UserDefaults? = .standard
+    ) -> WorkbenchStore {
         do {
             let database = try WorkspaceDb(
                 path: url.path,
                 legacyProjects: legacy?.data(forKey: "workspace.projects.v1"),
                 legacySidebar: legacy?.data(forKey: "sidebarLayout.v2")
             )
-            return WorkbenchStore(chats: [], database: database)
+            return WorkbenchStore(chats: [], database: database, unreadDefaults: unreadDefaults)
         } catch {
-            let store = WorkbenchStore(chats: [])
+            let store = WorkbenchStore(chats: [], unreadDefaults: unreadDefaults)
             store.storageError = "无法打开工作区。本次更改不会保存。\n\(error)"
             return store
         }
@@ -65,9 +76,11 @@ import SololabCore
         chats: [Conversation],
         projects: [WorkspaceProject]? = nil,
         expandedProjects: Set<String>? = nil,
-        database: WorkspaceDb? = nil
+        database: WorkspaceDb? = nil,
+        unreadDefaults: UserDefaults? = nil
     ) {
         self.database = database
+        self.unreadDefaults = unreadDefaults
         var chats = chats
         if chats.isEmpty, let database {
             do {
@@ -101,7 +114,81 @@ import SololabCore
             self.expandedProjects = []
         }
         restoreSidebarLayout()
+        restoreUnreadStates()
         reloadArchivedLocalChats()
+    }
+
+    var unreadCount: Int {
+        chats.filter(\.hasUnreadReply).count
+    }
+
+    var attentionCount: Int {
+        chats.filter { $0.waiting || $0.hasUnreadReply }.count
+    }
+
+    func markChatUnread(_ chat: Conversation) {
+        guard chats.contains(where: { $0 === chat }) else { return }
+        guard !chat.hasUnreadReply else { return }
+        chat.hasUnreadReply = true
+        persistUnreadStates()
+        onAttentionStateChanged?()
+    }
+
+    func markChatRead(_ chat: Conversation) {
+        guard chat.hasUnreadReply else { return }
+        chat.hasUnreadReply = false
+        persistUnreadStates()
+        onChatRead?(chat.id)
+        onAttentionStateChanged?()
+    }
+
+    func markAllChatsRead() {
+        var changed = false
+        for chat in chats where chat.hasUnreadReply {
+            chat.hasUnreadReply = false
+            onChatRead?(chat.id)
+            changed = true
+        }
+        guard changed else { return }
+        persistUnreadStates()
+        onAttentionStateChanged?()
+    }
+
+    @discardableResult
+    func revealChat(id: UUID) -> Conversation? {
+        guard let chat = chats.first(where: { $0.id == id }) else { return nil }
+        if let project = chat.project, !expandedProjects.contains(project) {
+            expandedProjects.insert(project)
+            saveSidebarLayout()
+        }
+        current = chat
+        markChatRead(chat)
+        return chat
+    }
+
+    private func restoreUnreadStates() {
+        guard let saved = unreadDefaults?.stringArray(forKey: Self.unreadStorageKey), !saved.isEmpty else {
+            return
+        }
+        let savedSet = Set(saved)
+        var restoredAny = false
+        for chat in chats where chat.id != current.id && savedSet.contains(chat.id.uuidString) {
+            chat.hasUnreadReply = true
+            restoredAny = true
+        }
+        if restoredAny || !savedSet.isEmpty {
+            persistUnreadStates()
+        }
+    }
+
+    private func persistUnreadStates() {
+        guard let unreadDefaults else { return }
+        let ids = chats.filter(\.hasUnreadReply).map { $0.id.uuidString }
+        if ids.isEmpty {
+            unreadDefaults.removeObject(forKey: Self.unreadStorageKey)
+        } else {
+            unreadDefaults.set(ids, forKey: Self.unreadStorageKey)
+        }
     }
 
     func reloadArchivedLocalChats() {
@@ -128,7 +215,7 @@ import SololabCore
             draft: chat.draft.isEmpty ? pending?.text ?? "" : chat.draft,
             files: chat.files.isEmpty ? pending?.files ?? [] : chat.files,
             blocks: transcript.compactMap(\.stored),
-            interrupted: chat.running && pending == nil,
+            interrupted: chat.running && pending == nil && chat.commandOutput?.isRunning != true,
             syncedAt: chat.syncedAt,
             sourceTitle: chat.sourceTitle,
             lastReplyAt: chat.lastReplyAt,
@@ -233,9 +320,16 @@ import SololabCore
 
     private func removeChatFromMemory(_ chat: Conversation) {
         guard chats.contains(where: { $0.id == chat.id }) else { return }
+        let hadUnread = chat.hasUnreadReply
+        chat.hasUnreadReply = false
+        onChatRead?(chat.id)
         guard chats.count > 1 else {
             chats = [Conversation("新聊天", chat.agent, project: chat.project)]
             current = chats[0]
+            if hadUnread {
+                persistUnreadStates()
+            }
+            onAttentionStateChanged?()
             return
         }
         let wasCurrent = current.id == chat.id
@@ -244,6 +338,10 @@ import SololabCore
         if wasCurrent {
             current = chats.first { $0.project == project } ?? chats[0]
         }
+        if hadUnread {
+            persistUnreadStates()
+        }
+        onAttentionStateChanged?()
     }
 
     var projects: [String] {
@@ -574,6 +672,10 @@ import SololabCore
 
         for chat in localTargets { forget(chat) }
         if !localTargets.isEmpty {
+            for chat in localTargets {
+                chat.hasUnreadReply = false
+                onChatRead?(chat.id)
+            }
             let localIDs = Set(localTargets.map(\.id))
             let remaining = chats.filter { !localIDs.contains($0.id) }
             if remaining.isEmpty {
@@ -586,6 +688,8 @@ import SololabCore
                     current = remaining[0]
                 }
             }
+            persistUnreadStates()
+            onAttentionStateChanged?()
         }
 
         if !nativeTargets.isEmpty, let onArchiveNative {
@@ -653,7 +757,11 @@ import SololabCore
     }
 
     func removeProject(_ name: String) {
-        for chat in chats where chat.project == name { forget(chat) }
+        for chat in chats where chat.project == name {
+            chat.hasUnreadReply = false
+            onChatRead?(chat.id)
+            forget(chat)
+        }
         sidebarOrder.removeAll { $0 == .folder(name) }
         workspaceProjects.removeAll { $0.name == name }
         expandedProjects.remove(name)
@@ -669,6 +777,8 @@ import SololabCore
                 current = remainingChats[0]
             }
         }
+        persistUnreadStates()
+        onAttentionStateChanged?()
     }
 
     func addProject(_ directory: URL) {

@@ -1,3 +1,4 @@
+import AppKit
 import SololabCore
 import SwiftUI
 
@@ -79,6 +80,15 @@ struct Composer: View {
                     .font(DS.Typography.caption)
                     .foregroundStyle(DS.Color.contentSecondary)
                     .lineLimit(2)
+            }
+
+            if let commandOutput = chat.commandOutput {
+                EphemeralCommandOutputPanel(output: commandOutput) {
+                    withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                        chat.commandOutput = nil
+                    }
+                }
+                .transition(.opacity)
             }
 
             if isSkillPanelVisible {
@@ -397,6 +407,91 @@ struct ContextUsageRingView: View {
             }
             .padding(DS.Space.lg)
         }
+    }
+}
+
+// MARK: - Ephemeral Slash Command Output Panel
+
+private struct EphemeralCommandOutputPanel: View {
+    let output: EphemeralCommandOutput
+    let onDismiss: () -> Void
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: DS.Space.sm) {
+                Image(systemName: output.isError ? "exclamationmark.circle" : "terminal")
+                    .font(DS.Typography.captionMedium)
+                    .foregroundStyle(output.isError ? DS.Color.statusWarning : DS.Color.contentSecondary)
+                    .accessibilityHidden(true)
+
+                Text(output.command)
+                    .font(DS.Typography.code)
+                    .foregroundStyle(DS.Color.contentPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Text("不写入对话")
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Color.contentTertiary)
+                    .lineLimit(1)
+
+                Spacer(minLength: DS.Space.sm)
+
+                if output.isRunning {
+                    HStack(spacing: DS.Space.xs) {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text("执行中…")
+                            .font(DS.Typography.caption)
+                            .foregroundStyle(DS.Color.contentSecondary)
+                    }
+                } else {
+                    if !output.text.isEmpty {
+                        IconButton(
+                            copied ? "checkmark" : "doc.on.doc",
+                            label: copied ? "已复制命令输出" : "复制命令输出"
+                        ) {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(output.text, forType: .string)
+                            copied = true
+                            Task {
+                                try? await Task.sleep(for: .seconds(2))
+                                copied = false
+                            }
+                        }
+                    }
+
+                    IconButton("xmark", label: "关闭命令输出", action: onDismiss)
+                }
+            }
+            .padding(.horizontal, DS.Space.md)
+            .frame(height: DS.Size.controlSm)
+
+            Rectangle()
+                .fill(DS.Color.borderSubtle)
+                .frame(height: 0.5)
+                .opacity(0.5)
+
+            BoundedScrollArea(maxHeight: DS.Size.toolDetailMaxHeight, allowsHorizontalScroll: false) {
+                Group {
+                    if output.text.isEmpty && output.isRunning {
+                        Text("正在获取命令结果…")
+                            .font(DS.Typography.caption)
+                            .foregroundStyle(DS.Color.contentSecondary)
+                    } else {
+                        MarkdownStreamView(text: output.text, isStreaming: output.isRunning)
+                    }
+                }
+                .padding(DS.Space.md)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.md, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
+                .strokeBorder(DS.Color.borderSubtle, lineWidth: 0.5)
+        )
     }
 }
 

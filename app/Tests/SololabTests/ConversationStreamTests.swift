@@ -277,5 +277,19 @@ import Testing
         ]
         let filtered = SkillCatalog.filter(skills: skills, query: "规")
         #expect(filtered.map(\.name) == ["plan"])
+
+        // 5. Ephemeral CLI slash command classification per provider
+        #expect(SkillCatalog.leadingSlashCommandName(in: "/status 他是可以查询的啊") == "status")
+        #expect(SkillCatalog.leadingSlashCommandName(in: "/ ") == nil)
+        #expect(SkillCatalog.leadingSlashCommandName(in: "普通消息 /status") == nil)
+        #expect(SkillCatalog.isEphemeralSlashCommand("/status", for: .codex))
+        #expect(SkillCatalog.isEphemeralSlashCommand("/status 他是可以查询的啊", for: .codex))
+        #expect(SkillCatalog.isEphemeralSlashCommand("/plan", for: .codex))
+        #expect(!SkillCatalog.isEphemeralSlashCommand("/plan 制定方案", for: .agy))
+        #expect(SkillCatalog.isEphemeralSlashCommand("/usage", for: .agy))
+        #expect(SkillCatalog.isEphemeralSlashCommand("/context", for: .grok))
+        #expect(SkillCatalog.isEphemeralSlashCommand("/session", for: .pi))
+        #expect(!SkillCatalog.isEphemeralSlashCommand("/review", for: .codex))
+        #expect(!SkillCatalog.isEphemeralSlashCommand("/$emil-animate", for: .codex))
     }
 }

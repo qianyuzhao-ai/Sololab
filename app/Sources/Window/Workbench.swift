@@ -7,6 +7,7 @@ struct Workbench: View {
     let store: WorkbenchStore
     let engine: RustCoreEngineClient
     let settings: AppSettings
+    let notifications: NotificationCoordinator
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var lab = false
     @State private var draftSave: Task<Void, Never>?
@@ -38,7 +39,10 @@ struct Workbench: View {
         .frame(minWidth: 900, minHeight: 620)
         .preferredColorScheme(settings.colorScheme)
         .animation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduced), value: store.launchStatus)
-        .task { await engine.start(autoSync: settings.autoRefreshHistory) }
+        .task {
+            await notifications.prepare()
+            await engine.start(autoSync: settings.autoRefreshHistory)
+        }
     }
 
     private var workspace: some View {
@@ -137,9 +141,11 @@ struct Workbench: View {
             .accessibilityHidden(true)
         )
         .onChange(of: current.id) {
+            notifications.handleChatSelected(current)
             Task { [current] in await engine.sync(current, checkAccess: true) }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            notifications.handleWorkbenchBecameActive()
             if settings.autoRefreshHistory && store.launchStatus == nil {
                 Task { await engine.synchronizeRecent() }
             }
