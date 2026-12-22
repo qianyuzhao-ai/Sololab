@@ -43,6 +43,7 @@ struct Workbench: View {
             ConversationView(
                 chat: current,
                 engine: engine,
+                catalog: store.agentCatalogs[current.agent],
                 selectAgent: store.selectAgent,
                 autoFollowOutput: settings.autoFollowOutput,
                 sendShortcut: settings.sendShortcut

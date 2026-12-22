@@ -44,6 +44,8 @@ import Testing
                     echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"b","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"updated"}}}}'
                 fi
                 result='{"sessionId":"'"$key"'","models":{"currentModelId":"cached-model"}}' ;;
+            *session/new*)
+                result='{"sessionId":"probe","models":{"currentModelId":"cached-model"}}' ;;
             *) echo unexpected >> log; exit 1 ;;
             esac
             echo '{"jsonrpc":"2.0","id":'"$id"',"result":'"$result"'}'

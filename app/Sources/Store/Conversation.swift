@@ -22,15 +22,6 @@ enum Agent: String, CaseIterable, Sendable {
     }
 }
 
-enum ThinkingEffort: String, CaseIterable, Identifiable, Sendable {
-    case auto = "默认"
-    case low = "低"
-    case medium = "中"
-    case high = "高"
-
-    var id: String { rawValue }
-}
-
 enum ProjectFolderTint: String, Codable, CaseIterable, Identifiable, Sendable {
     case gray = "石墨灰"
     case green = "绿色"
@@ -88,7 +79,9 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable, Codable {
     var title: String
     var agent: Agent
     var model: String
-    var thinkingEffort: ThinkingEffort
+    var modelId: String?
+    var thoughtLevel: String?
+    var thoughtLevelName: String?
     var origin: SessionOrigin
     var isPinned: Bool
     var blocks: [Block]
@@ -113,7 +106,9 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable, Codable {
         _ blocks: [Block] = [],
         project: String? = "Sololab",
         model: String? = nil,
-        thinkingEffort: ThinkingEffort = .auto,
+        modelId: String? = nil,
+        thoughtLevel: String? = nil,
+        thoughtLevelName: String? = nil,
         origin: SessionOrigin = .active,
         isPinned: Bool = false,
         id: UUID = UUID()
@@ -123,9 +118,27 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable, Codable {
         self.title = title
         self.agent = agent
         self.model = model ?? agent.defaultModel
-        self.thinkingEffort = thinkingEffort
+        self.modelId = modelId
+        self.thoughtLevel = thoughtLevel
+        self.thoughtLevelName = thoughtLevelName
         self.origin = origin
         self.isPinned = isPinned
         self.blocks = blocks
+    }
+
+    func applyCatalogDefaults(_ catalog: SessionCatalog, onlyIfUnset: Bool) {
+        if let defaultId = catalog.currentModelId,
+           (!onlyIfUnset || modelId == nil) {
+            let defaultName = catalog.models.first { $0.id == defaultId }?.name ?? defaultId
+            if !onlyIfUnset || model == agent.defaultModel {
+                modelId = defaultId
+                model = defaultName
+            }
+        }
+        if let defaultLevel = catalog.currentThoughtLevel,
+           (!onlyIfUnset || thoughtLevel == nil) {
+            thoughtLevel = defaultLevel
+            thoughtLevelName = catalog.thoughtLevels.first { $0.value == defaultLevel }?.name ?? defaultLevel
+        }
     }
 }

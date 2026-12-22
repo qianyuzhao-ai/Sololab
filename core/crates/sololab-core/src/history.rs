@@ -20,6 +20,9 @@ pub struct HistoryEntry {
 pub struct HistoryReplay {
     pub blocks: Vec<Output>,
     pub model: Option<String>,
+    pub model_id: Option<String>,
+    pub thought_level: Option<String>,
+    pub catalog: Option<super::SessionCatalog>,
 }
 
 #[derive(Clone, uniffi::Record, Serialize, Deserialize)]
@@ -178,6 +181,13 @@ impl Engine {
     // Called off the main actor. A history reader never submits a prompt or grants permission.
     pub fn prepare_cli(&self) -> Result<(), HistoryError> {
         self.fetch_catalog(false).map(|_| ())
+    }
+
+    pub fn discover_catalog(&self) -> Result<super::SessionCatalog, HistoryError> {
+        let exe = self.program.as_ref().map_err(failure)?;
+        self.runtime
+            .block_on(self.catalog.probe_session_catalog(exe))
+            .map_err(failure)
     }
 
     pub fn list_history(&self) -> Result<Vec<HistoryEntry>, HistoryError> {

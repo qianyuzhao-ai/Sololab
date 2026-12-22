@@ -1,6 +1,6 @@
 use super::{
-    Command, Decision, HistoryEntry, NativeSession, Output, Program, Provider, Shared, history,
-    prompt, update,
+    Command, ConfigOptionChoice, Decision, HistoryEntry, ModelOption, NativeSession, Output,
+    Program, Provider, SessionCatalog, Shared, TurnConfig, history, prompt, update,
 };
 use serde_json::{Value, json};
 use sololab_acp::Connection;
@@ -56,7 +56,7 @@ pub async fn run(
     let mut link: Option<Link> = None;
     let mut token = 0;
     while let Some(command) = rx.recv().await {
-        let Command::Send(text, files, native, cached) = command else {
+        let Command::Send(text, files, native, cached, config) = command else {
             continue;
         };
         let setup = async {
@@ -78,7 +78,9 @@ pub async fn run(
                 let cwd = program.cwd(&cwd)?;
                 link = Some(Link::spawn(&program, &cwd)?);
                 let client = link.as_mut().unwrap();
-                let replay = client.initialize(&cwd, &state, native.as_ref()).await?;
+                let replay = client
+                    .initialize(&cwd, &state, native.as_ref(), config.as_ref())
+                    .await?;
                 let target = NativeSession {
                     session_id: client.session.clone(),
                     cwd: cwd.to_string_lossy().into_owned(),
@@ -92,6 +94,9 @@ pub async fn run(
                     view.native = Some(target);
                     view.replay = merged;
                 });
+            } else if let Some(cfg) = config.as_ref() {
+                let client = link.as_mut().unwrap();
+                client.apply_config(cfg, &state).await?;
             }
             Ok::<_, String>(blocks)
         };
@@ -292,6 +297,7 @@ impl Link {
         cwd: &Path,
         state: &Shared,
         native: Option<&NativeSession>,
+        config: Option<&TurnConfig>,
     ) -> Result<Vec<Output>> {
         self.handshake().await?;
         let replay = Shared::default();
@@ -335,16 +341,81 @@ impl Link {
             .filter(|s| !s.is_empty())
             .ok_or("缺少 ACP 会话 ID")?
             .to_owned();
-        let models = &session["models"];
-        if let Some(id) = models["currentModelId"].as_str() {
-            let name = models["availableModels"]
-                .as_array()
-                .and_then(|list| list.iter().find(|m| m["modelId"] == id))
-                .and_then(|m| m["name"].as_str())
-                .unwrap_or(id);
-            update(state, |v| v.model = Some(name.to_owned()));
+        let mut catalog = parse_session_catalog(&session);
+        apply_catalog_to_state(state, &catalog);
+        if let Some(cfg) = config {
+            if let Some(updated) = self.apply_config_against(cfg, &catalog).await? {
+                catalog = updated;
+                apply_catalog_to_state(state, &catalog);
+            }
         }
         Ok(std::mem::take(&mut replay.lock().unwrap().view.blocks))
+    }
+
+    async fn apply_config(&mut self, cfg: &TurnConfig, state: &Shared) -> Result<()> {
+        let current = state.lock().unwrap().view.catalog.clone().unwrap_or_default();
+        if let Some(updated) = self.apply_config_against(cfg, &current).await? {
+            apply_catalog_to_state(state, &updated);
+        }
+        Ok(())
+    }
+
+    async fn apply_config_against(
+        &mut self,
+        cfg: &TurnConfig,
+        current: &SessionCatalog,
+    ) -> Result<Option<SessionCatalog>> {
+        let mut latest: Option<SessionCatalog> = None;
+        if let (Some(config_id), Some(model_id)) = (
+            cfg.model_config_id
+                .as_deref()
+                .or(current.model_config_id.as_deref()),
+            cfg.model_id.as_deref().filter(|s| !s.is_empty()),
+        ) {
+            let active_model = latest
+                .as_ref()
+                .unwrap_or(current)
+                .current_model_id
+                .as_deref();
+            if active_model != Some(model_id) {
+                self.send(
+                    "session/set_config_option",
+                    json!({"sessionId": self.session, "configId": config_id, "value": model_id}),
+                )?;
+                let res = self.response().await?;
+                let parsed = parse_session_catalog(&res);
+                if !parsed.models.is_empty() || parsed.current_model_id.is_some() {
+                    latest = Some(parsed);
+                }
+            }
+        }
+        if let (Some(config_id), Some(level)) = (
+            cfg.thought_config_id
+                .as_deref()
+                .or(latest
+                    .as_ref()
+                    .and_then(|c| c.thought_config_id.as_deref())
+                    .or(current.thought_config_id.as_deref())),
+            cfg.thought_level.as_deref().filter(|s| !s.is_empty()),
+        ) {
+            let active_level = latest
+                .as_ref()
+                .unwrap_or(current)
+                .current_thought_level
+                .as_deref();
+            if active_level != Some(level) {
+                self.send(
+                    "session/set_config_option",
+                    json!({"sessionId": self.session, "configId": config_id, "value": level}),
+                )?;
+                let res = self.response().await?;
+                let parsed = parse_session_catalog(&res);
+                if !parsed.models.is_empty() || parsed.current_thought_level.is_some() {
+                    latest = Some(parsed);
+                }
+            }
+        }
+        Ok(latest)
     }
 
     async fn prompt(
@@ -616,6 +687,39 @@ impl Catalog {
         unreachable!()
     }
 
+    pub async fn probe_session_catalog(&self, program: &Program) -> Result<SessionCatalog> {
+        let mut stopped = self.stopped.subscribe();
+        let mut slot = self.link.lock().await;
+        if *stopped.borrow() {
+            return Err("引擎已关闭".into());
+        }
+        let fresh = slot.is_none();
+        let probe_dir = program.cwd(&std::env::temp_dir())?;
+        let mut client = match slot.take() {
+            Some(link) => link,
+            None => Link::spawn(program, &probe_dir)?,
+        };
+        let request = async {
+            if fresh {
+                client.handshake().await?;
+            }
+            client.send("session/new", json!({"cwd": probe_dir, "mcpServers": []}))?;
+            let session = client.response().await?;
+            Ok::<_, String>(parse_session_catalog(&session))
+        };
+        let result = tokio::select! {
+            _ = stopped.changed() => Err("引擎已关闭".into()),
+            reply = timeout(Duration::from_secs(15), request) =>
+                reply.unwrap_or_else(|_| Err("读取模型列表超时".into())),
+        };
+        if result.is_ok() {
+            *slot = Some(client);
+        } else {
+            client.io.close().await;
+        }
+        result
+    }
+
     pub async fn shutdown(&self) {
         self.stopped.send_replace(true);
         if let Some(link) = self.link.lock().await.take() {
@@ -632,12 +736,108 @@ pub async fn read(program: &Program, native: &NativeSession) -> Result<history::
     let cwd = program.cwd(cwd)?;
     let mut link = Link::spawn(program, &cwd)?;
     let state = Shared::default();
-    let result = link.initialize(&cwd, &state, Some(native)).await;
+    let result = link.initialize(&cwd, &state, Some(native), None).await;
     link.io.close().await;
+    let mut guard = state.lock().unwrap();
     Ok(history::HistoryReplay {
         blocks: result?,
-        model: state.lock().unwrap().view.model.take(),
+        model: guard.view.model.take(),
+        model_id: guard.view.model_id.take(),
+        thought_level: guard.view.thought_level.take(),
+        catalog: guard.view.catalog.take(),
     })
+}
+
+fn parse_session_catalog(payload: &Value) -> SessionCatalog {
+    let mut out = SessionCatalog::default();
+    if let Some(configs) = payload["configOptions"].as_array() {
+        for item in configs {
+            let Some(id) = item["id"].as_str() else {
+                continue;
+            };
+            let category = item["category"].as_str().unwrap_or("");
+            if category == "model" || (category.is_empty() && id == "model") {
+                out.model_config_id = Some(id.to_owned());
+                out.current_model_id = item["currentValue"].as_str().map(ToOwned::to_owned);
+                if let Some(options) = item["options"].as_array() {
+                    out.models = options
+                        .iter()
+                        .filter_map(|opt| {
+                            let val = opt["value"].as_str()?;
+                            let name = opt["name"].as_str().unwrap_or(val);
+                            Some(ModelOption {
+                                id: val.to_owned(),
+                                name: name.to_owned(),
+                            })
+                        })
+                        .collect();
+                }
+            } else if category == "thought_level"
+                || id == "thought_level"
+                || id == "reasoning_effort"
+            {
+                out.thought_config_id = Some(id.to_owned());
+                out.current_thought_level = item["currentValue"].as_str().map(ToOwned::to_owned);
+                if let Some(options) = item["options"].as_array() {
+                    out.thought_levels = options
+                        .iter()
+                        .filter_map(|opt| {
+                            let val = opt["value"].as_str()?;
+                            let name = opt["name"].as_str().unwrap_or(val);
+                            Some(ConfigOptionChoice {
+                                value: val.to_owned(),
+                                name: name.to_owned(),
+                            })
+                        })
+                        .collect();
+                }
+            }
+        }
+    }
+    if out.models.is_empty() && out.current_model_id.is_none() {
+        let models = &payload["models"];
+        out.current_model_id = models["currentModelId"].as_str().map(ToOwned::to_owned);
+        if let Some(list) = models["availableModels"].as_array() {
+            out.models = list
+                .iter()
+                .filter_map(|m| {
+                    let id = m["modelId"].as_str()?;
+                    let name = m["name"].as_str().unwrap_or(id);
+                    Some(ModelOption {
+                        id: id.to_owned(),
+                        name: name.to_owned(),
+                    })
+                })
+                .collect();
+        }
+    }
+    out
+}
+
+fn apply_catalog_to_state(state: &Shared, catalog: &SessionCatalog) {
+    let display_model = catalog.current_model_id.as_deref().map(|id| {
+        catalog
+            .models
+            .iter()
+            .find(|m| m.id == id)
+            .map(|m| m.name.as_str())
+            .unwrap_or(id)
+            .to_owned()
+    });
+    update(state, |v| {
+        if let Some(name) = display_model {
+            v.model = Some(name);
+        }
+        if let Some(id) = &catalog.current_model_id {
+            v.model_id = Some(id.clone());
+        }
+        if let Some(level) = &catalog.current_thought_level {
+            v.thought_level = Some(level.clone());
+        }
+        if !catalog.models.is_empty() || !catalog.thought_levels.is_empty() {
+            v.catalog = Some(catalog.clone());
+        }
+    });
 }
 
 #[cfg(test)]
@@ -679,5 +879,49 @@ mod tests {
         assert!(matches!(state.view.blocks.as_slice(),
             [Output::Tool{title,status,..},Output::Tool{title:other,..}]
             if title=="a" && status=="completed" && other=="b"));
+    }
+
+    #[test]
+    fn parses_config_options_and_legacy_models() {
+        let payload = json!({
+            "configOptions": [
+                {
+                    "id": "model",
+                    "category": "model",
+                    "currentValue": "gpt-6.3-astra",
+                    "options": [
+                        {"value": "gpt-6.3-astra", "name": "6.3 Astra"},
+                        {"value": "gpt-6.2-sol", "name": "6.2 Sol"}
+                    ]
+                },
+                {
+                    "id": "reasoning_effort",
+                    "category": "thought_level",
+                    "currentValue": "medium",
+                    "options": [
+                        {"value": "low", "name": "Low"},
+                        {"value": "medium", "name": "Medium"},
+                        {"value": "high", "name": "High"}
+                    ]
+                }
+            ]
+        });
+        let catalog = parse_session_catalog(&payload);
+        assert_eq!(catalog.model_config_id.as_deref(), Some("model"));
+        assert_eq!(catalog.current_model_id.as_deref(), Some("gpt-6.3-astra"));
+        assert_eq!(catalog.models.len(), 2);
+        assert_eq!(catalog.thought_config_id.as_deref(), Some("reasoning_effort"));
+        assert_eq!(catalog.current_thought_level.as_deref(), Some("medium"));
+        assert_eq!(catalog.thought_levels.len(), 3);
+
+        let fallback = parse_session_catalog(&json!({
+            "models": {
+                "currentModelId": "cached-model",
+                "availableModels": [{"modelId": "cached-model", "name": "Cached Model"}]
+            }
+        }));
+        assert_eq!(fallback.current_model_id.as_deref(), Some("cached-model"));
+        assert_eq!(fallback.models.len(), 1);
+        assert_eq!(fallback.models[0].name, "Cached Model");
     }
 }

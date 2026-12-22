@@ -1,9 +1,11 @@
+import SololabCore
 import SwiftUI
 
 struct ConversationView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let chat: Conversation
     let engine: any CoreEngineClient
+    var catalog: SessionCatalog? = nil
     let selectAgent: (Agent) -> Void
     var autoFollowOutput = true
     var sendShortcut: SendShortcut = .returnKey
@@ -82,7 +84,13 @@ struct ConversationView: View {
                         if let error = chat.syncError {
                             Text(error).font(DS.Typography.control).foregroundStyle(DS.Color.contentSecondary)
                         }
-                        Composer(chat: chat, engine: engine, selectAgent: selectAgent, sendShortcut: sendShortcut)
+                        Composer(
+                            chat: chat,
+                            engine: engine,
+                            catalog: catalog,
+                            selectAgent: selectAgent,
+                            sendShortcut: sendShortcut
+                        )
                             .disabled(chat.syncing && chat.blocks.isEmpty)
                     }
                     .frame(maxWidth: DS.Size.readingMaxWidth)

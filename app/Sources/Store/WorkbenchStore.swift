@@ -16,6 +16,7 @@ import SololabCore
     var query = ""
     var launchStatus: String? = "正在连接本地 CLI"
     var historyErrors: [Agent: String] = [:]
+    var agentCatalogs: [Agent: SessionCatalog] = [:]
     var historyError: String? {
         guard !historyErrors.isEmpty else { return nil }
         return Agent.allCases.compactMap { agent in
@@ -519,11 +520,25 @@ import SololabCore
         saveSidebarLayout()
     }
 
+    func updateCatalog(_ catalog: SessionCatalog, for agent: Agent) {
+        guard !catalog.models.isEmpty || !catalog.thoughtLevels.isEmpty else { return }
+        agentCatalogs[agent] = catalog
+        for chat in chats where chat.agent == agent && chat.native == nil && chat.blocks.isEmpty {
+            chat.applyCatalogDefaults(catalog, onlyIfUnset: true)
+        }
+    }
+
     func selectAgent(_ agent: Agent) {
         guard !current.running, !current.waiting, agent != current.agent else { return }
         if current.blocks.isEmpty && current.native == nil {
             current.agent = agent
             current.model = agent.defaultModel
+            current.modelId = nil
+            current.thoughtLevel = nil
+            current.thoughtLevelName = nil
+            if let catalog = agentCatalogs[agent] {
+                current.applyCatalogDefaults(catalog, onlyIfUnset: false)
+            }
             persist(current)
         } else if let project = current.project {
             newChat(in: project, agent: agent)
@@ -543,6 +558,9 @@ import SololabCore
     func newUngroupedChat(agent: Agent? = nil) {
         let chosenAgent = agent ?? current.agent
         let created = Conversation("新聊天", chosenAgent, project: nil)
+        if let catalog = agentCatalogs[chosenAgent] {
+            created.applyCatalogDefaults(catalog, onlyIfUnset: false)
+        }
         current = created
         chats.insert(created, at: 0)
         query = ""
@@ -555,6 +573,9 @@ import SololabCore
             workspaceProjects.append(WorkspaceProject(name: project))
         }
         let created = Conversation("新聊天", chosenAgent, project: project)
+        if let catalog = agentCatalogs[chosenAgent] {
+            created.applyCatalogDefaults(catalog, onlyIfUnset: false)
+        }
         current = created
         chats.insert(created, at: 0)
         query = ""

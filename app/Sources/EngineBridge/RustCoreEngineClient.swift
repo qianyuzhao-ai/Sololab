@@ -74,6 +74,7 @@ import SololabCore
     private var observers: [UUID: Task<Void, Never>] = [:]
     private var versions: [String: HistoryEntry] = [:]
     private var synchronizing = false
+    private var sawSessionMetadata = false
     private var closed = false
     private var decisions: [UUID: UInt64] = [:]
 
@@ -102,8 +103,18 @@ import SololabCore
         }
         let id = chat.id
         let files = chat.files
+        let activeCatalog = store?.agentCatalogs[agent]
+        let turnConfig: TurnConfig? = (chat.modelId != nil || chat.thoughtLevel != nil)
+            ? TurnConfig(
+                modelConfigId: activeCatalog?.modelConfigId,
+                modelId: chat.modelId,
+                thoughtConfigId: activeCatalog?.thoughtConfigId,
+                thoughtLevel: chat.thoughtLevel
+            )
+            : nil
         if let error = core.submit(id: id.uuidString, directory: directory, text: text, files: files,
-            native: chat.native, cached: chat.native == nil ? [] : chat.blocks.compactMap(\.stored)) {
+            native: chat.native, cached: chat.native == nil ? [] : chat.blocks.compactMap(\.stored),
+            config: turnConfig) {
             chat.blocks.append(.note(error))
             return
         }
@@ -132,7 +143,17 @@ import SololabCore
                         chat.blocks = replay.map(Block.init)
                         start = chat.blocks.count
                     }
+                    if let catalog = view.catalog {
+                        sawSessionMetadata = true
+                        store?.updateCatalog(catalog, for: agent)
+                    }
                     if let model = view.model { chat.model = model }
+                    if let modelId = view.modelId { chat.modelId = modelId }
+                    if let thoughtLevel = view.thoughtLevel {
+                        chat.thoughtLevel = thoughtLevel
+                        let catalog = view.catalog ?? store?.agentCatalogs[agent]
+                        chat.thoughtLevelName = catalog?.thoughtLevels.first { $0.value == thoughtLevel }?.name ?? thoughtLevel
+                    }
                     var blocks = view.blocks.map(Block.init)
                     if view.running || view.submitted || !chat.draft.isEmpty || !chat.files.isEmpty {
                         blocks.insert(prompt, at: 0)
@@ -174,13 +195,14 @@ import SololabCore
         try await Task.detached { [core] in try core.listHistory() }.value
     }
 
-    private func read(_ native: NativeSession, local: [SololabCore.Output]) async throws -> ([Block], String?) {
+    private func read(_ native: NativeSession, local: [SololabCore.Output]) async throws -> (blocks: [Block], model: String?, modelId: String?, thoughtLevel: String?, catalog: SessionCatalog?) {
         let replay = try await Task.detached { [core] in
             let remote = try core.readHistory(native: native)
-            return try (reconcileHistory(local: local, remote: remote.blocks), remote.model)
+            let blocks = try reconcileHistory(local: local, remote: remote.blocks)
+            return (blocks, remote.model, remote.modelId, remote.thoughtLevel, remote.catalog)
         }.value
         try Task.checkCancellation()
-        return (replay.0.map(Block.init), replay.1)
+        return (replay.0.map(Block.init), replay.1, replay.2, replay.3, replay.4)
     }
 
     func sync(_ chat: Conversation) async {
@@ -193,12 +215,24 @@ import SololabCore
         chat.syncing = true
         defer { chat.syncing = false }
         do {
-            let (blocks, model) = try await read(native, local: chat.blocks.compactMap(\.stored))
+            let result = try await read(native, local: chat.blocks.compactMap(\.stored))
             guard !closed, chat.native == native, !chat.running else { return }
-            let modelChanged = model != nil && chat.model != model
-            if let model, modelChanged { chat.model = model }
-            let changed = chat.blocks != blocks
-            if changed { chat.blocks = blocks }
+            if let catalog = result.catalog {
+                sawSessionMetadata = true
+                store?.updateCatalog(catalog, for: agent)
+            } else if result.model != nil {
+                sawSessionMetadata = true
+            }
+            let modelChanged = result.model != nil && chat.model != result.model
+            if let model = result.model, modelChanged { chat.model = model }
+            if let modelId = result.modelId { chat.modelId = modelId }
+            if let thoughtLevel = result.thoughtLevel {
+                chat.thoughtLevel = thoughtLevel
+                let catalog = result.catalog ?? store?.agentCatalogs[agent]
+                chat.thoughtLevelName = catalog?.thoughtLevels.first { $0.value == thoughtLevel }?.name ?? thoughtLevel
+            }
+            let changed = chat.blocks != result.blocks
+            if changed { chat.blocks = result.blocks }
             let checkpoint = version?.isEmpty == false ? version : nil
             let shouldSave = changed || modelChanged || chat.syncedAt != checkpoint || chat.origin == .interrupted
             chat.syncedAt = checkpoint
@@ -219,6 +253,15 @@ import SololabCore
             if autoSync {
                 store.launchStatus = "正在同步最近会话"
                 await synchronizeRecent()
+            }
+            guard !closed else { return }
+            if store.agentCatalogs[agent] == nil && !sawSessionMetadata {
+                if let catalog = try? await Task.detached(operation: { [core] in
+                    try core.discoverCatalog()
+                }).value, !closed {
+                    sawSessionMetadata = true
+                    store.updateCatalog(catalog, for: agent)
+                }
             }
         } catch {
             store.historyErrors[agent] = String(describing: error)

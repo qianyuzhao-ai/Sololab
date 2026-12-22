@@ -39,13 +39,14 @@ import Testing
         #!/bin/sh
         [ "$#" -eq 0 ] || exit 64
         while IFS= read -r line; do
+            id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
             case "$line" in
-            *initialize*) echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}}}}' ;;
-            *session/list*) echo '{"jsonrpc":"2.0","id":2,"result":{"sessions":[]}}' ;;
-            *session/new*) echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"cx","models":{"currentModelId":"codex-test"}}}' ;;
+            *initialize*) echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}}}}' ;;
+            *session/list*) echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessions":[]}}' ;;
+            *session/new*) echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessionId":"cx","models":{"currentModelId":"codex-test"}}}' ;;
             *session/prompt*)
                 echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}'
-                echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}' ;;
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"stopReason":"end_turn"}}' ;;
             *) exit 1 ;;
             esac
         done

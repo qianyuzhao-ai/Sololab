@@ -1,3 +1,4 @@
+import SololabCore
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -5,6 +6,7 @@ struct Composer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var chat: Conversation
     let engine: any CoreEngineClient
+    var catalog: SessionCatalog? = nil
     let selectAgent: (Agent) -> Void
     var sendShortcut: SendShortcut = .returnKey
     @State private var height: CGFloat = DS.Size.editorMinHeight
@@ -81,7 +83,7 @@ struct Composer: View {
                 AgentPicker(chat: chat, selectAgent: selectAgent)
                     .disabled(busy)
 
-                ModelEffortPicker(chat: chat)
+                ModelEffortPicker(chat: chat, catalog: catalog)
                     .disabled(busy)
 
                 Spacer(minLength: DS.Space.md)

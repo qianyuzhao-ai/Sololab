@@ -46,6 +46,38 @@ pub struct Decision {
     pub choices: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+pub struct ModelOption {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+pub struct ConfigOptionChoice {
+    pub value: String,
+    pub name: String,
+}
+
+#[derive(
+    Default, Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize,
+)]
+pub struct SessionCatalog {
+    pub model_config_id: Option<String>,
+    pub current_model_id: Option<String>,
+    pub models: Vec<ModelOption>,
+    pub thought_config_id: Option<String>,
+    pub current_thought_level: Option<String>,
+    pub thought_levels: Vec<ConfigOptionChoice>,
+}
+
+#[derive(Default, Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct TurnConfig {
+    pub model_config_id: Option<String>,
+    pub model_id: Option<String>,
+    pub thought_config_id: Option<String>,
+    pub thought_level: Option<String>,
+}
+
 #[derive(Default, Clone, uniffi::Record)]
 pub struct TurnView {
     pub native: Option<NativeSession>,
@@ -53,6 +85,9 @@ pub struct TurnView {
     pub running: bool,
     pub submitted: bool,
     pub model: Option<String>,
+    pub model_id: Option<String>,
+    pub thought_level: Option<String>,
+    pub catalog: Option<SessionCatalog>,
     pub blocks: Vec<Output>,
     pub decision: Option<Decision>,
 }
@@ -73,7 +108,13 @@ fn update(state: &Shared, change: impl FnOnce(&mut TurnView)) {
 }
 
 enum Command {
-    Send(String, Vec<String>, Option<NativeSession>, Vec<Output>),
+    Send(
+        String,
+        Vec<String>,
+        Option<NativeSession>,
+        Vec<Output>,
+        Option<TurnConfig>,
+    ),
     Answer(u64, String),
     Cancel,
 }
@@ -173,6 +214,7 @@ impl Engine {
         files: Vec<String>,
         native: Option<NativeSession>,
         cached: Vec<Output>,
+        config: Option<TurnConfig>,
     ) -> Option<String> {
         let exe = match &self.program {
             Ok(program) => program,
@@ -205,7 +247,7 @@ impl Engine {
         }
         if session
             .commands
-            .try_send(Command::Send(text, files, native, cached))
+            .try_send(Command::Send(text, files, native, cached, config))
             .is_err()
         {
             return Some("当前会话已断开，请新建聊天。".into());

@@ -1,4 +1,5 @@
 import AppKit
+import SololabCore
 import SwiftUI
 
 struct AgentPicker: View {
@@ -108,33 +109,36 @@ private struct MenuAnchorView: NSViewRepresentable {
 
 struct ModelEffortPicker: View {
     @Bindable var chat: Conversation
+    let catalog: SessionCatalog?
     @State private var hovered = false
+    @State private var anchorView: NSView?
     @Environment(\.isEnabled) private var isEnabled
 
+    private var activeThoughtLabel: String? {
+        if let explicit = chat.thoughtLevelName, !explicit.isEmpty {
+            return explicit
+        }
+        if let level = chat.thoughtLevel {
+            return catalog?.thoughtLevels.first { $0.value == level }?.name ?? level
+        }
+        if let fallback = catalog?.currentThoughtLevel {
+            return catalog?.thoughtLevels.first { $0.value == fallback }?.name ?? fallback
+        }
+        return nil
+    }
+
     private var summaryTitle: String {
-        if chat.thinkingEffort == .auto {
+        guard let thought = activeThoughtLabel,
+              !thought.isEmpty,
+              !chat.model.localizedCaseInsensitiveContains(thought) else {
             return chat.model
         }
-        return "\(chat.model) · 思考\(chat.thinkingEffort.rawValue)"
+        return "\(chat.model) · \(thought)"
     }
 
     var body: some View {
-        Menu {
-            Section("模型") {
-                Button("\(chat.model) ✓") {}
-                    .disabled(true)
-                Text("当前由 \(chat.agent.rawValue) ACP 会话协商")
-            }
-
-            Section("思考强度") {
-                ForEach(ThinkingEffort.allCases) { level in
-                    Button {
-                        chat.thinkingEffort = level
-                    } label: {
-                        Text(level == chat.thinkingEffort ? "\(level.rawValue) ✓" : level.rawValue)
-                    }
-                }
-            }
+        Button {
+            presentMenu()
         } label: {
             HStack(spacing: DS.Space.xs) {
                 Text(summaryTitle)
@@ -153,13 +157,111 @@ struct ModelEffortPicker: View {
             )
             .contentShape(Rectangle())
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
+        .buttonStyle(DSPressButtonStyle())
+        .background(MenuAnchorView(anchorView: $anchorView))
         .fixedSize()
         .opacity(isEnabled ? 1.0 : 0.55)
         .onHover { hovered = $0 }
         .help("模型与思考强度：\(summaryTitle)")
         .accessibilityLabel("选择模型和思考强度，当前为 \(summaryTitle)")
+    }
+
+    private func presentMenu() {
+        guard isEnabled, let anchorView else { return }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+
+        let target = ModelConfigActionTarget(
+            onSelectModel: { option in
+                chat.modelId = option.id
+                chat.model = option.name
+            },
+            onSelectThought: { choice in
+                chat.thoughtLevel = choice.value
+                chat.thoughtLevelName = choice.name
+            }
+        )
+
+        menu.addItem(.sectionHeader(title: "模型"))
+        if let models = catalog?.models, !models.isEmpty {
+            let activeId = chat.modelId ?? catalog?.currentModelId
+            for option in models {
+                let item = NSMenuItem(
+                    title: option.name,
+                    action: #selector(ModelConfigActionTarget.selectModel(_:)),
+                    keyEquivalent: ""
+                )
+                item.target = target
+                item.representedObject = option
+                item.state = (activeId == option.id || (activeId == nil && chat.model == option.name)) ? .on : .off
+                item.isEnabled = true
+                menu.addItem(item)
+            }
+        } else {
+            let currentItem = NSMenuItem(title: chat.model, action: nil, keyEquivalent: "")
+            currentItem.state = .on
+            currentItem.isEnabled = false
+            menu.addItem(currentItem)
+
+            let hint = NSMenuItem(
+                title: "正在等待 \(chat.agent.rawValue) 通过 ACP 返回模型列表",
+                action: nil,
+                keyEquivalent: ""
+            )
+            hint.isEnabled = false
+            menu.addItem(hint)
+        }
+
+        if let levels = catalog?.thoughtLevels, !levels.isEmpty {
+            menu.addItem(.separator())
+            menu.addItem(.sectionHeader(title: "思考强度"))
+            let activeLevel = chat.thoughtLevel ?? catalog?.currentThoughtLevel
+            for choice in levels {
+                let item = NSMenuItem(
+                    title: choice.name,
+                    action: #selector(ModelConfigActionTarget.selectThought(_:)),
+                    keyEquivalent: ""
+                )
+                item.target = target
+                item.representedObject = choice
+                item.state = activeLevel == choice.value ? .on : .off
+                item.isEnabled = true
+                menu.addItem(item)
+            }
+        }
+
+        withExtendedLifetime(target) {
+            _ = menu.popUp(
+                positioning: nil,
+                at: NSPoint(x: 0, y: anchorView.bounds.height + DS.Space.xs),
+                in: anchorView
+            )
+        }
+    }
+}
+
+@MainActor
+private final class ModelConfigActionTarget: NSObject {
+    private let onSelectModel: (ModelOption) -> Void
+    private let onSelectThought: (ConfigOptionChoice) -> Void
+
+    init(
+        onSelectModel: @escaping (ModelOption) -> Void,
+        onSelectThought: @escaping (ConfigOptionChoice) -> Void
+    ) {
+        self.onSelectModel = onSelectModel
+        self.onSelectThought = onSelectThought
+    }
+
+    @objc func selectModel(_ sender: NSMenuItem) {
+        if let option = sender.representedObject as? ModelOption {
+            onSelectModel(option)
+        }
+    }
+
+    @objc func selectThought(_ sender: NSMenuItem) {
+        if let choice = sender.representedObject as? ConfigOptionChoice {
+            onSelectThought(choice)
+        }
     }
 }
