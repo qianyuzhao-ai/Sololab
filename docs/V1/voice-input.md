@@ -44,9 +44,9 @@ Sololab 与所有 Agent CLI 的通信仍严格遵守 [ACP 连接规则](acp-comp
 ╰──────────────────────────────────────────────────────────╯
 ```
 
-- **左侧：流体声波球（Audio-Reactive Orb）**
-  - 深色半透明折射玻璃球体，内部有一条随音频电平起伏的光晕波带。
-  - 不同状态下视觉语意清晰：准备态微弱呼吸、聆听态随人声音量实时形变与提亮、静默时恢复平缓、转写态柔和收敛、完成态静止。
+- **左侧：音频响应视觉主体（参考视频为流体声波玻璃球）**
+  - 参考视频中为深色半透明折射玻璃球体，内部光晕波带随音频电平实时形变：准备态微弱呼吸、聆听态随人声起伏提亮、转写态柔和收敛、完成态静止。
+  - **Sololab 品牌化定制**：在 Sololab 中将该位置替换为我们的 **SoloLab 终端小幽灵 Logo（`VoiceGhostView`）**，通过身体悬浮、三瓣下摆波纹、终端 `>_` 五官表情与两侧电光蓝信号元素承载全部状态反馈（详见 2.2 节）。
 - **右侧顶部：状态栏**
   - 左侧为主状态标题（白色半粗体）；
   - 右侧仅在聆听态显示红色录制点 + 等宽计时器（`00:00` 起步，`monospacedDigit`），并与 macOS 系统菜单栏麦克风红点同步亮灭。
@@ -83,7 +83,44 @@ Sololab 与所有 Agent CLI 的通信仍严格遵守 [ACP 连接规则](acp-comp
    - 参考录屏中跨窗口使用的形态：允许用户在设置中主动开启「全局快捷键听写」，在非 Sololab 窗口按 `⌥D` 录音。
    - 需显式引导授权 macOS **辅助功能（Accessibility）** 权限，并在结束时通过 `AXUIElement` 写入当前焦点文本框（或短暂备份剪贴板 + `⌘V` 粘贴还原）；未授权或目标不支持写入时，自动降级为「已复制到剪贴板」并保留面板提示。
 
-### 2.2 完整状态机与边界处理
+### 2.2 左栏品牌 Logo 动效设计（SoloLab 终端小幽灵）
+
+将参考视频左栏的通用玻璃球替换为 SoloLab 品牌标识——[LaunchView.swift](../../app/Sources/Window/LaunchView.swift) 中的**终端小幽灵（Terminal Ghost）**，使其与启动页 `LaunchGhost`、菜单栏及顶部额度吊坠 `QuotaGhost` 形成完全统一的品牌生命力。
+
+```text
+╭──────────────────────────────────────────────────────────╮
+│    ╭───╮        正在聆听                        ● 00:08  │
+│  (( > ▁ ))      语音 输入测试喂喂喂，你好，这里是语音输入  │
+│   ╰∿∿∿╯        相关 测试。                              │
+│                 ┌──────────────────┐  ┌────────────────┐ │
+│                 │  结束录制  ⌥D     │  │   退出  Esc    │ │
+│                 └──────────────────┘  └────────────────┘ │
+╰──────────────────────────────────────────────────────────╯
+```
+
+#### 视觉构成与复用
+
+- **矢量同源**：抽离 `LaunchGhost` 的矢量绘制基元（圆顶机身、三瓣贝塞尔波浪下摆、`ghostEdge` 电光蓝外描边、`ghostHighlight` → `ghostBase` 冰白渐变填充、`ghostInk` 黑色内描边、终端 `>` 与 `_` 五官），在约 `84 × 84pt` 独立画布中以矢量 `Canvas` 绘制，任意分辨率下边缘锐利且支持各部位独立形变。
+- **色彩零新增**：天然契合暗色刘海（`notch-top` `#000000` → `notch-bottom` `#1B1F2B`），直接复用 `DESIGN.md` 既有 `DS.Color.ghostEdge`（`#657BFF`）、`ghostHighlight`、`ghostBase`、`ghostInk`，仅在完成/异常角标处叠加 `status-success` / `status-danger`。
+
+#### 分状态动效编排
+
+| 状态 | 身体姿态与三瓣下摆（Body & Hem） | 终端五官 `>` 与 `_`（Face） | 外围信号与轮廓（Signals & Aura） | 节奏、包络与性能 |
+| --- | --- | --- | --- | --- |
+| **`preparing`**<br>正在准备 / 唤醒麦克风 | 随刘海展开微幅垂落进场，保持慢速悬浮呼吸（`y: ±2.5pt`），三瓣下摆轻柔正弦起伏（波幅 `1.5pt`） | `>` 偶发自然眨眼；`_` 呈终端光标周期慢闪（透明度 `0.25 ↔ 1.0`），传递「正在唤醒与握手」 | `ghostEdge` 外轮廓柔和呼吸，外缘泛起一圈极淡探测波纹 | 正弦周期 `~1.0s`，切入使用 `DS.Motion.panel` |
+| **`listening` · 静默待机**<br>（RMS < 阈值） | 身体轻微前倾侧耳（旋转 `~3°`），轻幅悬浮（`±1.5pt`），下摆保持平缓微摆 | `>` 保持专注常开（减少眨眼）；`_` 保持常亮平稳，呈待命姿态 | 幽灵左右各浮现 1 层低透明度弧形声波纹（复用 `LaunchGhost.connecting` 弧线语法，透明度 `~0.28` 慢呼吸） | 对 RMS 做底噪门限过滤，避免环境底噪引起画面抖动 |
+| **`listening` · 人声拾取**<br>（RMS 实时驱动） | 随音量电平弹性微浮与轻度纵向拉伸（`scaleY 1.0 → 1.05`），三瓣下摆波频与波幅实时放大（`1.5pt → 4.5pt`） | **核心交互细节**：`>` 微微侧倾弹动；右侧 `_` 光标根据实时音频能量动态演化为 **3 根紧凑竖向微声柱**随人声跳动，说话停顿时平滑回落为一字 `_` | `ghostEdge` 轮廓随音量提亮；左右两侧浮现 **2 层对称弧形声波**（内层紧跟瞬时 RMS，外层延迟 `~80ms` 跟随扩散，色值 `ghostEdge`，透明度上限 `0.85`） | `TimelineView(.animation)` 跟随 ProMotion 刷新率；RMS 包络采用快起慢落（Attack `~40ms` / Release `~140ms`） |
+| **`finalizing`**<br>正在转写 / 标点定稿 | 身体回正居中，转为稳定小幅悬浮（`±1.5pt`），下摆收敛为均匀柔和波浪 | `>` 保持稳定；`_` 切换为节奏紧凑的呼吸脉冲，表示正在收尾定稿 | 两侧弧形声波平滑收拢并过渡为 **2–3 颗轻盈上浮的 `ghostEdge` 四角星芒**（复用 `LaunchGhost.models` 视觉语汇，暗示智能规整标点中） | 声波 → 星芒使用 `DS.Motion.disclosure` 淡入淡出衔接 |
+| **`completed`**<br>已填入输入框 | 执行一次轻快微跃确认（`y: 0 → -5pt → 0`，复用 `DS.Motion.pendant` 轻弹性），随后平稳落定 | `>` 愉悦轻眨一次后定格；`_` 恢复稳态，右下角浮现紧凑的 `status-success` 完成角标（`checkmark.circle.fill`） | 星芒向外轻淡消散，机身外缘闪过一圈柔和的 `status-success` → `ghostEdge` 收尾光环 | 确认动效 `~320ms`，落定后暂停 `TimelineView` 零空转耗电 |
+| **`copied`**<br>已复制到剪贴板 | 一次利落的弹性微缩回弹（`scale 1.0 → 1.06 → 1.0`，`DS.Motion.press`），随后静止 | 轻眨一次回应点击操作，随后保持静止 | `ghostEdge` 外轮廓向外扩散一道单次轻盈涟漪环（`~280ms` 淡出），呼应按钮「复制 → 已复制」 | 一次性触发动效，结束后即休眠重绘 |
+| **`error`**<br>无权限 / 断网 / 未配 Key | 进场执行一次阻尼水平摇头（`x: ±4pt`，约 `300ms`），随后微幅下沉静止，传达受阻而非惊吓 | `>` 略微收窄，`_` 静止；右下角叠加 `status-danger` / `status-warning` 警示角标 | 外轮廓平滑过渡为低饱和警示描边并保持静止，不持续高频闪烁 | 一次性摇头提示后休眠重绘 |
+
+#### 性能与 Reduce Motion 降级
+
+- **按需驱动重绘**：仅在 `preparing`、`listening`、`finalizing` 以及状态切换的一次性确认窗口（`~350ms`）内激活 `TimelineView(.animation)`；进入 `completed` / `copied` / `error` 稳态后自动 `paused: true`，避免停留在完成态时持续占用 GPU。
+- **Reduce Motion 静止语义**：当 `accessibilityReduceMotion == true` 时沿用 `LaunchGhost` 规范（`elapsed = nil`），取消悬浮、摇头与波浪位移，通过静态图标特征清晰区分状态：`preparing` 柔和蓝框、`listening` 双侧静置声波弧（仅亮度随音量低频渐变）、`finalizing` 两侧静置四角星芒、`completed`/`copied` 右下角绿色完成角标、`error` 右下角警示角标。
+
+### 2.3 完整状态机与边界处理
 
 ```mermaid
 stateDiagram-v2
@@ -120,7 +157,7 @@ stateDiagram-v2
 | **接近 10 分钟单次会话上限** | `09:00` 起在计时器旁以柔和提示标出剩余时间；`09:50` 自动触发 `audioStreamEnd` 并定稿写入，避免被服务端硬断导致尾句丢失。 |
 | **输入框锁定或无聚焦编辑器** | 若当前会话处于 `syncing` / `syncError` 锁定状态，或 Phase 2 下目标应用无法直接插入，不覆盖或丢弃文本，自动写入剪贴板并将标题显示为 `已复制到剪贴板`。 |
 
-### 2.3 文本写入与收起体验
+### 2.4 文本写入与收起体验
 
 - **光标处插入**：在 `Editor`（`NSTextView`）维护当前选区 `selectedRange`，转写完成时在光标处插入（有选区则替换选区），并将光标移至插入文本末尾；若原本为空草稿则直接写入；**绝不覆盖已有草稿或已添加的文件/图片附件**。
 - **不自动发送**：语音定稿仅填入输入框，不自动触发 ACP `session/prompt`，便于用户审阅技术术语、补充 `@` 上下文或拼接多段口述。
@@ -129,7 +166,7 @@ stateDiagram-v2
   - 处于 `completed` / `copied` 态时，若用户在 `Composer` 中继续键盘输入或发送消息，面板自动收起；
   - 设置项可选「填入后自动收起延迟」（默认：`手动关闭`，可选 `3 秒后自动收起`），默认保持与参考录屏一致，方便随时点「复制」或回看定稿内容。
 
-### 2.4 与现有 `QuotaNotch` 刘海面板的协同
+### 2.5 与现有 `QuotaNotch` 刘海面板的协同
 
 Sololab 已通过 [QuotaNotch.swift](../../app/Sources/Features/Quota/QuotaNotch.swift) 与 [QuotaController.swift](../../app/Sources/Features/Quota/QuotaController.swift) 实现了顶部刘海的 `NSPanel`、`NotchOutline` 凹肩圆弧裁剪、屏幕刘海几何探测（`auxiliaryTopLeftArea` / `auxiliaryTopRightArea`）与 `DS.Motion.panel` 弹性展开。语音面板应直接复用并升级这套基础能力：
 
@@ -139,20 +176,21 @@ Sololab 已通过 [QuotaNotch.swift](../../app/Sources/Features/Quota/QuotaNotch
    - 语音面板收起后恢复额度吊坠响应。
 3. **无刘海屏幕兼容**：在外接显示器或无物理刘海 Mac 上，沿用 `QuotaController` 的兜底方案——居中锚定在当前激活窗口所在屏幕（或鼠标所在屏幕）顶部边缘，宽度从默认 `pendantWidth` 向下平滑展开。
 
-### 2.5 设计系统与无障碍规范（对齐 `DESIGN.md`）
+### 2.6 设计系统与无障碍规范（对齐 `DESIGN.md`）
 
 遵守 [DESIGN.md](../../DESIGN.md) 与 [AGENTS.md](../../AGENTS.md)，不硬编码颜色、字号、圆角或间距：
 
 - **复用现有令牌**：
   - 容器渐变：`DS.Color.notchTop` → `DS.Color.notchBottom`；边框描边：`DS.Color.notchTrack`；次级按钮背景：`DS.Color.notchCell`。
-  - 录制红点：`DS.Color.statusDanger`；状态标题：`DS.Typography.controlSemibold`；实时转写正文：`DS.Typography.bodyReading`（行距 `bodyReadingLineSpacing`）；计时器与快捷键徽章：`DS.Typography.caption` + `.monospacedDigit()`。
-  - 动效：`DS.Motion.panel`（刘海展开）、`DS.Motion.disclosure`（状态切换与收起）、`DS.Motion.press`（按钮按压与复制反馈）。
+  - 左栏小幽灵 Logo：`DS.Color.ghostInk`、`DS.Color.ghostEdge`、`DS.Color.ghostHighlight`、`DS.Color.ghostBase`（零新增品牌色）。
+  - 录制红点：`DS.Color.statusDanger`；完成角标：`DS.Color.statusSuccess`；状态标题：`DS.Typography.controlSemibold`；实时转写正文：`DS.Typography.bodyReading`（行距 `bodyReadingLineSpacing`）；计时器与快捷键徽章：`DS.Typography.caption` + `.monospacedDigit()`。
+  - 动效：`DS.Motion.panel`（刘海展开）、`DS.Motion.disclosure`（状态切换与收起）、`DS.Motion.press`（按钮按压与复制反馈）、`DS.Motion.pendant`（完成态小幽灵轻弹性微跃）。
 - **需新增至 `DESIGN.md` 的语义令牌**（修改后运行 `swift scripts/ds-theme.swift` 生成）：
-  - Color roles：`notch-primary-surface`（亮白主按钮底色，如 `#FFFFFF`）、`notch-primary-ink`（亮白主按钮文字色，如 `#111318`）、`notch-keycap`（按钮内快捷键胶囊底色）、`voice-orb-glow`（声波球高光色）。
-  - Size tokens：`voice-notch-width`（`448pt`）、`voice-notch-min-height`（`156pt`）、`voice-notch-max-height`（`216pt`）、`voice-orb`（`80pt`）、`voice-rec-dot`（`6pt`）、`voice-transcript-max-height`（`68pt`，约 3 行可滚）。
+  - Color roles：`notch-primary-surface`（亮白主按钮底色，如 `#FFFFFF`）、`notch-primary-ink`（亮白主按钮文字色，如 `#111318`）、`notch-keycap`（按钮内快捷键胶囊底色）。
+  - Size tokens：`voice-notch-width`（`448pt`）、`voice-notch-min-height`（`156pt`）、`voice-notch-max-height`（`216pt`）、`voice-ghost`（`84pt`）、`voice-rec-dot`（`6pt`）、`voice-transcript-max-height`（`68pt`，约 3 行可滚）。
 - **无障碍降级**：
-  - `accessibilityReduceMotion == true`：面板以 `150ms` 淡入淡出替代弹簧拉伸，声波球降级为平滑亮度变化（无高频位移波纹）。
-  - VoiceOver：面板展开时主动播报「语音输入已准备 / 正在聆听」，结束时播报「已填入输入框」与字数；所有按钮提供明确 `accessibilityLabel` 与键盘快捷键说明。
+  - `accessibilityReduceMotion == true`：面板以 `150ms` 淡入淡出替代弹簧拉伸，左栏小幽灵进入静止语义模式（见 2.2 节）。
+  - VoiceOver：面板展开时主动播报「语音输入已准备 / 正在聆听」，结束时播报「已填入输入框」与字数；小幽灵画布标记 `.accessibilityHidden(true)`，所有按钮提供明确 `accessibilityLabel` 与键盘快捷键说明。
 
 ---
 
@@ -269,7 +307,7 @@ wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.G
     │ AVAudioEngine inputNode Tap (实时音频回调线程)
     ▼
 AudioCaptureEngine
-    ├─ 计算归一化 RMS 振幅 (0.0...1.0) ──▶ VoiceOrbView (60/120fps 流体波形)
+    ├─ 计算归一化 RMS 振幅 (0.0...1.0) ──▶ VoiceGhostView (小幽灵 Logo 状态与声纹动效)
     └─ AVAudioConverter 重采样 → 16kHz / Mono / Int16 PCM
            │ 每 80–100ms 切片 + 500ms 握手前环形缓冲
            ▼
@@ -297,7 +335,7 @@ VoiceInputController (@Observable @MainActor)
 | `app/Sources/Features/VoiceInput/GeminiTranscribeClient.swift` | 封装 `URLSessionWebSocketTask` 建连、`setup`、`realtimeInput`、`audioStreamEnd` 与流式字幕事件解析 |
 | `app/Sources/Features/VoiceInput/VoiceInputController.swift` | 核心编排器：快捷键监听、并行预热、状态流转、超时兜底、文本插入 `Composer` 与剪贴板复制 |
 | `app/Sources/Features/VoiceInput/VoiceNotchView.swift` | 刘海语音面板 UI（对齐 `DESIGN.md`，含状态栏、可滚动实时转写区、上下文按钮与快捷键徽章） |
-| `app/Sources/Features/VoiceInput/VoiceOrbView.swift` | 左侧流体声波球视图（Metal/Canvas 渲染或 SwiftUI `TimelineView` + `Canvas`，遵循 Reduce Motion） |
+| `app/Sources/Features/VoiceInput/VoiceGhostView.swift` | 左侧 SoloLab 终端小幽灵 Logo 视图（复用 `LaunchGhost` 矢量绘制基元，实现 6 大状态及 RMS 实时声纹动效） |
 | `app/Sources/Store/KeychainSecretStore.swift` | 基于 `Security.framework` 的 Keychain 封装，安全存取 Gemini API Key |
 
 ### 4.3 设置页配置项
@@ -337,7 +375,7 @@ VoiceInputController (@Observable @MainActor)
 2. **M2：共享刘海基座与语音面板 UI**
    - 抽离 `NotchShell` 与 `NotchCoordinator`，确保 `QuotaNotch` 现有行为零回归。
    - 在 `DESIGN.md` 补充语音面板令牌并运行 `swift scripts/ds-theme.swift`。
-   - 实现 `VoiceNotchView` 与 `VoiceOrbView`，通过 `swift scripts/ds-validate.swift && swift build --package-path app`。
+   - 实现 `VoiceNotchView` 与 `VoiceGhostView`（与 `LaunchGhost` 共享小幽灵矢量基元），通过 `swift scripts/ds-validate.swift && swift build --package-path app`。
 3. **M3：工作台、设置与打包集成**
    - 接入 `Composer` 麦克风按钮、`Editor` 光标处插入、`⌥D` / `Esc` 快捷键与「设置 → 语音输入」。
    - 更新 `scripts/run-app.sh` 的 `Info.plist` 与 Hardened Runtime entitlements。
@@ -347,7 +385,7 @@ VoiceInputController (@Observable @MainActor)
 ### 验收清单
 
 - [ ] **协议实测**：真实连接 `models/gemini-transcribe-live-1`，验证中文、英文及中英混说（含自定义词库术语）的流式 interim 与最终 SMART 定稿输出。
-- [ ] **交互还原**：按 `⌥D` 顶部刘海平滑展开，完整经历 `正在准备 → 正在聆听（红点计时 + 声波球实时响应 + 实时上屏）→ 正在转写 → 已填入输入框 → 已复制到剪贴板 → 退出收起`。
+- [ ] **交互还原**：按 `⌥D` 顶部刘海平滑展开，完整经历 `正在准备 → 正在聆听（红点计时 + 小幽灵 Logo 声波/微声柱实时响应 + 实时上屏）→ 正在转写（小幽灵星芒）→ 已填入输入框（轻跃 + 完成角标）→ 已复制到剪贴板（轮廓涟漪）→ 退出收起`，并验证 `error` 摇头与 Reduce Motion 降级。
 - [ ] **防吞字与草稿安全**：按下快捷键后立即说话不丢失开头；已有草稿和附件时在光标处精准插入而不覆盖原内容；不自动发送 ACP 消息。
 - [ ] **刘海互斥**：语音面板开启时自动收起额度面板并抑制悬停小幽灵吊坠；无刘海显示器上居中贴顶正常展示。
 - [ ] **异常与边界**：覆盖未配置 API Key、拒绝麦克风权限、空语音结束、录制中途断网保留已识别文本、按 `Esc` 立即释放麦克风（系统红点熄灭）与接近 10 分钟自动收尾。
