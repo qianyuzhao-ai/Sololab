@@ -11,6 +11,15 @@ struct ConversationView: View {
     var autoFollowOutput = true
     var sendShortcut: SendShortcut = .returnKey
     @State private var follow = true
+    @State private var isNearBottom = true
+
+    nonisolated static func nearBottom(_ geometry: ScrollGeometry) -> Bool {
+        // Pulling down on a conversation that already fits shouldn't show the button.
+        guard geometry.contentSize.height > geometry.containerSize.height else { return true }
+        // visibleRect extends behind the composer and any sync error banner.
+        let readingBottom = geometry.visibleRect.maxY - geometry.contentInsets.bottom
+        return geometry.contentSize.height - readingBottom <= DS.Space.xxxl * 2
+    }
 
     var body: some View {
         let turns = TurnGrouping.build(blocks: chat.blocks, isSessionRunning: chat.running)
@@ -54,27 +63,19 @@ struct ConversationView: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollEdgeEffectStyle(.soft, for: .all)
+            .onScrollGeometryChange(for: Bool.self, of: Self.nearBottom) { _, nearBottom in
+                isNearBottom = nearBottom
+            }
             .onScrollPhaseChange { _, phase, context in
                 if phase == .interacting { follow = false }
                 if phase == .idle {
-                    let threshold = DS.Space.xxxl * 2
-                    let atBottom = context.geometry.visibleRect.maxY >= context.geometry.contentSize.height - threshold
-                    if follow != atBottom {
-                        withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
-                            follow = atBottom
-                        }
-                    }
+                    follow = Self.nearBottom(context.geometry)
                 }
-            }
-            .onAppear {
-                follow = autoFollowOutput
             }
             .onChange(of: autoFollowOutput) { _, enabled in
                 if enabled {
                     follow = true
                     proxy.scrollTo("bottom", anchor: .bottom)
-                } else {
-                    follow = false
                 }
             }
             .onChange(of: chat.streamRevision) {
@@ -90,16 +91,6 @@ struct ConversationView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 GlassEffectContainer(spacing: DS.Space.md) {
                     VStack(spacing: DS.Space.sm) {
-                        if !follow && !turns.isEmpty {
-                            ActionButton("回到最新", systemImage: "arrow.down", variant: .secondary) {
-                                withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
-                                    follow = true
-                                }
-                                proxy.scrollTo("bottom", anchor: .bottom)
-                            }
-                            .transition(.scale(scale: 0.92).combined(with: .opacity))
-                        }
-
                         if let error = chat.syncError {
                             SessionStatusBanner(
                                 icon: "exclamationmark.circle",
@@ -122,6 +113,20 @@ struct ConversationView: View {
                     .padding(.top, DS.Space.sm)
                     .padding(.bottom, DS.Space.xl)
                     .frame(maxWidth: .infinity)
+                }
+                // Keep the scroll inset and the composer's glass surface stable during transitions.
+                .overlay(alignment: .top) {
+                    ZStack {
+                        if !isNearBottom && !turns.isEmpty {
+                            ActionButton("回到最新", systemImage: "arrow.down", variant: .secondary) {
+                                follow = true
+                                proxy.scrollTo("bottom", anchor: .bottom)
+                            }
+                            .transition(.opacity)
+                        }
+                    }
+                    .alignmentGuide(.top) { $0[.bottom] }
+                    .animation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion), value: isNearBottom)
                 }
             }
         }
