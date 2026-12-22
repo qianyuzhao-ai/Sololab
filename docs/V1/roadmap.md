@@ -28,7 +28,7 @@
 
 ## Phase 1：Rust 核心内核与真实 ACP 协议接入
 
-**目标**：建立 `core/` Rust Workspace 并通过 UniFFI 桥接到 Swift，无缝替换 Mock 引擎，真正驱动本机 ACP CLI。
+**目标**：在独立的 `Sololab-Rust` 仓库构建 Rust 核心引擎 Workspace，并通过 UniFFI（`SololabCore.xcframework`）桥接到 `Sololab-Swift` 的 `EngineBridge/` 层，无缝替换 Mock 引擎，真正驱动本机 ACP CLI。
 
 ### 关键交付物
 1. **`sololab-acp` Crate**：

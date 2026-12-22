@@ -1,6 +1,8 @@
 # Sololab UI/UX 设计与交互规范（Dia · Arc · Craft 气质）
 
 > **Phase 0 唯一目标**：先把最核心的 **「窗口外框 + 侧边栏 + Focus 单会话 + 悬浮输入框」** 打磨到令人一见倾心、久看不腻的水准，再向 Split / Grid 与复杂多 Agent 功能扩展。
+>
+> **工程唯一事实源**：本文档记录前期审美锚点与交互蓝图；实际落地的设计令牌（AppKit 动态语义色、系统强调色、8 色文件夹及卡片染色、排版、圆角、阴影与弹簧参数）与组件契约均已沉淀至仓库根目录 [`DESIGN.md`](../../DESIGN.md) 及 `app/Sources/DesignSystem/`（含 `Components/*.meta.swift`、`KitchenSink/` 规范总览与 `scripts/ds-validate.swift` 静态门禁），编写 UI 代码时以 `DESIGN.md` 与 [`AGENTS.md`](../../AGENTS.md) 为准。
 
 ---
 

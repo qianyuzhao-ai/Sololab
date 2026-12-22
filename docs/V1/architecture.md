@@ -6,11 +6,11 @@
 
 ## 1. 为什么选择 Swift + Rust 混合架构
 
-| 维度 | Swift 层（UI / macOS Native Shell） | Rust 层（`sololab-core` 业务内核） |
+| 维度 | Swift 层（`Sololab-Swift` 仓库：macOS Native Shell） | Rust 层（`Sololab-Rust` 仓库：`sololab-core` 业务内核） |
 | --- | --- | --- |
-| **核心职责** | 窗口、材质、排版、动效、IME 与交互态 | ACP JSON-RPC、会话独占进程、事件合批、权限状态机、SQLite/FTS5、文件与 Git 索引 |
+| **核心职责** | 窗口、材质、排版、动效、设计系统门禁、IME 与交互态 | ACP JSON-RPC、会话独占进程、事件合批、权限状态机、SQLite/FTS5、文件与 Git 索引 |
 | **核心优势** | 原生 120Hz ProMotion、AppKit 精准控制（红绿灯/材质/NSTextView）、零 WebView 内存负担 | 极低内存与零 GC 抖动、Tokio 高并发异步 I/O、安全可靠的进程/管道生命周期控制、天然可复用与可测试 |
-| **演进红利** | 可以长期独立打磨 UI/UX 与 Design Lab，不被底层协议细节污染 | 核心能力与 UI 完全解耦，未来可扩展出 CLI、Raycast/MCP 桥接或跨端复用 |
+| **演进红利** | 独立仓库极速编译（增量 1–2s），长期专注打磨 UI/UX 与设计系统，不被底层协议细节与 Cargo 构建污染 | 核心能力与 UI 物理隔离、完全解耦，未来可扩展出 CLI、Raycast/MCP 桥接或跨端复用 |
 
 ---
 
@@ -163,46 +163,79 @@ impl SololabEngine {
 
 ---
 
-## 6. 规划后的仓库目录结构（待进入代码实现时搭建）
+## 6. 仓库组织结构（双仓库拓扑）
+
+项目采用**双仓库物理拆分**组织：macOS 原生界面与设计系统独立维护在 `Sololab-Swift`，Rust 核心运行时独立维护在 `Sololab-Rust`（不再在 `Sololab-Swift` 内嵌套 `core/` 目录）。
+
+### 6.1 `Sololab-Swift`（当前仓库：macOS 前端与设计系统）
 
 ```text
 Sololab-Swift/
-├── docs/                          # 设计规范、技术架构与路线图（当前阶段）
-├── core/                          # Rust Workspace
-│   ├── Cargo.toml
-│   └── crates/
-│       ├── sololab-acp/           # ACP JSON-RPC 协议与子进程管理
-│       ├── sololab-storage/       # SQLite + FTS5 持久化
-│       ├── sololab-workspace/     # 文件索引、FSEvents、Git 感知
-│       ├── sololab-core/          # 统一业务编排引擎 + Mock 引擎
-│       └── sololab-ffi/           # UniFFI 绑定导出层
-├── app/                           # macOS 原生 Swift 工程
-│   ├── Package.swift / Sololab.xcodeproj
-│   └── Sources/
-│       ├── DesignSystem/          # 色彩、材质、排版、弹簧动效与 Design Lab
-│       ├── EngineBridge/          # CoreEngineClient 协议、Mock 与 UniFFI 适配
-│       ├── Store/                 # @Observable 细粒度会话与工作台状态
-│       ├── Window/                # AppKit NSWindow / 标题栏 / 快捷键桥接
-│       └── Features/
-│           ├── Sidebar/           # 侧边栏
-│           ├── FocusSession/      # Focus 单会话流、内联工具时间线、权限审批
-│           ├── Composer/          # 悬浮输入框 + @上下文补全
-│           ├── CommandPalette/    # ⌘K 零延迟命令面板
-│           └── AgentRegistry/     # 四家配置与健康检查
+├── .claude/
+│   └── settings.json                        # 编辑后自动触发设计系统校验的 Agent Hook
+├── .github/workflows/
+│   └── ds-validate.yml                      # CI 设计系统静态校验门禁
+├── AGENTS.md                                # Agent 编码规范与设计系统强制约束
+├── DESIGN.md                                # 设计系统唯一事实源（YAML 令牌定义 + 语义规范）
+├── ds-baseline.json                         # 设计系统静态校验违规基线
+├── docs/                                    # 产品规格、技术架构、ACP 调研与路线图
+│   ├── README.md
+│   └── V1/                                  # V1 各专项文档与 CLI 协议合成样本（fixtures/）
+├── app/                                     # macOS 原生 SwiftPM 工程（Swift 6.0 / macOS 27）
+│   ├── Package.swift
+│   ├── README.md
+│   ├── Sources/
+│   │   ├── SololabApp.swift                 # 应用入口，组装 WorkbenchStore 与引擎客户端
+│   │   ├── DesignSystem/                    # Agent 友好设计系统与规范总览
+│   │   │   ├── DesignTokens.generated.swift # 由 DESIGN.md 自动生成的 DS.* 强类型令牌
+│   │   │   ├── ComponentMeta.swift          # 组件元数据契约（用途、限额、允许修饰符）
+│   │   │   ├── Components/                  # 可复用基础组件及配套 *.meta.swift 契约
+│   │   │   │                                # (ActionButton / AgentBadge / ContextPill /
+│   │   │   │                                #  IconButton / SearchField / SettingRow / SidebarRow)
+│   │   │   ├── DesignLab.swift              # 设计系统规范总览面板（⇧⌘D / 侧栏底部入口）
+│   │   │   └── KitchenSink/                 # 规范总览 7 大检视分区（色彩/排版/形状/动效/组件/极限态/组合）
+│   │   ├── EngineBridge/                    # CoreEngineClient 协议、PreviewMockEngine 与 Samples（Phase 1 对接 UniFFI）
+│   │   ├── Store/                           # @Observable @MainActor 工作台与会话状态（WorkbenchStore / Conversation）
+│   │   ├── Window/                          # 窗口外壳、单行顶栏、侧栏拖拽调宽手柄与全局快捷键（Workbench）
+│   │   └── Features/
+│   │       ├── Sidebar/                     # 可折叠染色项目卡片、置顶区、无分组聊天与右键菜单（Sidebar / SidebarContextMenu）
+│   │       ├── FocusSession/                # Focus 单会话阅读画布、内联时间线与审批卡（ConversationView / BlockView）
+│   │       ├── Composer/                    # 雕塑感悬浮输入框与 IME 安全 NSTextView（Composer / Editor）
+│   │       └── AgentRegistry/               # 四家 CLI Agent 选择器（AgentPicker）
+│   └── Tests/
+│       └── SololabTests/                    # Mock 引擎与工作台状态单元测试（MockTests / WorkbenchStoreTests）
 └── scripts/
-    ├── build-rust-xcframework.sh  # 编译 Rust arm64/universal 库并生成 Swift 绑定
-    └── run-app.sh                 # 本地快速构建并启动 Sololab.app
+    ├── ds-theme.swift                       # 解析 DESIGN.md 生成 DesignTokens.generated.swift
+    ├── ds-validate.swift                    # 设计系统静态校验器（拦截硬编码样式、组件越界与违规修饰符）
+    └── run-app.sh                           # 本地编译、临时签名并启动 app/.build/Sololab.app
+```
+
+> **后续演进目录说明**：`⌘K` 全库检索面板（`Features/CommandPalette/`）将在 Phase 2 随 FTS5 索引接入落地；通用搜索框控件已沉淀至 `DesignSystem/Components/SearchField.swift`。
+
+### 6.2 `Sololab-Rust`（独立内核仓库：Rust 业务引擎与 ACP 运行时）
+
+```text
+Sololab-Rust/
+├── Cargo.toml                               # Rust Workspace
+├── crates/
+│   ├── sololab-acp/                         # ACP JSON-RPC 协议与会话独占子进程管理
+│   ├── sololab-storage/                     # SQLite + FTS5 持久化与外部 CLI 历史链接
+│   ├── sololab-workspace/                   # 文件索引（ignore）、FSEvents（notify）与 Git 感知
+│   ├── sololab-core/                        # 统一业务编排引擎与事件合批器
+│   └── sololab-ffi/                         # UniFFI 绑定导出层
+└── scripts/                                 # 产出 SololabCore.xcframework 与 Swift 强类型绑定供 Sololab-Swift 接入
 ```
 
 ---
 
-## 7. 构建与研发提速策略
+## 7. 构建、校验与双仓库协作策略
 
-为了确保在打磨 UI/UX 时**不被 Rust 编译拖慢迭代节奏**：
+为了确保前端 UI/UX 打磨**彻底免受 Rust 编译拖累**，同时保证多 Agent 协作时的视觉与契约一致性：
 
-1. **双模式构建**：
-   - **UI 精雕模式（默认）**：仅编译 Swift（增量 1–2 秒），使用同构 Mock 引擎 + Design Lab 快速调整像素与动效。
-   - **全栈联调模式**：当 Rust 代码改动时才触发 `build-rust-xcframework.sh`（Cargo 增量编译 + 静态库缓存），Swift 侧直接链接预编译的 `SololabCore.xcframework`。
-2. **自动化测试分层**：
-   - Rust 层用 `cargo test` 覆盖 ACP JSON-RPC 协议帧、断包/粘包、取消超时、权限挂起、SQLite 迁移与 FTS5 检索（使用模拟 ACP stdio 子进程脚本做端到端测试）。
-   - Swift 层聚焦状态归约测试与 Design Lab 视觉截图回归验收（Light / Dark 双模式）。
+1. **双仓解耦构建**：
+   - **前端独立精雕模式（`Sololab-Swift` 默认）**：纯 SwiftPM 编译（增量 1–2 秒），依托同构 `PreviewMockEngine` 与内置规范总览（`DesignLab`）快速迭代界面与交互。
+   - **跨仓全栈联调模式（Phase 1 起）**：`Sololab-Rust` 编译导出 `SololabCore.xcframework` 及 UniFFI Swift 绑定，`Sololab-Swift` 在 `EngineBridge/` 层直接链接预编译产物并实现 `CoreEngineClient`。
+2. **自动化门禁与测试分层**：
+   - **`Sololab-Swift` 设计系统门禁**：每次修改 `DESIGN.md` 后执行 `swift scripts/ds-theme.swift` 重新生成令牌；每次修改 Swift UI 代码后强制通过 `swift scripts/ds-validate.swift`（CI 与本地 Agent Hook 双重守护，零硬编码漂移）。
+   - **`Sololab-Swift` 状态与视觉测试**：`swift test --package-path app` 覆盖工作台状态归约与模拟流，配合 Light / Dark 双模式视觉验收。
+   - **`Sololab-Rust` 内核测试**：`cargo test` 覆盖 ACP JSON-RPC 协议帧、断包/粘包、取消超时、权限挂起、SQLite 迁移与 FTS5 检索。
