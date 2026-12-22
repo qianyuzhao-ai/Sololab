@@ -1,6 +1,6 @@
 # Sololab 分阶段实施路线图
 
-当前进入 Phase 1。Rust 是唯一引擎，现有 Antigravity 与后续适配器共享同一套进程和会话管理。每项功能分别记录离线协议测试和真实 CLI 验收结果，按[验收清单](acceptance-criteria.md)追踪缺口。
+当前进入 Phase 1。Rust 是唯一引擎，现有 Antigravity、Codex 与后续适配器共享同一套进程和会话管理。每项功能分别记录离线协议测试和真实 CLI 验收结果，按[验收清单](acceptance-criteria.md)追踪缺口。
 
 ## Phase 0
 
@@ -13,17 +13,17 @@
 ### 已实现
 
 - [同仓构建](architecture.md)由 Cargo 生成静态库，UniFFI 提供强类型绑定。启动脚本和 CI 均先构建内核。
-- Rust 负责 Antigravity 双向通信、每会话独立进程组、多轮、工具更新、权限队列、附件和取消。真实双轮已验证，离线测试覆盖审批回传、准备阶段停止及已发轮次取消。
+- Rust 负责 Antigravity 和 Codex 双向通信、每会话独立进程组、多轮、工具更新、权限队列、附件和取消。真实双轮已验证，离线测试覆盖审批回传、准备阶段停止及已发轮次取消。
 - Rust SQLite 已保存项目和侧栏布局，覆盖旧数据导入、同区混排和失效条目过滤。
-- Antigravity 支持本地聊天及草稿恢复、CLI 历史发现和原 ID 续接。已用独立会话验证终端发起、重新打开数据库后在应用内续接、终端接续和刷新去重。
+- Antigravity 和 Codex 支持本地聊天及草稿恢复、CLI 历史发现和原 ID 续接。已用独立会话验证终端发起、重新打开数据库后在应用内续接、终端接续和刷新去重。
 
 ### 仍需验证与扩展
 
 | 工作项 | 通过条件 |
 | --- | --- |
-| Antigravity 故障测试 | 真实工具允许与拒绝、取消后重发、进程树回收和两会话同 ID 竞争按[验收清单](acceptance-criteria.md#phase-1)记录 |
+| Antigravity、Codex 故障测试 | 真实工具允许与拒绝、取消后重发、进程树回收和两会话同 ID 竞争按[验收清单](acceptance-criteria.md#phase-1)记录 |
 | 诊断与性能 | CLI 路径配置、认证与协议状态分开显示，脱敏 stderr。测试高频长输出的内存和界面延迟 |
-| Codex、Grok Build、Pi | 在 Rust 中分别实现能力和反向请求差异，逐家验证 session/list 与 session/load。UI 仅启用已通过验收的入口 |
+| Grok Build、Pi | 在 Rust 中分别实现能力和反向请求差异，逐家验证 session/list 与 session/load。UI 仅启用已通过验收的入口 |
 
 ## Phase 2：持久化与工作区深度感知
 

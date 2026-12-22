@@ -1,6 +1,12 @@
 # Sololab · macOS 27 原生前端（`Sololab-Swift`）
 
-主窗口通过同仓 Rust 内核和 ACP v1 连接本机 Antigravity CLI。所有 CLI 交互遵循[仅使用 ACP 的连接规则](../docs/V1/acp-compatibility.md#连接规则)。首次使用请自行在终端完成 Antigravity 登录。启动时查找 PATH、`~/.local/bin`、`/opt/homebrew/bin` 和 `/usr/local/bin`。
+主窗口通过同仓 Rust 内核和 ACP v1 连接本机 Antigravity 和 Codex。所有 CLI 交互遵循[仅使用 ACP 的连接规则](../docs/V1/acp-compatibility.md#连接规则)。首次使用请通过对应 CLI 完成登录。启动时查找 PATH、`~/.local/bin`、`/opt/homebrew/bin` 和 `/usr/local/bin`。
+
+## Codex 接入
+
+- Sololab 只启动 `codex-acp` 适配器。已安装适配器时，可在“设置 → Agent 与 ACP → Codex”指定其可执行文件。请勿填写普通 `codex` 路径。
+- 本机已有 Node.js、npm 和 Codex 时，可在仓库根目录执行 `./scripts/install-codex-acp.sh` 安装项目验证过的 `@agentclientprotocol/codex-acp@2.16.1`。脚本在 `~/.local/share/sololab/bin/codex-acp` 创建独立入口。安装或修改路径后重启应用。更换 Node.js 安装路径后可重新执行脚本。
+- 在输入框中选择 Codex。已有上下文时切换会新建对话，原会话和草稿保留在原 CLI。侧栏可通过 Codex 标识或搜索区分来源。
 
 ## 运行、测试与设计系统校验
 
@@ -18,17 +24,17 @@
 - 侧栏与主画布交界处支持 `200–360pt` 手动拖拽调宽（双击恢复默认 `240pt`）；右键点击项目文件夹或对话可打开原生浮层菜单（支持切换 8 种 macOS 文件夹主题色及卡片联动染色、置顶、内联重命名、归档等）。
 - `Return` 发送，`Shift + Return` 换行。`@` 可选择总计不超过 256 KiB 的 UTF-8 文本，发送时会将文件路径和内容一起交给 CLI。
 - 左下角添加真实目录。在文件夹里新建会话时，CLI 的工作目录为所选路径。新建的无项目会话使用 ~/Library/Application Support/Sololab/Sessions/ 下的独立目录。工作目录不限制 CLI 的文件访问范围。
-- 支持恢复的 agy 每轮结束后释放进程，下次发送按原 sessionId 和工作目录加载。CLI 可能按本机规则执行命令或修改文件。只有 CLI 发出的审批请求才会显示选项，Sololab 不自动批准。准备阶段停止会撤销发送，已发起的轮次通过 `session/cancel` 停止，超时后关闭进程。
+- 支持恢复的 ACP 入口 每轮结束后释放进程，下次发送按原 sessionId 和工作目录加载。CLI 可能按本机规则执行命令或修改文件。只有 CLI 发出的审批请求才会显示选项，Sololab 不自动批准。准备阶段停止会撤销发送，已发起的轮次通过 `session/cancel` 停止，超时后关闭进程。
 - 项目路径、显示名称、颜色、排序和置顶信息由 Rust 保存在 `~/Library/Application Support/Sololab/sololab.db`，首次启动自动读取原 UserDefaults 布局。聊天记录、草稿、附件路径和当前选择也保存在这个本地数据库。侧栏归档和删除只移除本地记录。
-- 启动时先显示本地缓存，后台通过 ACP 连接 Antigravity。启动动画最多显示 1.2 秒，超时后仍可查看本地记录和编辑已有会话的草稿。
-- 默认在启动和回到前台时自动检查会话列表。优先同步当前会话和最近 3 条会话，已缓存且更新时间未变的会话跳过正文回放。其他会话选中时按需加载。在设置中关闭「自动同步最近会话」后，启动时只准备 ACP 连接。
-- Antigravity 会话直接出现在侧栏。工作目录匹配已有项目的会话归入该项目，其余与独立聊天混排。可按标题、目录或会话 ID 搜索。归档后保留本地隐藏标记，刷新不会重新添加。再次发送时仍会核对原会话和工作目录。复制会话 ID 后，可在终端中自行选择原会话继续。Sololab 只通过 ACP 读取后续内容。请交替使用两个客户端，避免同时向同一会话发送。
+- 启动时先显示本地缓存，后台通过 ACP 并行连接 Antigravity 和 Codex。启动动画最多显示 1.2 秒，超时后仍可查看本地记录和编辑已有会话的草稿。
+- 默认在启动和回到前台时自动检查会话列表。优先同步当前会话和每个 CLI 最近 3 条会话，已缓存且更新时间未变的会话跳过正文回放。其他会话选中时按需加载。在设置中关闭「自动同步最近会话」后，启动时只准备 ACP 连接。
+- Antigravity 和 Codex 会话直接出现在侧栏。工作目录匹配已有项目的会话归入该项目，其余与独立聊天混排。可按标题、目录或会话 ID 搜索。归档后保留本地隐藏标记，刷新不会重新添加。再次发送时仍会核对原会话和工作目录。复制会话 ID 后，可在终端中自行选择原会话继续。Sololab 只通过 ACP 读取后续内容。请交替使用两个客户端，避免同时向同一会话发送。
 - 失去 CLI、目录或登录状态时仍能查看本地记录。回放缺少轮次或提问不一致时保留本地内容并停止续接。应用不会自动重发中断的消息或恢复过期审批。
 - `swift test --package-path app` 默认离线。运行 `SOLOLAB_LIVE_AGY=1 swift test --package-path app --filter liveAntigravity` 可在独立会话目录验证双轮对话，会使用当前登录账号的模型额度。
 
 ## 代码结构
 
-SwiftPM 通过 `SololabCore` 和 `sololab_coreFFI` 静态链接 Rust，使用可执行目标 `Sololab`（`Sources/`）与测试目标 `SololabTests`（`Tests/SololabTests/`）。`SololabApp.swift` 组装工作台状态和 Antigravity 引擎。
+SwiftPM 通过 `SololabCore` 和 `sololab_coreFFI` 静态链接 Rust，使用可执行目标 `Sololab`（`Sources/`）与测试目标 `SololabTests`（`Tests/SololabTests/`）。`SololabApp.swift` 组装工作台状态和两个 CLI 的 ACP 连接。
 
 - `DesignSystem/`
   - `DesignTokens.generated.swift`：由根目录 `DESIGN.md` 生成的 `DS.Color`、`DS.Typography`、`DS.Radius`、`DS.Space`、`DS.Size`、`DS.Shadow`、`DS.Motion` 令牌。

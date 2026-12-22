@@ -18,7 +18,10 @@ import SwiftUI
         store = workspace
         engine = RustCoreEngineClient(
             store: workspace,
-            executable: appSettings.executableURL(for: .agy)
+            endpoints: [
+                .agy: appSettings.executableURL(for: .agy),
+                .codex: appSettings.executableURL(for: .codex)
+            ]
         )
         // SwiftPM launches a bare executable without the app bundle's activation policy.
         if Bundle.main.bundleIdentifier == nil {

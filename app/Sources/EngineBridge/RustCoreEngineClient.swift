@@ -1,8 +1,74 @@
 import Foundation
 import SololabCore
 
-/// Adapts native editor state to the Rust engine. Only the active turn is refreshed.
+/// Routes by conversation owner, never by the currently visible picker.
 @MainActor final class RustCoreEngineClient: CoreEngineClient {
+    private let clients: [Agent: AgentConnection]
+    private weak var store: WorkbenchStore?
+
+    convenience init(store: WorkbenchStore, executable: URL? = nil) {
+        if let executable {
+            self.init(store: store, endpoints: [.agy: executable])
+        } else {
+            self.init(store: store, endpoints: [.agy: nil, .codex: nil])
+        }
+    }
+
+    init(store: WorkbenchStore, endpoints: [Agent: URL?]) {
+        self.store = store
+        var connections: [Agent: AgentConnection] = [:]
+        for (agent, url) in endpoints {
+            guard let provider = agent.provider else { continue }
+            connections[agent] = AgentConnection(store: store, agent: agent,
+                core: Engine(executable: url?.path, provider: provider))
+        }
+        clients = connections
+        store.onRemoveChat = { [weak self] id in
+            self?.clients.values.forEach { $0.close(id) }
+        }
+    }
+
+    func send(_ chat: Conversation) { clients[chat.agent]?.send(chat) }
+    func stop(_ chat: Conversation) { clients[chat.agent]?.stop(chat) }
+    func answer(_ choice: String, in chat: Conversation) { clients[chat.agent]?.answer(choice, in: chat) }
+    func sync(_ chat: Conversation) async { await clients[chat.agent]?.sync(chat) }
+
+    func start(autoSync: Bool) async {
+        guard let store, store.launchStatus != nil else { return }
+        defer { store.launchStatus = nil }
+        let tasks = clients.values.map { client in
+            Task { await client.start(autoSync: autoSync) }
+        }
+        for task in tasks { await task.value }
+    }
+
+    func synchronizeRecent() async {
+        let tasks = clients.values.map { client in
+            Task { await client.synchronizeRecent() }
+        }
+        for task in tasks { await task.value }
+    }
+
+    func history(for agent: Agent = .agy) async throws -> [HistoryEntry] {
+        try await clients[agent]?.history() ?? []
+    }
+
+    func refreshSidebar(for agent: Agent = .agy) async {
+        await clients[agent]?.refreshSidebar()
+    }
+
+    func shutdown() {
+        if let store {
+            for chat in store.chats where chat.running || chat === store.current { store.persist(chat) }
+        }
+        clients.values.forEach { $0.shutdown() }
+    }
+}
+
+/// The provider owns its ACP catalog, revision cache, turn observers and approval tokens.
+@MainActor private final class AgentConnection {
+    private let agent: Agent
+    private var refreshing = false
     private let core: Engine
     private weak var store: WorkbenchStore?
     private var observers: [UUID: Task<Void, Never>] = [:]
@@ -11,19 +77,21 @@ import SololabCore
     private var closed = false
     private var decisions: [UUID: UInt64] = [:]
 
-    init(store: WorkbenchStore, executable: URL? = nil) {
+    init(store: WorkbenchStore, agent: Agent, core: Engine) {
         self.store = store
-        core = Engine(executable: executable?.path)
-        store.onRemoveChat = { [weak self] id in
-            self?.observers.removeValue(forKey: id)?.cancel()
-            self?.decisions[id] = nil
-            self?.core.close(id: id.uuidString)
-        }
+        self.agent = agent
+        self.core = core
+    }
+
+    func close(_ id: UUID) {
+        observers.removeValue(forKey: id)?.cancel()
+        decisions[id] = nil
+        core.close(id: id.uuidString)
     }
 
     func send(_ chat: Conversation) {
         let text = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !chat.running, !chat.syncing, !chat.waiting, chat.agent == .agy else { return }
+        guard !text.isEmpty, !chat.running, !chat.syncing, !chat.waiting, chat.agent == agent else { return }
         var directory: String?
         if let project = chat.project {
             guard let folder = store?.workspaceProjects.first(where: { $0.name == project }) else {
@@ -116,7 +184,7 @@ import SololabCore
     }
 
     func sync(_ chat: Conversation) async {
-        guard !closed, let native = chat.native, !chat.running, !chat.syncing else { return }
+        guard !closed, chat.agent == agent, let native = chat.native, !chat.running, !chat.syncing else { return }
         let item = versions[native.sessionId]
         let version = item?.native == native ? item?.updatedAt : nil
         if let version, !version.isEmpty, version == chat.syncedAt,
@@ -144,8 +212,7 @@ import SololabCore
     }
 
     func start(autoSync: Bool) async {
-        guard let store, !closed, store.launchStatus != nil else { return }
-        defer { store.launchStatus = nil }
+        guard let store, !closed else { return }
         do {
             try await Task.detached { [core] in try core.prepareCli() }.value
             guard !closed else { return }
@@ -154,7 +221,7 @@ import SololabCore
                 await synchronizeRecent()
             }
         } catch {
-            store.historyError = String(describing: error)
+            store.historyErrors[agent] = String(describing: error)
         }
     }
 
@@ -165,10 +232,10 @@ import SololabCore
         synchronizing = true
         defer { synchronizing = false }
         let entries = await refreshSidebar()
-        guard !closed, !Task.isCancelled, store.historyError == nil else { return }
+        guard !closed, !Task.isCancelled, store.historyErrors[agent] == nil else { return }
         let selected = store.current
         await sync(selected)
-        let chats = Dictionary(store.chats.compactMap { chat in
+        let chats = Dictionary(store.chats.filter { $0.agent == agent }.compactMap { chat in
             chat.native.map { ($0.sessionId, chat) }
         }, uniquingKeysWith: { first, _ in first })
         for entry in entries.prefix(3) {
@@ -182,30 +249,27 @@ import SololabCore
 
     @discardableResult
     func refreshSidebar() async -> [HistoryEntry] {
-        guard let store, !closed, !store.refreshingHistory else { return [] }
-        store.refreshingHistory = true
-        defer { store.refreshingHistory = false }
+        guard let store, !closed, !refreshing else { return [] }
+        refreshing = true
+        defer { refreshing = false }
         do {
             let entries = try await history()
             try Task.checkCancellation()
             guard !closed else { return [] }
-            try store.mergeHistory(entries)
+            try store.mergeHistory(entries, for: agent)
             versions = Dictionary(entries.map { ($0.native.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
-            store.historyError = nil
+            store.historyErrors[agent] = nil
             return entries
         } catch is CancellationError {
         } catch {
             versions.removeAll()
-            store.historyError = String(describing: error)
+            store.historyErrors[agent] = String(describing: error)
         }
         return []
     }
 
     func shutdown() {
         closed = true
-        if let store {
-            for chat in store.chats where chat.running || chat === store.current { store.persist(chat) }
-        }
         observers.values.forEach { $0.cancel() }
         observers.removeAll()
         decisions.removeAll()

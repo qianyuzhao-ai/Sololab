@@ -3,15 +3,20 @@ import Testing
 @testable import Sololab
 
 @MainActor struct StartupSyncTests {
-    @Test func onlyChangedRecentSessionsReplayAcrossActivationsAndRestarts() async throws {
+    @Test(arguments: [Agent.agy, .codex])
+    func onlyChangedRecentSessionsReplayAcrossActivationsAndRestarts(agent: Agent) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let executable = root.appendingPathComponent("agy")
+        let executable = root.appendingPathComponent(agent.acpBinaryName)
         let db = root.appendingPathComponent("state.db")
         let script = #"""
         #!/bin/sh
-        [ "$#" -eq 1 ] && [ "$1" = "acp" ] || exit 64
+        case "$(basename "$0")" in
+            agy) [ "$#" -eq 1 ] && [ "$1" = "acp" ] || exit 64 ;;
+            codex-acp) [ "$#" -eq 0 ] || exit 64 ;;
+            *) exit 64 ;;
+        esac
         cd "$(dirname "$0")"
         while IFS= read -r line; do
             id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
@@ -51,12 +56,13 @@ import Testing
                 .split(separator: "\n").map(String.init)
         }
         let store = WorkbenchStore.openWorkspace(at: db, legacy: nil)
-        let engine = RustCoreEngineClient(store: store, executable: executable)
+        let engine = RustCoreEngineClient(store: store, endpoints: [agent: executable])
         await engine.start(autoSync: true)
         try #require(store.historyError == nil && store.launchStatus == nil)
         let initial = try events()
         #expect(initial == ["init", "init", "load a", "init", "load b", "init", "load c"])
         let chat = try #require(store.chats.first { $0.native?.sessionId == "b" })
+        #expect(chat.agent == agent)
         #expect(chat.model == "cached-model" && chat.syncedAt == "3")
         store.current = chat
         chat.draft = "unsent"
@@ -69,7 +75,7 @@ import Testing
         engine.shutdown()
 
         let restored = WorkbenchStore.openWorkspace(at: db, legacy: nil)
-        let second = RustCoreEngineClient(store: restored, executable: executable)
+        let second = RustCoreEngineClient(store: restored, endpoints: [agent: executable])
         defer { second.shutdown() }
         await second.start(autoSync: true)
         #expect(try events() == initial + ["init"])

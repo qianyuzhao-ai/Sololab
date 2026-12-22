@@ -14,10 +14,15 @@ import SololabCore
         }
     }
     var query = ""
-    var refreshingHistory = false
-    var launchStatus: String? = "正在连接 Antigravity"
-    var historyError: String?
-    private var hiddenSessions = Set<String>()
+    var launchStatus: String? = "正在连接本地 CLI"
+    var historyErrors: [Agent: String] = [:]
+    var historyError: String? {
+        guard !historyErrors.isEmpty else { return nil }
+        return Agent.allCases.compactMap { agent in
+            historyErrors[agent].map { "\(agent.rawValue) · \($0)" }
+        }.joined(separator: "\n")
+    }
+    private var hiddenSessions: [Agent: Set<String>] = [:]
     private var database: WorkspaceDb?
     var storageError: String?
     var onRemoveChat: ((UUID) -> Void)?
@@ -88,7 +93,7 @@ import SololabCore
     }
 
     func persist(_ chat: Conversation) {
-        guard let database, chats.contains(where: { $0 === chat }), chat.agent == .agy else { return }
+        guard let database, chats.contains(where: { $0 === chat }), let provider = chat.agent.provider else { return }
         do {
             if chat.native == nil && chat.blocks.isEmpty && chat.draft.isEmpty && chat.files.isEmpty {
                 try database.removeChat(id: chat.id.uuidString)
@@ -98,7 +103,7 @@ import SololabCore
             let pending = chat.pendingInput
             let transcript = chat.blocks.dropLast(pending == nil ? 0 : 1)
             try database.saveChat(chat: ChatRecord(
-                id: chat.id.uuidString, title: chat.title, project: chat.project, model: chat.model,
+                provider: provider, id: chat.id.uuidString, title: chat.title, project: chat.project, model: chat.model,
                 native: chat.native,
                 draft: chat.draft.isEmpty ? pending?.text ?? "" : chat.draft,
                 files: chat.files.isEmpty ? pending?.files ?? [] : chat.files,
@@ -111,7 +116,8 @@ import SololabCore
     private static func restore(_ record: ChatRecord) -> Conversation? {
         guard let id = UUID(uuidString: record.id) else { return nil }
         let metadataOnly = record.native != nil && record.blocks.isEmpty && record.draft.isEmpty && record.files.isEmpty
-        let chat = Conversation(record.title, .agy, record.blocks.map(Block.init),
+        let agent: Agent = record.provider == .codex ? .codex : .agy
+        let chat = Conversation(record.title, agent, record.blocks.map(Block.init),
             project: record.project, model: record.model,
             origin: record.interrupted ? .interrupted : (metadataOnly ? .cliHistory : .active), id: id)
         chat.native = record.native
@@ -126,11 +132,12 @@ import SololabCore
         URL(fileURLWithPath: (path as NSString).expandingTildeInPath).resolvingSymlinksInPath().path
     }
 
-    func mergeHistory(_ entries: [HistoryEntry]) throws {
-        let existing = Dictionary(chats.compactMap { chat in
+    func mergeHistory(_ entries: [HistoryEntry], for agent: Agent = .agy) throws {
+        guard let provider = agent.provider else { return }
+        let existing = Dictionary(chats.filter { $0.agent == agent }.compactMap { chat in
             chat.native.map { ($0.sessionId, chat) }
         }, uniquingKeysWith: { first, _ in first })
-        var known = hiddenSessions
+        var known = hiddenSessions[agent] ?? []
         let folders = Dictionary(workspaceProjects.map { (canonicalPath($0.path), $0.name) },
                                  uniquingKeysWith: { first, _ in first })
         let rows: [ChatRecord] = entries.compactMap { entry in
@@ -149,8 +156,8 @@ import SololabCore
                 return nil
             }
             let displayTitle = title.isEmpty ? "未命名会话" : title
-            return ChatRecord(id: UUID().uuidString, title: displayTitle,
-                project: folders[canonicalPath(entry.native.cwd)], model: Agent.agy.defaultModel,
+            return ChatRecord(provider: provider, id: UUID().uuidString, title: displayTitle,
+                project: folders[canonicalPath(entry.native.cwd)], model: agent.defaultModel,
                 native: entry.native, draft: "", files: [], blocks: [], interrupted: false, syncedAt: nil, sourceTitle: displayTitle)
         }
         guard !rows.isEmpty else { return }
@@ -162,7 +169,7 @@ import SololabCore
     }
 
     private func forget(_ chat: Conversation) {
-        if let native = chat.native { hiddenSessions.insert(native.sessionId) }
+        if let native = chat.native { hiddenSessions[chat.agent, default: []].insert(native.sessionId) }
         onRemoveChat?(chat.id)
         do { try database?.removeChat(id: chat.id.uuidString) }
         catch { storageError = "无法移除聊天记录。\(error)" }
@@ -433,7 +440,7 @@ import SololabCore
     func archiveChat(_ chat: Conversation) {
         forget(chat)
         guard chats.count > 1 else {
-            chats = [Conversation("新聊天", .agy, project: chat.project)]
+            chats = [Conversation("新聊天", chat.agent, project: chat.project)]
             current = chats[0]
             return
         }
@@ -517,6 +524,7 @@ import SololabCore
         if current.blocks.isEmpty && current.native == nil {
             current.agent = agent
             current.model = agent.defaultModel
+            persist(current)
         } else if let project = current.project {
             newChat(in: project, agent: agent)
         } else {

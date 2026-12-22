@@ -80,7 +80,7 @@ struct Workbench: View {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(native.sessionId, forType: .string)
                             } label: {
-                                Label("复制 Antigravity 会话 ID", systemImage: "doc.on.doc")
+                                Label("复制 \(current.agent.rawValue) 会话 ID", systemImage: "doc.on.doc")
                             }
                             .help("复制会话 ID · " + native.cwd)
                         }

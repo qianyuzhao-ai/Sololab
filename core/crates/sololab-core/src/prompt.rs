@@ -3,11 +3,14 @@ use std::{env, os::unix::fs::PermissionsExt, path::PathBuf};
 use tokio::{fs, io::AsyncReadExt};
 use url::Url;
 
-pub fn find_agy() -> Option<PathBuf> {
+pub fn find_binary(binary: &str) -> Option<PathBuf> {
     let path = env::var_os("PATH").unwrap_or_default();
     let mut dirs: Vec<_> = env::split_paths(&path).collect();
     if let Some(home) = env::var_os("HOME") {
-        dirs.push(PathBuf::from(home).join(".local/bin"));
+        let home = PathBuf::from(home);
+        dirs.push(home.join(".local/bin"));
+        dirs.push(home.join(".npm-global/bin"));
+        dirs.push(home.join(".local/share/sololab/bin"));
     }
     dirs.extend([
         PathBuf::from("/opt/homebrew/bin"),
@@ -15,7 +18,7 @@ pub fn find_agy() -> Option<PathBuf> {
     ]);
     dirs.into_iter()
         .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join("agy"))
+        .map(|dir| dir.join(binary))
         .find(|p| {
             p.metadata()
                 .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)

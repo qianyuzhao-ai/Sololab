@@ -15,6 +15,7 @@ flowchart TD
     Bindings <--> Core["sololab-core · Tokio"]
     Core <--> ACP["sololab-acp"]
     ACP <-->|stdio| Agent["agy acp"]
+    ACP <-->|stdio| Codex["codex-acp"]
     Core <--> DB["SQLite · WAL"]
 ```
 
@@ -46,9 +47,9 @@ cargo test --manifest-path core/Cargo.toml --workspace --locked
 
 ## 3. 一次对话如何执行
 
-1. 用户发送时，Swift 传入本地会话 UUID、可选项目路径、文本与附件路径。Rust 在 PATH、用户本地安装目录和常见 Homebrew 路径查找 agy。直接传递参数数组，使用项目 cwd 或独立持久目录。工作目录不构成文件沙箱。
+1. 用户发送时，Swift 传入本地会话 UUID、可选项目路径、文本与附件路径。Rust 在 PATH、用户本地安装目录和常见 Homebrew 路径查找 agy 和 codex-acp。直接传递参数数组，使用项目 cwd 或独立持久目录。工作目录不构成文件沙箱。
 2. 首轮启动独立进程组并协商 ACP v1。Rust 校验普通文本附件、UTF-8 和总计 256 KiB 的限制，缺少嵌入上下文能力时终止发送。准备阶段超时 30 秒。认证由 CLI 处理，握手只证明协议可用。
-3. 对于支持 loadSession 的 agy，每轮释放进程，下一轮复核目录并调用 session/load，仍使用原 sessionId。单会话同一时刻只接收一个 prompt。stdout 按字节分帧，单帧上限 8 MiB，保留跨分片 UTF-8 和原始请求 ID 类型。stdin 使用独立写任务。当前 stderr 丢弃，后续诊断需先脱敏。
+3. 对于支持 loadSession 的 ACP 入口，每轮释放进程，下一轮复核目录并调用 session/load，仍使用原 sessionId。单会话同一时刻只接收一个 prompt。stdout 按字节分帧，单帧上限 8 MiB，保留跨分片 UTF-8 和原始请求 ID 类型。stdin 使用独立写任务。当前 stderr 丢弃，后续诊断需先脱敏。
 4. Rust 归约工具、文本与审批，维护当前轮最新快照。Swift 只在该轮活跃时约每 16 ms 读取变化，替换当前轮显示，已结束轮次留在画布。快照数量有界，单轮内容大小仍随输出增长。性能验收单独记录长轮次传输量与帧耗时。
 5. 取消先处理未决审批再发送取消通知。等待 2 秒仍无终态时关闭本连接，向所属进程组发送 TERM，最多等 1 秒再升级 KILL 并回收。关闭应用时等待会话释放。协议错误或异常退出不自动重发提示词。详见[引擎契约](engine-contract.md)。
 
@@ -58,12 +59,12 @@ Rust 的 [WorkspaceDb](../../core/crates/sololab-core/src/workspace.rs) 打开 `
 
 首次打开且表中无布局时，Swift 提供 `workspace.projects.v1` 与 `sidebarLayout.v2` 的旧数据。Rust 解析后执行 INSERT OR IGNORE。已保存的空布局也算有效，禁止下次启动重新导入。旧偏好保留作备份，正常写入只到 SQLite。打开或读取失败时提示用户并暂停保存，写入失败时显示错误。
 
-[历史存储](../../core/crates/sololab-core/src/history.rs)使用 chats 表按本地 UUID 保存快照，原生 ID 唯一。chat_selection 保存上次选择。启动先读取本地快照，再按需同步当前聊天。快照包含工作目录、展示内容、草稿、附件引用和中断标记，排除审批令牌、交互式问题和原始工具参数及输出。
+[历史存储](../../core/crates/sololab-core/src/history.rs)使用 chats 表按本地 UUID 保存快照，索引以 CLI 来源和原生 ID 组合去重，发往 ACP 的 ID 保持原样。旧库中的会话和归档标记在同一事务中迁移到 Antigravity 名下。chat_selection 保存上次选择。启动先读取本地快照，再按需同步当前聊天。快照包含工作目录、展示内容、草稿、附件引用和中断标记，排除审批令牌、交互式问题和原始工具参数及输出。
 
-启动时并行显示本地快照和准备 Antigravity。Rust 通过 `initialize` 建立只读 ACP 连接，缓存握手能力，复用连接查询 `session/list`。连接失效时允许重新握手一次。此连接不加载会话、不提交消息，退出时回收。启动动画上限为 1.2 秒，网络和进程等待不阻塞窗口。
+启动时先显示本地快照，并行准备 Antigravity 和 Codex。每个来源使用独立的 Rust Engine，连接、错误状态、权限令牌和缓存版本互相隔离。Rust 通过 `initialize` 建立只读 ACP 连接，缓存握手能力，复用连接查询 `session/list`。连接失效时允许重新握手一次。此连接不加载会话、不提交消息，退出时回收。启动动画上限为 1.2 秒，网络和进程等待不阻塞窗口。
 
-默认在启动和回到前台时分页获取列表元数据。Rust 在事务中按原生 ID 去重，跳过 archived_sessions 中已归档的 ID。仅同步仍跟随 CLI 的标题，保留用户改名、草稿、置顶和排序。自动同步关闭时仍准备连接。
+默认在启动和回到前台时分页获取列表元数据。Rust 在事务中按来源和原生 ID 去重，跳过 archived_sessions 中已归档的 ID。仅同步仍跟随 CLI 的标题，保留用户改名、草稿、置顶和排序。自动同步关闭时仍准备连接。
 
-优先检查当前会话，再串行检查列表最近 3 条，重复 ID 只处理一次。用原生 ID、工作目录和上次成功回放的 `updatedAt` 判断缓存命中。命中时跳过正文请求。缺失时间戳的旧缓存按需复核。回放成功后才保存版本、模型和合并结果，失败保留旧版本并允许重试。其他会话按需加载。增量以会话为单位，变化的会话仍需完整回放，发送前始终重新核对原会话。
+优先检查当前会话，各 CLI 并行检查各自最近 3 条，同一来源内串行回放，重复 ID 只处理一次。用原生 ID、工作目录和上次成功回放的 `updatedAt` 判断缓存命中。命中时跳过正文请求。缺失时间戳的旧缓存按需复核。回放成功后才保存版本、模型和合并结果，失败保留旧版本并允许重试。其他会话按需加载。增量以会话为单位，变化的会话仍需完整回放，发送前始终重新核对原会话。
 
 独立连接调用 session/load 回放指定 ID 的内容，拒绝交互请求。按提问顺序核对本地与回放，补全截断的回复并追加终端新增轮次。回放不完整或提问分叉时保留本地内容并报错。侧栏归档不删除 CLI 历史。

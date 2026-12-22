@@ -1,5 +1,6 @@
 use super::{
-    Command, Decision, HistoryEntry, NativeSession, Output, Shared, history, prompt, update,
+    Command, Decision, HistoryEntry, NativeSession, Output, Program, Provider, Shared, history,
+    prompt, update,
 };
 use serde_json::{Value, json};
 use sololab_acp::Connection;
@@ -47,7 +48,7 @@ fn finish(state: &Shared, message: Option<String>) {
 }
 
 pub async fn run(
-    program: PathBuf,
+    program: Program,
     directory: Option<String>,
     mut rx: Receiver<Command>,
     state: Shared,
@@ -74,6 +75,7 @@ pub async fn run(
                         dir
                     }
                 };
+                let cwd = program.cwd(&cwd)?;
                 link = Some(Link::spawn(&program, &cwd)?);
                 let client = link.as_mut().unwrap();
                 let replay = client.initialize(&cwd, &state, native.as_ref()).await?;
@@ -100,7 +102,7 @@ pub async fn run(
                 Some(_) => Err("已停止".into()),
             },
             result = timeout(Duration::from_secs(30), setup) => {
-                result.unwrap_or_else(|_| Err("Antigravity 启动超时。".into()))
+                result.unwrap_or_else(|_| Err("ACP 启动超时。".into()))
             }
         };
         let blocks = match result {
@@ -118,7 +120,7 @@ pub async fn run(
         };
         let client = link.as_mut().unwrap();
         if blocks.len() > 1 && !client.resources {
-            finish(&state, Some("当前 agy 不支持文本附件。".into()));
+            finish(&state, Some("当前 ACP 入口 不支持文本附件。".into()));
             continue;
         }
         let result = client.prompt(blocks, &mut rx, &state, &mut token).await;
@@ -146,8 +148,12 @@ pub async fn run(
 }
 
 impl Link {
-    fn spawn(program: &Path, cwd: &Path) -> Result<Self> {
-        let io = Connection::spawn(program, &["acp"], cwd)?;
+    fn spawn(program: &Program, cwd: &Path) -> Result<Self> {
+        let args: &[&str] = match program.provider {
+            Provider::Antigravity => &["acp"],
+            Provider::Codex => &[],
+        };
+        let io = Connection::spawn(&program.path, args, cwd)?;
         Ok(Self {
             io,
             session: String::new(),
@@ -231,7 +237,7 @@ impl Link {
         )?;
         let init = self.response().await?;
         if init["protocolVersion"] != 1 {
-            return Err("需要支持 ACP v1 的 agy。".into());
+            return Err("需要支持 ACP v1 的入口。".into());
         }
         self.resources = init["agentCapabilities"]["promptCapabilities"]["embeddedContext"] == true;
         self.can_load = init["agentCapabilities"]["loadSession"] == true;
@@ -291,13 +297,17 @@ impl Link {
         let replay = Shared::default();
         let session = if let Some(target) = native {
             if !self.can_load {
-                return Err("当前 agy 不支持续接，历史仍可查看。".into());
+                return Err("当前 ACP 入口 不支持续接，历史仍可查看。".into());
             }
             if self.can_list
-                && !self.entries(Some(&target.cwd)).await?.iter().any(|e| {
-                    e.native.session_id == target.session_id
-                        && history::same_dir(&e.native.cwd, &target.cwd)
-                })
+                && !self
+                    .entries(Some(&cwd.to_string_lossy()))
+                    .await?
+                    .iter()
+                    .any(|e| {
+                        e.native.session_id == target.session_id
+                            && history::same_dir(&e.native.cwd, &target.cwd)
+                    })
             {
                 return Err("在原目录未找到该 CLI 会话，已保留本地记录。".into());
             }
@@ -416,10 +426,7 @@ impl Link {
                     Some("end_turn") => None,
                     Some("cancelled") => Some("已停止".into()),
                     Some("max_tokens" | "max_turn_requests") => Some("已达到本轮输出限制。".into()),
-                    other => Some(format!(
-                        "Antigravity 已结束本轮：{}",
-                        other.unwrap_or("未知原因")
-                    )),
+                    other => Some(format!("Agent 已结束本轮：{}", other.unwrap_or("未知原因"))),
                 });
             }
         }
@@ -427,9 +434,9 @@ impl Link {
 }
 
 fn error_text(error: &Value) -> String {
-    let message = error["message"].as_str().unwrap_or("Antigravity 请求失败");
+    let message = error["message"].as_str().unwrap_or("ACP 请求失败");
     if error["code"] == -32000 {
-        format!("{message}，请先在终端运行 agy login。")
+        format!("{message}，请先通过对应 CLI 完成登录。")
     } else {
         message.into()
     }
@@ -568,7 +575,7 @@ pub(super) struct Catalog {
 }
 
 impl Catalog {
-    pub async fn fetch(&self, program: &Path, list: bool) -> Result<Vec<HistoryEntry>> {
+    pub async fn fetch(&self, program: &Program, list: bool) -> Result<Vec<HistoryEntry>> {
         let mut stopped = self.stopped.subscribe();
         let mut slot = self.link.lock().await;
         if *stopped.borrow() {
@@ -617,14 +624,15 @@ impl Catalog {
     }
 }
 
-pub async fn read(program: &Path, native: &NativeSession) -> Result<history::HistoryReplay> {
+pub async fn read(program: &Program, native: &NativeSession) -> Result<history::HistoryReplay> {
     let cwd = Path::new(&native.cwd);
     if !cwd.is_absolute() || !cwd.is_dir() {
         return Err("原工作目录不可访问。".into());
     }
-    let mut link = Link::spawn(program, cwd)?;
+    let cwd = program.cwd(cwd)?;
+    let mut link = Link::spawn(program, &cwd)?;
     let state = Shared::default();
-    let result = link.initialize(cwd, &state, Some(native)).await;
+    let result = link.initialize(&cwd, &state, Some(native)).await;
     link.io.close().await;
     Ok(history::HistoryReplay {
         blocks: result?,

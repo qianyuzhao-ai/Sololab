@@ -5,10 +5,17 @@ import Observation
 enum Agent: String, CaseIterable, Sendable {
     case codex = "Codex", agy = "Antigravity", grok = "Grok Build", pi = "Pi"
 
+    var provider: Provider? {
+        switch self {
+        case .agy: .antigravity
+        case .codex: .codex
+        case .grok, .pi: nil
+        }
+    }
+
     var defaultModel: String {
         switch self {
-        case .codex: "gpt-5.4"
-        case .agy: "CLI 默认模型"
+        case .codex, .agy: "CLI 默认模型"
         case .grok: "grok-4"
         case .pi: "pi-coding"
         }

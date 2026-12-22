@@ -64,7 +64,7 @@ impl WorkspaceDb {
         {
             std::fs::create_dir_all(parent).map_err(failure)?;
         }
-        let db = Connection::open(path).map_err(failure)?;
+        let mut db = Connection::open(path).map_err(failure)?;
         db.busy_timeout(std::time::Duration::ZERO)
             .map_err(failure)?;
         db.execute_batch(
@@ -79,6 +79,21 @@ impl WorkspaceDb {
             );",
         )
         .map_err(failure)?;
+        // Version 0 stored raw Antigravity IDs. Namespace both indexes together;
+        // never modify the native ID sent back over ACP.
+        let tx = db.transaction().map_err(failure)?;
+        let version: i64 = tx
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .map_err(failure)?;
+        if version == 0 {
+            tx.execute_batch(
+                "UPDATE chats SET native_id='agy:' || native_id WHERE native_id IS NOT NULL;
+                              UPDATE archived_sessions SET native_id='agy:' || native_id;
+                              PRAGMA user_version=1;",
+            )
+            .map_err(failure)?;
+        }
+        tx.commit().map_err(failure)?;
         let store = Self { db: Mutex::new(db) };
         if store.load()?.is_none() && (legacy_projects.is_some() || legacy_sidebar.is_some()) {
             let mut initial: WorkspaceLayout = legacy_sidebar
@@ -196,6 +211,39 @@ pub fn reorder_sidebar(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scope_legacy_history_and_archives_once() {
+        let path = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE chats (id TEXT PRIMARY KEY, native_id TEXT UNIQUE, record BLOB NOT NULL);
+                          CREATE TABLE archived_sessions (native_id TEXT PRIMARY KEY);
+                          INSERT INTO archived_sessions VALUES ('hidden');",
+        )
+        .unwrap();
+        let record = br#"{"id":"local","title":"old","model":"model","native":{"cwd":"/tmp","session_id":"remote"},"draft":"keep","files":[],"blocks":[],"interrupted":false}"#;
+        db.execute(
+            "INSERT INTO chats VALUES ('local','remote',?1)",
+            [record.as_slice()],
+        )
+        .unwrap();
+        drop(db);
+        for _ in 0..2 {
+            let store = WorkspaceDb::new(path.to_string_lossy().into(), None, None).unwrap();
+            let chat = store.load_chats().unwrap().pop().unwrap();
+            assert_eq!(chat.provider, crate::Provider::Antigravity);
+            assert_eq!(chat.draft, "keep");
+            assert_eq!(chat.native.unwrap().session_id, "remote");
+            let db = store.db.lock().unwrap();
+            let keys: (String, String) = db.query_row(
+                "SELECT chats.native_id,archived_sessions.native_id FROM chats,archived_sessions",
+                [], |row| Ok((row.get(0)?,row.get(1)?))
+            ).unwrap();
+            assert_eq!(keys, ("agy:remote".into(), "agy:hidden".into()));
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn import_only_once() {
         let path = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());

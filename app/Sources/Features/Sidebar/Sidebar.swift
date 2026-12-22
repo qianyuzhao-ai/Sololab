@@ -53,7 +53,7 @@ struct Sidebar: View {
                 VStack(alignment: .leading, spacing: DS.Space.sm) {
                     SearchField("搜索会话、目录或 ID", text: $store.query)
                     if let error = store.historyError {
-                        Label("同步不可用，显示本地记录", systemImage: "exclamationmark.triangle")
+                        Label("部分 CLI 同步不可用", systemImage: "exclamationmark.triangle")
                             .font(DS.Typography.caption)
                             .foregroundStyle(DS.Color.contentSecondary)
                             .help(error)

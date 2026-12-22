@@ -84,19 +84,74 @@ struct Session {
     worker: JoinHandle<()>,
 }
 
+#[derive(
+    Default, Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize,
+)]
+pub enum Provider {
+    #[default]
+    Antigravity,
+    Codex,
+}
+
+impl Provider {
+    fn binary(self) -> &'static str {
+        match self {
+            Self::Antigravity => "agy",
+            Self::Codex => "codex-acp",
+        }
+    }
+
+    fn storage_key(self, id: &str) -> String {
+        format!("{}:{id}", self.binary())
+    }
+}
+
+#[derive(Clone)]
+struct Program {
+    path: PathBuf,
+    provider: Provider,
+}
+
+impl Program {
+    fn cwd(&self, path: &std::path::Path) -> Result<PathBuf, String> {
+        match self.provider {
+            Provider::Codex => path
+                .canonicalize()
+                .map_err(|e| format!("无法访问 Codex 会话目录：{e}")),
+            Provider::Antigravity => Ok(path.to_owned()),
+        }
+    }
+}
+
 #[derive(uniffi::Object)]
 pub struct Engine {
     sessions: Mutex<HashMap<String, Session>>,
     closing: Mutex<Vec<JoinHandle<()>>>,
     catalog: session::Catalog,
     runtime: Runtime,
-    executable: Option<PathBuf>,
+    program: Result<Program, String>,
 }
 
 #[uniffi::export]
 impl Engine {
     #[uniffi::constructor]
-    pub fn new(executable: Option<String>) -> Self {
+    pub fn new(executable: Option<String>, provider: Provider) -> Self {
+        let binary = provider.binary();
+        let program = executable
+            .map(PathBuf::from)
+            .or_else(|| prompt::find_binary(binary))
+            .ok_or_else(|| format!("未找到 {binary}，请在设置中指定 ACP 入口。"))
+            .and_then(|path| {
+                if !path.is_absolute() {
+                    return Err("请指定 ACP 入口的绝对路径。".into());
+                }
+                if provider == Provider::Codex
+                    && path.file_name().is_some_and(|name| name == "codex")
+                {
+                    return Err("Codex 需要 codex-acp 适配器，不能直接启动 codex。".into());
+                }
+                Ok(Program { path, provider })
+            });
         Self {
             sessions: Mutex::default(),
             closing: Mutex::default(),
@@ -106,7 +161,7 @@ impl Engine {
                 .enable_all()
                 .build()
                 .unwrap(),
-            executable: executable.map(PathBuf::from).or_else(prompt::find_agy),
+            program,
         }
     }
 
@@ -119,14 +174,10 @@ impl Engine {
         native: Option<NativeSession>,
         cached: Vec<Output>,
     ) -> Option<String> {
-        let Some(exe) = &self.executable else {
-            return Some(
-                "未找到 Antigravity CLI。请安装 agy，运行 agy login 后重启 Sololab。".into(),
-            );
+        let exe = match &self.program {
+            Ok(program) => program,
+            Err(error) => return Some(error.clone()),
         };
-        if !exe.is_absolute() {
-            return Some("请指定 agy 的绝对路径。".into());
-        }
         if text.trim().is_empty() {
             return Some("请输入消息。".into());
         }

@@ -9,7 +9,7 @@
 | [sololab-acp](crates/sololab-acp/src/transport.rs) | 子进程组、管道、增量读帧、写入和回收 |
 | [sololab-core](crates/sololab-core/src/lib.rs) | UniFFI 导出、Tokio 运行时、会话隔离、当前轮快照 |
 | [session.rs](crates/sololab-core/src/session.rs) | 握手、多轮、工具更新、审批、停止 |
-| [prompt.rs](crates/sololab-core/src/prompt.rs) | 查找 agy、校验及读取附件 |
+| [prompt.rs](crates/sololab-core/src/prompt.rs) | 查找 agy 与 codex-acp、校验及读取附件 |
 | [workspace.rs](crates/sololab-core/src/workspace.rs) | SQLite、旧偏好导入和跨类型排序 |
 
 在仓库根目录使用稳定版 Rust、Cargo 和完整 Xcode。首次构建需要下载锁文件对应的依赖。SwiftPM 和 Xcode 在解析包前需要本地生成物。

@@ -79,7 +79,7 @@ impl Connection {
                 std::mem::replace(&mut self.decoder, Decoder::new(MAX_FRAME))
                     .finish()
                     .map_err(|_| "ACP 帧不完整".to_owned())?;
-                return Err("CLI 连接已断开，请检查 agy acp 和 agy login。".into());
+                return Err("CLI 连接已断开，请检查 ACP 入口和 CLI 登录状态。".into());
             }
             self.decoder
                 .feed(&buf[..n], |frame| self.frames.push_back(frame))

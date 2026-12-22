@@ -1,0 +1,115 @@
+import Foundation
+import SololabCore
+import Testing
+@testable import Sololab
+
+@MainActor struct CodexTests {
+    @Test func sameNativeIDDoesNotMixProviders() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let path = root.appendingPathComponent("state.db")
+        let store = WorkbenchStore.openWorkspace(at: path, legacy: nil)
+        let entry = HistoryEntry(native: NativeSession(sessionId: "same", cwd: root.path), title: "shared", updatedAt: "1")
+        for agent in [Agent.agy, .codex] {
+            try store.mergeHistory([entry], for: agent)
+        }
+        let codex = try #require(store.chats.first { $0.agent == .codex })
+        let agy = try #require(store.chats.first { $0.agent == .agy && $0.native != nil })
+        #expect(codex.id != agy.id)
+        store.current = codex
+        codex.draft = "pending"
+        codex.syncedAt = "v-codex"
+        store.persist(codex)
+        store.archiveChat(agy)
+        let restored = WorkbenchStore.openWorkspace(at: path, legacy: nil)
+        try restored.mergeHistory([entry], for: .agy)
+        try restored.mergeHistory([entry], for: .codex)
+        #expect(restored.chats.count == 1 && restored.current.agent == .codex)
+        #expect(restored.current.draft == "pending" && restored.current.syncedAt == "v-codex")
+        #expect(restored.current.native?.sessionId == "same")
+        #expect(restored.storageError == nil)
+    }
+
+    @Test func codexStartsAndSendsWhenAntigravityIsMissing() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = root.appendingPathComponent("codex-acp")
+        let script = #"""
+        #!/bin/sh
+        [ "$#" -eq 0 ] || exit 64
+        while IFS= read -r line; do
+            case "$line" in
+            *initialize*) echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}}}}' ;;
+            *session/list*) echo '{"jsonrpc":"2.0","id":2,"result":{"sessions":[]}}' ;;
+            *session/new*) echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"cx","models":{"currentModelId":"codex-test"}}}' ;;
+            *session/prompt*)
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}'
+                echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}' ;;
+            *) exit 1 ;;
+            esac
+        done
+        """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let store = WorkbenchStore(chats: [])
+        store.addProject(root)
+        store.newChat(in: root.lastPathComponent)
+        let engine = RustCoreEngineClient(store: store, endpoints: [.codex: executable, .agy: root.appendingPathComponent("missing")])
+        defer { engine.shutdown() }
+        await engine.start(autoSync: true)
+        #expect(store.launchStatus == nil && store.historyErrors[.agy] != nil && store.historyErrors[.codex] == nil)
+        store.selectAgent(.codex)
+        let chat = store.current
+        chat.draft = "test"
+        engine.send(chat)
+        for _ in 0..<400 where chat.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(chat.native?.sessionId == "cx" && chat.model == "codex-test")
+        #expect(chat.blocks == [.prompt("test", []), .prose("ok")])
+        store.selectAgent(.agy)
+        #expect(store.current !== chat && store.current.native == nil && chat.agent == .codex)
+    }
+
+    // Use a disposable external ACP session. Only load the supplied ID.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SOLOLAB_CODEX_TEST_ID"] != nil))
+    func liveCodexHistory() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let id = try #require(env["SOLOLAB_CODEX_TEST_ID"])
+        let root = URL(fileURLWithPath: try #require(env["SOLOLAB_CODEX_TEST_CWD"])).resolvingSymlinksInPath()
+        let path = root.appendingPathComponent("sololab-test.db")
+        let first = WorkbenchStore.openWorkspace(at: path, legacy: nil)
+        let reader = RustCoreEngineClient(store: first, endpoints: [.codex: nil])
+        await reader.start(autoSync: false)
+        try #require(first.historyError == nil)
+        let entries = try await reader.history(for: .codex)
+        let entry = try #require(entries.first { $0.native.sessionId == id })
+        try #require(URL(fileURLWithPath: entry.native.cwd).resolvingSymlinksInPath().path == root.path)
+        try first.mergeHistory([entry], for: .codex)
+        first.current = try #require(first.chats.first { $0.native?.sessionId == id })
+        await reader.sync(first.current)
+        try #require(first.current.syncError == nil)
+        reader.shutdown()
+        let restored = WorkbenchStore.openWorkspace(at: path, legacy: nil)
+        let app = RustCoreEngineClient(store: restored, endpoints: [.codex: nil])
+        defer { app.shutdown() }
+        let chat = restored.current
+        try #require(chat.agent == .codex && chat.native?.sessionId == id)
+        try #require(chat.blocks.contains { if case let .prose(s) = $0 { s.contains("SOLO-CODEX-274") } else { false } })
+        if let expected = env["SOLOLAB_CODEX_EXPECT_TURNS"] {
+            #expect(chat.blocks.filter { if case .prompt = $0 { true } else { false } }.count == Int(expected))
+        } else {
+            chat.draft = "Do not use tools. Repeat your exact previous reply."
+            app.send(chat)
+            for _ in 0..<900 where chat.running { try await Task.sleep(for: .milliseconds(100)) }
+            try #require(!chat.running && chat.native?.sessionId == id)
+            guard case let .prose(text) = chat.blocks.last else {
+                Issue.record("Codex did not reply: \(String(describing: chat.blocks.last))")
+                return
+            }
+            #expect(text.contains("SOLO-CODEX-274"))
+        }
+        let snapshot = chat.blocks
+        await app.sync(chat)
+        #expect(chat.blocks == snapshot && chat.syncError == nil)
+    }
+}

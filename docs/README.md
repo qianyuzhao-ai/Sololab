@@ -15,7 +15,7 @@
 
 ### 当前进度
 
-主应用已通过 UniFFI 静态链接同仓 Rust 内核。Antigravity 的进程、会话、工具、审批、停止和附件处理全部由 Rust 负责。SQLite 保存项目、侧栏布局和聊天记录。Antigravity 支持终端历史导入、双向续接和重启恢复。其他三家 CLI 尚未接入。首次运行请先执行 `./scripts/build-core.sh`，详见[客户端说明](../app/README.md)。
+主应用已通过 UniFFI 静态链接同仓 Rust 内核。Antigravity 和 Codex 的进程、会话、工具、审批、停止和附件处理全部由 Rust 负责。SQLite 保存项目、侧栏布局和聊天记录。Antigravity 和 Codex 支持并行预连接、历史同步、增量缓存和原会话续接。Grok Build 与 Pi 尚未接入。首次运行请先执行 `./scripts/build-core.sh`，详见[客户端说明](../app/README.md)。
 
 ### 当前仓库导览（`Sololab-Swift`）
 

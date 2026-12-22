@@ -60,7 +60,7 @@ extension Agent {
     }
 
     var isACPIntegrated: Bool {
-        self == .agy
+        provider != nil
     }
 }
 
@@ -152,7 +152,7 @@ extension Agent {
         let envPath = ProcessInfo.processInfo.environment["PATH"] ?? ""
         let home = NSHomeDirectory()
         let searchDirs = envPath.split(separator: ":").map(String.init)
-            + ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin", "\(home)/.npm-global/bin"]
+            + ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin", "\(home)/.npm-global/bin", "\(home)/.local/share/sololab/bin"]
 
         var visited = Set<String>()
         for dir in searchDirs where visited.insert(dir).inserted {

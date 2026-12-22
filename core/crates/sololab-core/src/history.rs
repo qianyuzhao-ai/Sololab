@@ -24,6 +24,8 @@ pub struct HistoryReplay {
 
 #[derive(Clone, uniffi::Record, Serialize, Deserialize)]
 pub struct ChatRecord {
+    #[serde(default)]
+    pub provider: super::Provider,
     pub id: String,
     pub title: String,
     pub project: Option<String>,
@@ -55,7 +57,10 @@ fn failure(e: impl std::fmt::Display) -> HistoryError {
 impl WorkspaceDb {
     pub fn save_chat(&self, chat: ChatRecord) -> Result<(), HistoryError> {
         let bytes = serde_json::to_vec(&chat).map_err(failure)?;
-        let remote = chat.native.as_ref().map(|n| &n.session_id);
+        let remote = chat
+            .native
+            .as_ref()
+            .map(|n| chat.provider.storage_key(&n.session_id));
         self.db
             .lock()
             .unwrap()
@@ -100,7 +105,11 @@ impl WorkspaceDb {
                 let Some(native) = &row.native else { continue };
                 let bytes = serde_json::to_vec(&row).map_err(failure)?;
                 if insert
-                    .execute(rusqlite::params![row.id, native.session_id, bytes])
+                    .execute(rusqlite::params![
+                        row.id,
+                        row.provider.storage_key(&native.session_id),
+                        bytes
+                    ])
                     .map_err(failure)?
                     == 1
                 {
@@ -157,10 +166,7 @@ pub fn same_dir(a: &str, b: &str) -> bool {
 
 impl Engine {
     fn fetch_catalog(&self, list: bool) -> Result<Vec<HistoryEntry>, HistoryError> {
-        let exe = self
-            .executable
-            .as_ref()
-            .ok_or_else(|| failure("未找到 agy"))?;
+        let exe = self.program.as_ref().map_err(failure)?;
         self.runtime
             .block_on(self.catalog.fetch(exe, list))
             .map_err(failure)
@@ -179,10 +185,7 @@ impl Engine {
     }
 
     pub fn read_history(&self, native: NativeSession) -> Result<HistoryReplay, HistoryError> {
-        let exe = self
-            .executable
-            .as_ref()
-            .ok_or_else(|| failure("未找到 agy"))?;
+        let exe = self.program.as_ref().map_err(failure)?;
         self.runtime.block_on(async {
             timeout(Duration::from_secs(45), session::read(exe, &native))
                 .await
