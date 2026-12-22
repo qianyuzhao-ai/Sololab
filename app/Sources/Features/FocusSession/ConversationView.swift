@@ -53,6 +53,14 @@ struct ConversationView: View {
                         )
                     }
 
+                    if let diagnostic = chat.lastDiagnostic, !diagnostic.isEmpty {
+                        JSONTreeSectionView(
+                            title: "CLI 脱敏诊断输出（stderr）",
+                            rawText: diagnostic,
+                            defaultExpanded: false
+                        )
+                    }
+
                     Color.clear
                         .frame(height: DS.Space.xxl)
                         .id("bottom")

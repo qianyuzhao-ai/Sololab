@@ -245,6 +245,8 @@ struct DecisionRecordRowView: View {
             "xmark.circle"
         case .expired:
             "exclamationmark.triangle"
+        case .failed:
+            "exclamationmark.circle.fill"
         }
     }
 
@@ -259,20 +261,27 @@ struct DecisionRecordRowView: View {
         case .cancelled:
             return "已取消\(prefix) · \(receipt.title)"
         case .expired:
-            return "连接断开，请求已失效 · \(receipt.title)"
+            return "连接已断开，请求已失效 · \(receipt.title)"
+        case .failed:
+            let attempted = receipt.choice.map { "（\($0)）" } ?? ""
+            return "决策写回失败\(attempted) · \(receipt.title)"
         }
+    }
+
+    private var foregroundColor: Color {
+        receipt.outcome == .failed ? DS.Color.statusDanger : DS.Color.contentSecondary
     }
 
     var body: some View {
         HStack(spacing: DS.Space.sm) {
             Image(systemName: symbolName)
                 .font(DS.Typography.caption)
-                .foregroundStyle(DS.Color.contentTertiary)
+                .foregroundStyle(receipt.outcome == .failed ? DS.Color.statusDanger : DS.Color.contentTertiary)
                 .frame(width: DS.Size.iconLg)
 
             Text(summaryText)
                 .font(DS.Typography.caption)
-                .foregroundStyle(DS.Color.contentSecondary)
+                .foregroundStyle(foregroundColor)
                 .lineLimit(2)
 
             Spacer(minLength: DS.Space.sm)

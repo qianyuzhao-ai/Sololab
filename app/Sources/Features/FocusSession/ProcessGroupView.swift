@@ -299,7 +299,27 @@ struct ToolTimelineRowView: View {
 
     @ViewBuilder
     private var expandedDetail: some View {
+        let diffPaths = Set(item.diffs.map(\.path))
+        let distinctLocations = item.locations.filter { !diffPaths.contains($0) }
+        let rawText = item.detail.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasPrimaryOutput = !item.diffs.isEmpty
+            || !(item.terminalOutput?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            || !item.media.isEmpty
+            || !rawText.isEmpty
+
         VStack(alignment: .leading, spacing: DS.Space.sm) {
+            if !distinctLocations.isEmpty {
+                ToolLocationsBar(locations: distinctLocations)
+            }
+
+            if let inputJSON = item.rawInputJSON, !inputJSON.isEmpty {
+                JSONTreeSectionView(
+                    title: "参数",
+                    rawText: inputJSON,
+                    defaultExpanded: !hasPrimaryOutput
+                )
+            }
+
             if !item.diffs.isEmpty {
                 DiffPreviewView(diffs: item.diffs)
             }
@@ -308,25 +328,21 @@ struct ToolTimelineRowView: View {
                 TerminalOutputView(output: term)
             }
 
-            if item.diffs.isEmpty && item.terminalOutput == nil {
-                let raw = item.detail.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !raw.isEmpty {
-                    RawToolDetailPanel(text: raw)
-                } else if !item.locations.isEmpty {
-                    BoundedScrollArea(maxHeight: DS.Size.toolDetailMaxHeight, allowsHorizontalScroll: true) {
-                        VStack(alignment: .leading, spacing: DS.Space.xxs) {
-                            ForEach(item.locations, id: \.self) { loc in
-                                Text(loc)
-                                    .font(DS.Typography.code)
-                                    .foregroundStyle(DS.Color.contentSecondary)
-                                    .textSelection(.enabled)
-                            }
-                        }
-                        .padding(DS.Space.md)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.sm, style: .continuous))
+            if !item.media.isEmpty {
+                ForEach(Array(item.media.enumerated()), id: \.offset) { _, mediaPayload in
+                    MediaBlockView(payload: mediaPayload)
                 }
+            }
+
+            if !rawText.isEmpty {
+                RawToolDetailPanel(text: rawText)
+            } else if let outputJSON = item.rawOutputJSON, !outputJSON.isEmpty,
+                      item.diffs.isEmpty, item.terminalOutput == nil, item.media.isEmpty {
+                JSONTreeSectionView(
+                    title: "结果",
+                    rawText: outputJSON,
+                    defaultExpanded: true
+                )
             }
         }
     }
@@ -338,34 +354,24 @@ private struct RawToolDetailPanel: View {
     @State private var copied = false
 
     var body: some View {
-        BoundedScrollArea(maxHeight: DS.Size.toolDetailMaxHeight, allowsHorizontalScroll: true) {
-            Text(text)
-                .font(DS.Typography.code)
-                .foregroundStyle(DS.Color.contentSecondary)
-                .lineSpacing(DS.Typography.codeLineSpacing)
-                .textSelection(.enabled)
-                .padding(.leading, DS.Space.md)
-                .padding(.trailing, DS.Space.xxxl)
-                .padding(.vertical, DS.Space.md)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.sm, style: .continuous))
-        .overlay(alignment: .topTrailing) {
-            HStack(spacing: 0) {
-                IconButton(copied ? "checkmark" : "doc.on.doc", label: copied ? "已复制内容" : "复制内容") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text, forType: .string)
-                    copied = true
-                    Task {
-                        try? await Task.sleep(for: .seconds(2))
-                        copied = false
+        SegmentedPlainOutputView(text: text)
+            .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.sm, style: .continuous))
+            .overlay(alignment: .topTrailing) {
+                HStack(spacing: 0) {
+                    IconButton(copied ? "checkmark" : "doc.on.doc", label: copied ? "已复制内容" : "复制内容") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(text, forType: .string)
+                        copied = true
+                        Task {
+                            try? await Task.sleep(for: .seconds(2))
+                            copied = false
+                        }
                     }
                 }
+                .padding(DS.Space.xs)
+                .opacity(hovered || copied ? 1 : 0)
             }
-            .padding(DS.Space.xs)
-            .opacity(hovered || copied ? 1 : 0)
-        }
-        .onHover { hovered = $0 }
+            .onHover { hovered = $0 }
     }
 }
 

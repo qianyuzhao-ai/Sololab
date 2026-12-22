@@ -49,6 +49,9 @@ struct ToolItem: Equatable, Sendable {
     var locations: [String]
     var diffs: [FileDiff]
     var terminalOutput: String?
+    var media: [MediaPayload]
+    var rawInputJSON: String?
+    var rawOutputJSON: String?
     var detail: String
 
     init(
@@ -59,6 +62,9 @@ struct ToolItem: Equatable, Sendable {
         locations: [String] = [],
         diffs: [FileDiff] = [],
         terminalOutput: String? = nil,
+        media: [MediaPayload] = [],
+        rawInputJSON: String? = nil,
+        rawOutputJSON: String? = nil,
         detail: String = ""
     ) {
         self.id = id
@@ -68,6 +74,9 @@ struct ToolItem: Equatable, Sendable {
         self.locations = locations
         self.diffs = diffs
         self.terminalOutput = terminalOutput
+        self.media = media
+        self.rawInputJSON = rawInputJSON
+        self.rawOutputJSON = rawOutputJSON
         self.detail = detail
     }
 
@@ -89,6 +98,9 @@ struct ToolItem: Equatable, Sendable {
     var hasExpandableContent: Bool {
         !diffs.isEmpty
             || !(terminalOutput?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            || !media.isEmpty
+            || !(rawInputJSON?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            || !(rawOutputJSON?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
             || !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !locations.isEmpty
     }
@@ -183,10 +195,31 @@ struct DecisionReceipt: Equatable, Sendable {
     }
 }
 
+struct QuestionSummarySnapshot: Equatable, Sendable {
+    var id: String
+    var title: String
+    var status: ToolStatus
+    var items: [QuestionPromptItem]
+
+    init(
+        id: String = "",
+        title: String = "交互问答",
+        status: ToolStatus = .completed,
+        items: [QuestionPromptItem] = []
+    ) {
+        self.id = id
+        self.title = title
+        self.status = status
+        self.items = items
+    }
+}
+
 enum Block: Equatable, Sendable {
     case prompt(String, [String])
     case thought(String)
     case plan(PlanSnapshot)
+    case media(MediaPayload)
+    case questionSummary(QuestionSummarySnapshot)
     case tool(ToolItem)
     case prose(String)
     case code(String, String)
@@ -415,8 +448,15 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable, Codable {
     var syncing = false
     var syncError: String?
     var contextUsage: ContextUsage?
+    var availableCommands: [SlashCommandItem] = []
+    var lastDiagnostic: String?
     var usage: [TurnUsage] = []
     var streamRevision: UInt64 = 0
+
+    var contextUsagePercent: Int? {
+        guard let ctx = contextUsage, ctx.size > 0 else { return nil }
+        return Int(min(100, round(Double(ctx.used) * 100.0 / Double(ctx.size))))
+    }
 
     var waiting: Bool {
         blocks.contains {

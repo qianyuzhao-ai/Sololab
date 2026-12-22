@@ -141,6 +141,7 @@ import SololabCore
         chat.files = []
         chat.running = true
         chat.syncError = nil
+        chat.lastDiagnostic = nil
         chat.bumpRevision()
         store?.persist(chat)
         observers[id] = Task { [weak self, weak chat] in
@@ -156,7 +157,7 @@ import SololabCore
                         chat.blocks = replay.map(Block.init)
                         start = chat.blocks.count
                     }
-                    if let catalog = view.catalog, store?.agentCatalogs[agent] == nil {
+                    if let catalog = view.catalog {
                         store?.updateCatalog(catalog, for: agent)
                     }
                     if let model = view.model { chat.model = model }
@@ -172,6 +173,22 @@ import SololabCore
                     }
                     if let usage = view.contextUsage {
                         chat.contextUsage = usage
+                    }
+                    if !view.availableCommands.isEmpty {
+                        chat.availableCommands = view.availableCommands
+                    }
+                    if let diag = view.diagnostic, !diag.isEmpty {
+                        chat.lastDiagnostic = diag
+                    }
+                    if let remoteTitle = view.sessionTitle, !remoteTitle.isEmpty {
+                        let autoPrefix = String(text.prefix(32))
+                        let followsRemote = chat.title == "新聊天"
+                            || chat.title == chat.sourceTitle
+                            || chat.title == autoPrefix
+                        chat.sourceTitle = remoteTitle
+                        if followsRemote {
+                            chat.title = remoteTitle
+                        }
                     }
                     // The terminal snapshot is consumed once. Replay and streaming updates never add turns.
                     if !view.running, var usage = view.turnUsage {
@@ -383,6 +400,15 @@ extension Block {
             .thought(text: text)
         case let .plan(snapshot):
             .plan(planId: snapshot.planId, markdown: snapshot.markdown, entries: snapshot.entries)
+        case let .media(payload):
+            .media(payload: payload)
+        case let .questionSummary(summary):
+            .questionSummary(
+                id: summary.id,
+                title: summary.title,
+                status: summary.status,
+                items: summary.items
+            )
         case let .code(language, source):
             .code(language: language, source: source)
         case let .prose(text):
@@ -396,6 +422,9 @@ extension Block {
                 locations: item.locations,
                 diffs: item.diffs,
                 terminalOutput: item.terminalOutput,
+                media: item.media,
+                rawInputJson: item.rawInputJSON,
+                rawOutputJson: item.rawOutputJSON,
                 detail: item.detail
             )
         case let .decisionRecord(receipt):
@@ -420,11 +449,20 @@ extension Block {
             self = .thought(text)
         case let .plan(planId, markdown, entries):
             self = .plan(PlanSnapshot(planId: planId, markdown: markdown, entries: entries))
+        case let .media(payload):
+            self = .media(payload)
+        case let .questionSummary(id, title, status, items):
+            self = .questionSummary(QuestionSummarySnapshot(
+                id: id,
+                title: title,
+                status: status,
+                items: items
+            ))
         case let .code(language, source):
             self = .code(language, source)
         case let .text(text):
             self = .prose(text)
-        case let .tool(id, kind, title, status, locations, diffs, terminalOutput, detail):
+        case let .tool(id, kind, title, status, locations, diffs, terminalOutput, media, rawInputJson, rawOutputJson, detail):
             self = .tool(ToolItem(
                 id: id,
                 kind: kind,
@@ -433,6 +471,9 @@ extension Block {
                 locations: locations,
                 diffs: diffs,
                 terminalOutput: terminalOutput,
+                media: media,
+                rawInputJSON: rawInputJson,
+                rawOutputJSON: rawOutputJson,
                 detail: detail
             ))
         case let .decisionRecord(category, title, choice, outcome):

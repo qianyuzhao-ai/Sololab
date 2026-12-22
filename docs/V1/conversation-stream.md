@@ -138,15 +138,16 @@ flowchart LR
 ```
 
 - `Output` 扩展定义：
-  - `Prompt { text, files }`、`Text { text }`、`Code { language, source }`、`Note { text }` 保持既有序列化形态，`reconcile_history` 继续以提问顺序与正文前缀校验合并。
-  - 新增 `Thought { text }`：接收 `agent_thought_chunk`，连续思考片段合并，跨工具或正文分段。
-  - 新增 `Plan { plan_id, markdown, entries }`：接收 `plan` 与 `plan_update`，按 `plan_id` 原地替换快照。
-  - 扩展 `Tool { id, kind, title, status, locations, diffs, terminal_output, detail }`：按 `toolCallId` 增量更新状态与标题；收到 `content` 时整体替换，解析 `diff`（区分 `old_text: None` 与 `Some("")`）和 `terminal`，剥离 ANSI 控制序列。`detail` 继续标记 `#[serde(skip)]` 仅用于实时会话展示，结构化摘要、状态与文件路径可随快照持久化。
-  - 新增 `DecisionRecord { category, title, choice, outcome }`：保存已选择、已取消或已失效的审批结果，替代拼入 `Note` 的临时字符串。
-- `Decision` 扩展定义：
-  - 包含 `token`、`category`（`Permission` / `ExtensionQuestion`）、`title`、`tool_kind`、`detail`、`diffs` 与 `options: Vec<DecisionChoice>`（含 `option_id`、`name`、`kind`）。
-- 非正文通知处理：
-  - `usage_update`、`session_info_update`、`available_commands_update`、`config_option_update`、`current_mode_update` 与 `_x.ai/settings/update` 不生成 `Output` 块；未知可见内容块用 `Note { text: "暂不支持的内容" }` 占位并继续读取后续帧。
+  - `Prompt { text, files }`、`Text { text }`、`Code { language, source }`、`Note { text }` 保持既有序列化形态，`user_message_chunk` 与 `agent_message_chunk` 按角色、`messageId` 及相邻块类型合并。
+  - 新增 `Thought { text }`：接收 `agent_thought_chunk`，连续思考片段合并；迟到思考片段插入在末尾正文之前，不覆盖或切断正在输出的正文。
+  - 新增 `Plan { plan_id, markdown, entries }`：握手声明 `clientCapabilities.plan: {}`，接收 `plan` 与 `plan_update`，按 `plan_id` 原地替换快照。
+  - 新增 `Media { payload }`：接收 `image`、`audio`、`resource` 与 `resource_link`，保持混排顺序，按安全 MIME 与 4 MiB Base64 上限解码缩略图、按需播放音频或展示资源卡片，不自动请求外部链接或打开未核实的本机路径。
+  - 新增 `QuestionSummary { id, title, status, items }`：将 `ask_question`、`request_user_input` 等交互问答工具从折叠工具组中提至顶层常驻展示，保留题目、选项与已选答案。
+  - 扩展 `Tool { id, kind, title, status, locations, diffs, terminal_output, media, raw_input_json, raw_output_json, detail }`：独立渲染 `locations` 文件定位与可折叠脱敏键值结构树（`JSONTreeSectionView`），已展示结构化结果的不再重复平铺原始输出，超长纯文本按 200 行分段加载。
+  - 新增 `DecisionRecord { category, title, choice, outcome }`：覆盖 `Selected`、`Cancelled`、`Expired`（进程断连失效）与 `Failed`（管道写回失败）四种终态。
+- 非正文通知与诊断处理：
+  - `usage_update` 的 `context_usage` 在输入框控制栏独立展示上下文占用百分比（不混入累计消耗，缺失费用不显示为零）；`session_info_update` 更新未手动改名的会话标题；`available_commands_update` 提供输入框斜杠命令菜单；`config_option_update` 仅在实时会话更新配置，历史回放不覆盖当前连接设置；子进程 `stderr` 写入 16 KiB 脱敏诊断缓冲并在异常时支持折叠查看。
+  - `DesignLab`（`⇧⌘D`）内置基于 `replay_acp_frames` 的逐帧/连续/暂停/重放播放器，支持四组协议样本与实时/历史双栏并排对照。
 
 ---
 

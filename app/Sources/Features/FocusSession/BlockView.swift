@@ -134,6 +134,12 @@ struct ConversationTurnView: View {
         case let .plan(_, snapshot):
             PlanBlockView(snapshot: snapshot)
 
+        case let .questionSummary(_, summary):
+            QuestionSummaryCardView(summary: summary, agent: agent)
+
+        case let .media(_, payload):
+            MediaBlockView(payload: payload)
+
         case let .prose(_, text, isStreaming):
             MarkdownStreamView(text: text, isStreaming: isStreaming)
 
@@ -180,6 +186,12 @@ struct BlockView: View {
 
         case let .plan(snapshot):
             PlanBlockView(snapshot: snapshot)
+
+        case let .media(payload):
+            MediaBlockView(payload: payload)
+
+        case let .questionSummary(summary):
+            QuestionSummaryCardView(summary: summary, agent: agent)
 
         case let .tool(item):
             ToolTimelineRowView(item: item)

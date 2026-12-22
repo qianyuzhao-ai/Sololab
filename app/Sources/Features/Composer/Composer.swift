@@ -89,7 +89,46 @@ struct Composer: View {
                 AccessModePicker(chat: chat, catalog: catalog)
                     .disabled(busy)
 
+                if !chat.availableCommands.isEmpty {
+                    Menu {
+                        ForEach(Array(chat.availableCommands.enumerated()), id: \.offset) { _, cmd in
+                            Button {
+                                let prefix = "/\(cmd.name) "
+                                if chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    chat.draft = prefix
+                                } else if !chat.draft.hasPrefix(prefix) {
+                                    chat.draft = prefix + chat.draft
+                                }
+                            } label: {
+                                if cmd.description.isEmpty {
+                                    Text("/\(cmd.name)")
+                                } else {
+                                    Text("/\(cmd.name) — \(cmd.description)")
+                                }
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "slash.circle")
+                            .font(DS.Typography.control)
+                            .foregroundStyle(DS.Color.contentSecondary)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .disabled(busy)
+                    .help("可用命令")
+                }
+
                 Spacer(minLength: DS.Space.md)
+
+                if let pct = chat.contextUsagePercent, let ctx = chat.contextUsage {
+                    Text("上下文 \(pct)%")
+                        .font(DS.Typography.caption)
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                        .foregroundStyle(pct >= 85 ? DS.Color.statusWarning : DS.Color.contentSecondary)
+                        .padding(.trailing, DS.Space.xs)
+                        .help("上下文占用 \(ctx.used) / \(ctx.size)")
+                }
 
                 ActionButton(
                     systemImage: busy ? "stop.fill" : "arrow.up",

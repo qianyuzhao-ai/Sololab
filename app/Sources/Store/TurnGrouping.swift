@@ -139,6 +139,8 @@ struct ProcessGroup: Equatable, Identifiable, Sendable {
 enum TurnRenderItem: Equatable, Identifiable, Sendable {
     case processGroup(ProcessGroup)
     case plan(id: String, snapshot: PlanSnapshot)
+    case questionSummary(id: String, summary: QuestionSummarySnapshot)
+    case media(id: String, payload: MediaPayload)
     case prose(id: String, text: String, isStreaming: Bool)
     case code(id: String, language: String, source: String)
     case pendingDecision(id: String, decision: PendingDecision)
@@ -148,6 +150,8 @@ enum TurnRenderItem: Equatable, Identifiable, Sendable {
         switch self {
         case let .processGroup(group): group.id
         case let .plan(id, _),
+             let .questionSummary(id, _),
+             let .media(id, _),
              let .prose(id, _, _),
              let .code(id, _, _),
              let .pendingDecision(id, _),
@@ -245,6 +249,19 @@ enum TurnGrouping {
                     flushProcessGroup(followedByProseOrEnd: hasLaterProse || !turnRunning)
                     let planKey = snapshot.planId.map { "\(turnID)-plan-\($0)" } ?? itemID
                     items.append(.plan(id: planKey, snapshot: snapshot))
+                case let .questionSummary(summary):
+                    // Interactive Q&A summaries remain visible outside the collapsed process summary.
+                    let hasLaterProse = raw.responseBlocks[(bIdx + 1)...].contains {
+                        if case .prose = $0 { return true }
+                        if case .code = $0 { return true }
+                        return false
+                    }
+                    flushProcessGroup(followedByProseOrEnd: hasLaterProse || !turnRunning)
+                    let qaKey = summary.id.isEmpty ? itemID : "\(turnID)-qa-\(summary.id)-\(bIdx)"
+                    items.append(.questionSummary(id: qaKey, summary: summary))
+                case let .media(payload):
+                    flushProcessGroup(followedByProseOrEnd: true)
+                    items.append(.media(id: itemID, payload: payload))
                 case let .prose(text):
                     flushProcessGroup(followedByProseOrEnd: true)
                     items.append(.prose(id: itemID, text: text, isStreaming: turnRunning && isTrailingBlock))

@@ -203,4 +203,64 @@ import Testing
         }
         #expect(chat.blocks[4] == .prose("```swift\nlet ok = true\n```"))
     }
+
+    @Test func multimodalQuestionSummaryJSONTreeAndLiveVsHistoryReplay() {
+        // 1. JSON structure tree parsing
+        let tree = JSONTreeNodeValue.parse(from: #"{"Path":"/tmp/a.swift","Lines":[1,2]}"#)
+        #expect(tree != nil)
+        #expect(JSONTreeNodeValue.parse(from: "plain string output") == nil)
+
+        // 2. QuestionSummary & Media remain top-level visible outside ProcessGroup
+        let blocks: [Block] = [
+            .prompt("开始", []),
+            .thought("先准备问题"),
+            .questionSummary(QuestionSummarySnapshot(
+                id: "qa-1",
+                title: "扩展问答",
+                status: .completed,
+                items: [QuestionPromptItem(question: "格式？", options: ["表格", "列表"], answer: "表格", multiSelect: false)]
+            )),
+            .media(MediaPayload(
+                kind: .image,
+                mimeType: "image/png",
+                name: "shot.png",
+                uri: nil,
+                dataBase64: nil,
+                textPreview: nil,
+                byteSize: 128
+            )),
+            .prose("按表格输出。")
+        ]
+        let turns = TurnGrouping.build(blocks: blocks, isSessionRunning: false)
+        #expect(turns.count == 1)
+        #expect(turns[0].items.count == 4)
+        if case let .processGroup(group) = turns[0].items[0] {
+            #expect(group.shouldAutoCollapse)
+        } else {
+            Issue.record("Expected collapsed thought group before QuestionSummary")
+        }
+        if case .questionSummary = turns[0].items[1] {
+        } else {
+            Issue.record("Expected top-level QuestionSummary item")
+        }
+        if case .media = turns[0].items[2] {
+        } else {
+            Issue.record("Expected top-level Media item")
+        }
+
+        // 3. UniFFI frame-by-frame replay: Live vs History isolation for pi-demo
+        let piFrames = [
+            #"{"jsonrpc": "2.0", "method": "session/request_permission", "id": 7, "params": {"sessionId": "pi-demo", "toolCall": {"toolCallId": "q1", "title": "选择输出格式", "rawInput": {"method": "select"}}, "options": [{"optionId": "0", "name": "表格", "kind": "allow_once"}, {"optionId": "1", "name": "列表", "kind": "allow_once"}]}}"#,
+            #"{"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "pi-demo", "update": {"sessionUpdate": "usage_update", "used": 250, "size": 1000}}}"#
+        ]
+        let live = replayAcpFrames(sessionId: "pi-demo", lines: piFrames, asHistory: false)
+        let history = replayAcpFrames(sessionId: "pi-demo", lines: piFrames, asHistory: true)
+        #expect(live.decision?.category == .extensionQuestion)
+        #expect(live.decision?.title == "选择输出格式")
+        #expect(history.decision == nil)
+
+        let chat = Conversation("测试", .pi)
+        chat.contextUsage = live.contextUsage
+        #expect(chat.contextUsagePercent == 25)
+    }
 }
