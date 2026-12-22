@@ -269,6 +269,50 @@ final class ModelConfigActionTarget: NSObject {
     }
 }
 
+extension ModeOption {
+    var localizedTitle: String {
+        Self.localizedTitle(id: id, fallback: name)
+    }
+
+    var localizedDescription: String? {
+        switch id {
+        case "default":
+            "编辑文件与执行命令前按权限设置询问"
+        case "accept-edits":
+            "自动批准工作区内的文件编辑，无需每次确认"
+        case "auto":
+            "自动批准文件编辑与安全命令，仅在不可逆操作前询问"
+        case "plan":
+            "执行任务前先进行审慎规划"
+        case "read-only":
+            "编辑文件与访问互联网前均需确认"
+        case "workspace-write":
+            "允许编辑工作区文件；写入工作区外或访问网络前询问"
+        case "agent":
+            "仅对检测到潜在风险的操作请求确认"
+        case "agent-full-access":
+            "无限制访问互联网及本机任意文件"
+        default:
+            description
+        }
+    }
+
+    static func localizedTitle(id: String, fallback: String? = nil) -> String {
+        switch id {
+        case "default": "默认权限"
+        case "accept-edits": "自动允许编辑"
+        case "auto": "自动审批"
+        case "plan": "规划模式"
+        case "read-only": "只读权限"
+        case "workspace-write": "工作区读写"
+        case "agent": "自动审查"
+        case "agent-full-access": "完全访问权限"
+        default:
+            if let fallback, !fallback.isEmpty { fallback } else { id }
+        }
+    }
+}
+
 struct AccessModePicker: View {
     let chat: Conversation
     let catalog: SessionCatalog?
@@ -297,19 +341,19 @@ struct AccessModePicker: View {
 
     private var summaryTitle: String {
         if let option = activeOption {
-            return option.name
+            return option.localizedTitle
+        }
+        if let modeId = chat.modeId, !modeId.isEmpty {
+            return ModeOption.localizedTitle(id: modeId, fallback: chat.modeName)
         }
         if let explicit = chat.modeName, !explicit.isEmpty {
             return explicit
         }
-        if let modeId = chat.modeId, !modeId.isEmpty {
-            return modeId
-        }
-        return "Default"
+        return "默认权限"
     }
 
     private var tooltipText: String {
-        if let desc = activeOption?.description, !desc.isEmpty {
+        if let desc = activeOption?.localizedDescription, !desc.isEmpty {
             return "访问权限：\(summaryTitle) — \(desc)"
         }
         return "访问权限：\(summaryTitle)"
@@ -357,14 +401,14 @@ struct AccessModePicker: View {
                 ?? catalog.currentModeId
             for option in catalog.modes {
                 let item = NSMenuItem(
-                    title: option.name,
+                    title: option.localizedTitle,
                     action: #selector(AccessModeActionTarget.selectMode(_:)),
                     keyEquivalent: ""
                 )
                 item.target = target
                 item.representedObject = option
                 item.state = option.id == activeId ? .on : .off
-                item.toolTip = option.description
+                item.toolTip = option.localizedDescription
                 item.isEnabled = true
                 menu.addItem(item)
             }

@@ -54,7 +54,36 @@ struct AgentPickerTests {
         #expect(menu.items[1].title == "Gemini Carbon")
     }
 
-    @Test func accessModeMenuShowsRawEnglishACPNamesWithTooltipsAndAppliesSelectionViaACP() async throws {
+    @Test func accessModeMenuLocalizesBothCLIModeSetsAndAppliesSelectionViaACP() async throws {
+        let agyChat = Conversation("新聊天", .agy, project: nil, modeId: "default")
+        let agyCatalog = SessionCatalog(
+            modelConfigId: "model",
+            currentModelId: nil,
+            models: [],
+            thoughtConfigId: nil,
+            currentThoughtLevel: nil,
+            thoughtLevels: [],
+            modeConfigId: "mode",
+            currentModeId: "default",
+            modes: [
+                ModeOption(id: "default", name: "Default", description: "Ask before edits and commands, per your permission settings."),
+                ModeOption(id: "accept-edits", name: "Accept edits", description: "Approve file edits in the workspace without asking."),
+                ModeOption(id: "auto", name: "Auto", description: "Approve edits and safe commands; ask before irreversible actions."),
+                ModeOption(id: "plan", name: "Plan", description: "Plan carefully before executing a task."),
+                ModeOption(id: "custom-future", name: "Custom Future", description: "Fallback description")
+            ]
+        )
+        let agyTarget = AccessModeActionTarget(chat: agyChat)
+        let agyMenu = AccessModePicker.buildMenu(
+            chat: agyChat,
+            catalog: agyCatalog,
+            summaryTitle: "默认权限",
+            target: agyTarget
+        )
+        #expect(agyMenu.items.map(\.title) == ["默认权限", "自动允许编辑", "自动审批", "规划模式", "Custom Future"])
+        #expect(agyMenu.items[0].toolTip == "编辑文件与执行命令前按权限设置询问")
+        #expect(agyMenu.items[4].toolTip == "Fallback description")
+
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -103,7 +132,7 @@ struct AgentPickerTests {
         await engine.start(autoSync: false)
 
         let catalog = try #require(store.agentCatalogs[.codex])
-        #expect(catalog.modes.map(\.name) == ["Read-only", "Workspace access", "Auto review", "Full access"])
+        #expect(catalog.modes.map(\.localizedTitle) == ["只读权限", "工作区读写", "自动审查", "完全访问权限"])
         #expect(chat.modeId == "agent-full-access")
         #expect(chat.modeName == "Full access")
 
@@ -111,14 +140,14 @@ struct AgentPickerTests {
         let menu = AccessModePicker.buildMenu(
             chat: chat,
             catalog: catalog,
-            summaryTitle: chat.modeName ?? "Default",
+            summaryTitle: "完全访问权限",
             target: target
         )
         #expect(menu.items.count == 4)
         #expect(menu.items.allSatisfy { !$0.isSectionHeader })
         #expect(menu.items.allSatisfy { $0.attributedTitle == nil })
-        #expect(menu.items.map(\.title) == ["Read-only", "Workspace access", "Auto review", "Full access"])
-        #expect(menu.items[1].toolTip == "Edit workspace files; ask before writing outside the workspace.")
+        #expect(menu.items.map(\.title) == ["只读权限", "工作区读写", "自动审查", "完全访问权限"])
+        #expect(menu.items[1].toolTip == "允许编辑工作区文件；写入工作区外或访问网络前询问")
         #expect(menu.items[3].state == .on)
 
         target.selectMode(menu.items[1])
