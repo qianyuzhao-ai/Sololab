@@ -19,7 +19,7 @@
 - `Return` 发送，`Shift + Return` 换行。输入框的 `@` 菜单附加示例文件名。切换已有消息对话的 Agent 会自动创建新会话。
 - 在 `Sources/EngineBridge/Samples.swift` 编辑样本，在 `Sources/EngineBridge/PreviewMockEngine.swift` 调整模拟回复。Codex 展示代码和工具，Antigravity 展示审批，Grok Build 展示计划，Pi 展示选择题。
 
-当前 Phase 0 预览所有状态仅保存在进程内存中，不连接真实 CLI 或执行本机命令。
+当前 Phase 0 预览使用本机 UserDefaults 保存侧栏拖拽顺序和置顶状态。重启时按标识恢复仍存在的项目和会话。临时新增的文件夹、聊天和消息仅保存在进程内存中。预览不连接真实 CLI 或执行本机命令。
 
 ## 代码结构
 

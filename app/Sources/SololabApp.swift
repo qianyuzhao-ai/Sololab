@@ -1,7 +1,9 @@
 import SwiftUI
 
 @main struct SololabApp: App {
-    @State private var store = Samples.store()
+    @State private var store = Samples.store(
+        sidebarDefaults: UserDefaults(suiteName: "dev.sololab.swift.preview")
+    )
     private let engine = PreviewMockEngine()
 
     init() {

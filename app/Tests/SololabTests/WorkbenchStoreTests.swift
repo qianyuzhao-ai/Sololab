@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import Sololab
 
@@ -81,6 +82,41 @@ import Testing
         #expect(store.sidebarItems.regular.map(\.id) == [newest, .folder("Empty"), .folder("B"), chat])
         store.archiveChat(note)
         #expect(store.sidebarItems.regular.map(\.id) == [newest, .folder("Empty"), .folder("B")])
+    }
+
+    @Test func sidebarLayoutSurvivesRelaunch() throws {
+        let suite = "SololabTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = Samples.store(sidebarDefaults: defaults)
+        let note = try #require(store.chats.first { $0.project == nil })
+        let child = try #require(store.chats.first { $0.project == "Sololab-Swift" })
+        store.moveSidebarItems([.chat(note.id)], before: .folder("Sololab-Rust"))
+        store.togglePin(child)
+        store.moveSidebarItems([.chat(child.id)], before: .folder("Agent OS"))
+        let expected = store.sidebarItems
+
+        let restored = Samples.store(sidebarDefaults: UserDefaults(suiteName: suite))
+        #expect(restored.sidebarItems.pinned.map(\.id) == expected.pinned.map(\.id))
+        #expect(restored.sidebarItems.regular.map(\.id) == expected.regular.map(\.id))
+        #expect(Samples.store().sidebarItems.pinned.count == 1)
+    }
+
+    @Test func sidebarLayoutHandlesMissingAndRenamedRows() throws {
+        let suite = "SololabTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = Samples.store(sidebarDefaults: defaults)
+        store.beginRenamingProject("Labs")
+        store.renamingProjectDraft = "Renamed"
+        store.commitRenamingProject()
+        store.newUngroupedChat()
+        store.moveSidebarItems([.folder("Renamed")], before: .folder("Sololab-Swift"))
+
+        let restored = Samples.store(sidebarDefaults: defaults)
+        #expect(restored.sidebarItems.regular.first?.id == .folder("Labs"))
+        #expect(restored.sidebarItems.regular.count == Samples.store().sidebarItems.regular.count)
     }
 
     @Test func sidebarReorderingRespectsPinBoundary() {

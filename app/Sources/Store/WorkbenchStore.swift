@@ -7,6 +7,8 @@ import Observation
     var workspaceProjects: [WorkspaceProject]
     var current: Conversation
     var query = ""
+    private let sidebarDefaults: UserDefaults?
+    private var originalFolderNames: [String: String] = [:]
     private var sidebarOrder: [SidebarItem.ID] = []
     var expandedProjects: Set<String>
 
@@ -19,8 +21,10 @@ import Observation
     init(
         chats: [Conversation],
         projects: [WorkspaceProject]? = nil,
-        expandedProjects: Set<String>? = nil
+        expandedProjects: Set<String>? = nil,
+        sidebarDefaults: UserDefaults? = nil
     ) {
+        self.sidebarDefaults = sidebarDefaults
         let initial = chats.first ?? Conversation("新聊天", .codex, project: nil)
         let resolvedChats = chats.isEmpty ? [initial] : chats
         self.chats = resolvedChats
@@ -41,6 +45,7 @@ import Observation
         } else {
             self.expandedProjects = []
         }
+        restoreSidebarLayout()
     }
 
     var projects: [String] {
@@ -74,7 +79,7 @@ import Observation
     }
 
     enum SidebarItem: Identifiable {
-        enum ID: Hashable {
+        enum ID: Hashable, Codable {
             case folder(String)
             case chat(UUID)
         }
@@ -87,6 +92,44 @@ import Observation
             case .folder(let project): .folder(project.id)
             case .chat(let chat): .chat(chat.id)
             }
+        }
+    }
+
+    private struct SidebarLayout: Codable {
+        static let key = "sidebarLayout.v1"
+        let order: [SidebarItem.ID]
+        let pinned: Set<SidebarItem.ID>
+    }
+
+    private func restoreSidebarLayout() {
+        guard let data = sidebarDefaults?.data(forKey: SidebarLayout.key),
+              let layout = try? JSONDecoder().decode(SidebarLayout.self, from: data) else { return }
+
+        for index in workspaceProjects.indices {
+            let name = workspaceProjects[index].name
+            workspaceProjects[index].isPinned = layout.pinned.contains(.folder(name))
+        }
+        for chat in chats {
+            chat.isPinned = layout.pinned.contains(.chat(chat.id))
+        }
+        // Only restore IDs still present in this workspace, once per row.
+        let items = sidebarItems
+        var available = Set((items.pinned + items.regular).map(\.id))
+        sidebarOrder = layout.order.filter { available.remove($0) != nil }
+    }
+
+    private func saveSidebarLayout() {
+        guard let sidebarDefaults else { return }
+        // Preview folder names reset on launch, so use their original names as keys.
+        func persistentID(_ id: SidebarItem.ID) -> SidebarItem.ID {
+            guard case .folder(let name) = id else { return id }
+            return .folder(originalFolderNames[name] ?? name)
+        }
+        let folders = workspaceProjects.filter(\.isPinned).map { persistentID(.folder($0.name)) }
+        let sessions = chats.filter(\.isPinned).map { SidebarItem.ID.chat($0.id) }
+        let layout = SidebarLayout(order: sidebarOrder.map(persistentID), pinned: Set(folders + sessions))
+        if let data = try? JSONEncoder().encode(layout) {
+            sidebarDefaults.set(data, forKey: SidebarLayout.key)
         }
     }
 
@@ -157,6 +200,7 @@ import Observation
             updated[index] = id
         }
         sidebarOrder = updated
+        saveSidebarLayout()
     }
 
     func folderSessions(in project: String) -> [Conversation] {
@@ -194,6 +238,7 @@ import Observation
         } else {
             workspaceProjects.append(WorkspaceProject(name: name, isPinned: true))
         }
+        saveSidebarLayout()
     }
 
     func beginRenamingProject(_ name: String) {
@@ -213,6 +258,7 @@ import Observation
         } else {
             workspaceProjects.append(WorkspaceProject(name: trimmed))
         }
+        originalFolderNames[trimmed] = originalFolderNames.removeValue(forKey: original) ?? original
         if let index = sidebarOrder.firstIndex(of: .folder(original)) {
             sidebarOrder[index] = .folder(trimmed)
         }
@@ -261,6 +307,7 @@ import Observation
 
     func togglePin(_ chat: Conversation) {
         chat.isPinned.toggle()
+        saveSidebarLayout()
     }
 
     func archiveChat(_ chat: Conversation) {
@@ -294,6 +341,7 @@ import Observation
     }
 
     func removeProject(_ name: String) {
+        originalFolderNames.removeValue(forKey: name)
         sidebarOrder.removeAll { $0 == .folder(name) }
         workspaceProjects.removeAll { $0.name == name }
         expandedProjects.remove(name)
