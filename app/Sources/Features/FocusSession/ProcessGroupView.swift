@@ -4,19 +4,15 @@ import SwiftUI
 
 struct ProcessGroupView: View {
     let group: ProcessGroup
-    @State private var manualExpanded: Bool?
+    @State private var isExpanded = false
     @State private var headerHovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var isExpanded: Bool {
-        manualExpanded ?? !group.shouldAutoCollapse
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.xs) {
             Button {
                 withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
-                    manualExpanded = !isExpanded
+                    isExpanded.toggle()
                 }
             } label: {
                 HStack(spacing: DS.Space.md) {
@@ -70,7 +66,6 @@ struct ProcessGroupView: View {
                 .transition(.opacity)
             }
         }
-        .animation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion), value: group.shouldAutoCollapse)
     }
 
     @ViewBuilder
@@ -110,13 +105,9 @@ struct ProcessGroupView: View {
 struct ThoughtRowView: View {
     let text: String
     var isLive: Bool = false
-    @State private var manualExpanded: Bool?
+    @State private var isExpanded = false
     @State private var hovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var isExpanded: Bool {
-        manualExpanded ?? isLive
-    }
 
     private var previewLine: String {
         let lines = text
@@ -132,7 +123,7 @@ struct ThoughtRowView: View {
             VStack(alignment: .leading, spacing: DS.Space.xs) {
                 Button {
                     withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
-                        manualExpanded = !isExpanded
+                        isExpanded.toggle()
                     }
                 } label: {
                     HStack(spacing: DS.Space.sm) {
@@ -196,13 +187,12 @@ struct ThoughtRowView: View {
 
 struct ToolTimelineRowView: View {
     let item: ToolItem
-    @State private var manualExpanded: Bool?
+    @State private var detailExpanded = false
     @State private var hovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isExpanded: Bool {
-        guard item.hasExpandableContent else { return false }
-        return manualExpanded ?? (item.status == .failed)
+        item.hasExpandableContent && detailExpanded
     }
 
     private var supplementaryFileName: String? {
@@ -269,7 +259,7 @@ struct ToolTimelineRowView: View {
         if item.hasExpandableContent {
             Button {
                 withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
-                    manualExpanded = !isExpanded
+                    detailExpanded.toggle()
                 }
             } label: {
                 content

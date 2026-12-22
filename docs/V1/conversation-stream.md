@@ -2,7 +2,7 @@
 
 本文档定义 Focus 单会话画布中消息对话流的排版结构、状态转换、组件边界与 Rust/Swift 数据契约。视觉令牌以仓库根目录 [DESIGN.md](../../DESIGN.md) 为准，协议帧语义遵循 [output-and-ui.md](output-and-ui.md) 与 [acp-compatibility.md](acp-compatibility.md)。
 
-整个阅读舞台保持 `DS.Color.surfaceCanvas` 不透明底色。正文、提问块、思考链、工具行和代码块均不使用 Liquid Glass，也不套 `1px` 描边盒。生成期间按到达顺序实时展示思考与工具进展；进入最终回复或本轮结束时，连续的中间过程自动收束为单行摘要，点击可再次展开核对。
+整个阅读舞台保持 `DS.Color.surfaceCanvas` 不透明底色。正文、提问块、思考链、工具行和代码块均不使用 Liquid Glass，也不套 `1px` 描边盒。连续的思考与工具调用默认折叠为单行过程摘要（生成期间在摘要行实时刷新状态与步数），仅当用户手动点击时才展开内部步骤与详情。
 
 ---
 
@@ -15,7 +15,7 @@
 | `EmptySessionStageView` | 直铺 `surface-canvas` | 避开底部安全区居中偏上 | 空会话展示当前 Agent、工作目录及同步或恢复状态 |
 | `PromptBlockView` | 跟随 macOS 主题色或自定义配色 · `radius-md (12pt)` | 距上轮尾部 `24pt (xxl)`，距下方响应 `16pt (xl)` | 靠右对齐且最大占阅读栏宽度的 `80%`，右侧配用户头像，支持 `@` 附件胶囊与悬停复制 |
 | `TurnWaitingRow` | 直铺 `surface-canvas` · 呼吸态 `AgentBadge` 圆点 | `12pt (lg)` | 请求发出后、首帧内容到达前的等待反馈 |
-| `ProcessGroupView` | 无框内联行 · 展开态左侧 `2pt` `border-subtle` 引导线 | 组内行距 `2pt (xxs)`，组上下 `12pt (lg)` | 聚合连续的 `Thought` 与 `Tool`；运行中展开，完成后收束为单行摘要 |
+| `ProcessGroupView` | 无框内联行 · 展开态左侧 `2pt` `border-subtle` 引导线 | 组内行距 `2pt (xxs)`，组上下 `12pt (lg)` | 聚合连续的 `Thought` 与 `Tool`；默认保持单行摘要折叠，手动点击后展开 |
 | `PlanBlockView` | `surface-sunken` · `radius-md (12pt)` | 上下 `12pt (lg)` | 常驻展示 `plan` 步骤清单或 `plan_update` Markdown 计划，不并入过程折叠组 |
 | `PermissionCardView` | `surface-raised` · `radius-md (12pt)` · `border-elevated` · `shadow-floating` + 左侧 `3pt` 竖条 | 上下 `16pt (xl)` | 展示待决权限请求或 Pi 扩展询问；决策后收拢为单行只读回执 |
 | `MarkdownStreamView` | 正文直铺 `surface-canvas`；代码围栏用 `surface-sunken` (`radius-md`) | 段间距 `12pt (lg)`，标题前 `24pt (xxl)` | 增量渲染块级 Markdown 与带语言头、复制按钮的代码块 |
@@ -23,27 +23,27 @@
 
 ---
 
-## 2. 过程自动收束机制
+## 2. 过程默认折叠与手动展开机制
 
 底层持久化维持线性 `[Block]` 顺序，不改写 [history.rs](../../core/crates/sololab-core/src/history.rs) 中的 `reconcile_history` 校对基准。Swift 视图层通过 `TurnGrouping` 在渲染时将单轮响应切分为过程组、常驻计划、审批卡与正文块。
 
 ```mermaid
 stateDiagram-v2
     [*] --> WaitingFirstChunk: 提交 Prompt
-    WaitingFirstChunk --> LiveProcess: 收到 Thought 或 Tool
+    WaitingFirstChunk --> CollapsedLiveSummary: 收到 Thought 或 Tool（默认折叠）
     WaitingFirstChunk --> StreamingProse: 直接收到正文
-    LiveProcess --> PendingApproval: 收到 request_permission
-    PendingApproval --> LiveProcess: 提交决策
-    LiveProcess --> CollapsedSummary: 后续正文开始输出 或 本轮结束 (end_turn)
-    LiveProcess --> PinnedExpanded: 组内存在 failed 工具 或 用户曾手动切换
-    CollapsedSummary --> PinnedExpanded: 点击摘要行展开
-    PinnedExpanded --> CollapsedSummary: 再次点击收起
+    CollapsedLiveSummary --> PendingApproval: 收到 request_permission
+    PendingApproval --> CollapsedLiveSummary: 提交决策
+    CollapsedLiveSummary --> CollapsedSummary: 后续正文开始输出 或 本轮结束 (end_turn)
+    CollapsedLiveSummary --> ManualExpanded: 用户点击摘要行展开
+    CollapsedSummary --> ManualExpanded: 用户点击摘要行展开
+    ManualExpanded --> CollapsedSummary: 再次点击收起
 ```
 
-1. 过程组处于活跃前沿（后续尚未出现正文块且 `chat.running == true`）时，内部每条思考与工具调用实时逐行展示。
-2. 当过程组之后开始输出正文，或本轮 `running` 变为 `false` 时，连续的 `Thought` 与成功 `Tool` 以 `DS.Motion.disclosure`（`0.24s, d=1.0`）合拢为单行摘要。
-3. 摘要文案按组内真实事件汇总，不推算缺失耗时。例如：`已完成 4 步操作 · 读取 2 个文件 · 编辑 BlockView.swift (+34 −9) · 执行 1 条命令`；仅含思考时显示 `已思考`。
-4. 组内任一工具状态为 `failed`、存在未决审批卡，或用户手动点开过该组时，保持展开态，不隐藏报错现场。
+1. 过程组在所有状态下（运行中、已完成、包含失败项）一律默认折叠为单行摘要，不自动撑开列表。
+2. 处于活跃前沿（后续尚未出现正文块且 `chat.running == true`）时，摘要行左侧展示微进度指示器并实时更新步数（如 `正在执行 2 步操作 · 工具 2 项` 或 `正在思考…`）；完成后切换为 `已完成 N 步操作 · ...`；包含失败工具时以 `DS.Color.statusDanger` 警示图标与 `N 步操作（X 项失败）` 高亮提示。
+3. 摘要文案按组内真实事件汇总，不推算缺失耗时。例如：`已完成 4 步操作 · 读取 2 处 · 编辑 BlockView.swift (+34 −9) · 命令 1 条`；仅含思考时显示 `已思考`。
+4. 仅当用户手动点击过程组摘要行时，才以 `DS.Motion.disclosure`（`0.24s, d=1.0`）展开内部步骤；组内的思考链与单条工具详情同样默认收起，按需点击展开。
 
 ---
 

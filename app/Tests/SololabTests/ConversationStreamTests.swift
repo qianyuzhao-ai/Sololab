@@ -75,13 +75,13 @@ import Testing
         #expect(modified.added == 1 && modified.removed == 2)
     }
 
-    @Test func turnGroupingAutoCollapsesCompletedProcessKeepsPlanVisibleAndPinsFailures() {
+    @Test func turnGroupingDefaultsProcessGroupsCollapsedAndKeepsPlanVisible() {
         // 1. Waiting for first chunk
         let waiting = TurnGrouping.build(blocks: [.prompt("你好", [])], isSessionRunning: true)
         #expect(waiting.count == 1)
         #expect(waiting[0].isWaitingFirstOutput && waiting[0].items.isEmpty)
 
-        // 2. Live process stays expanded while tools/thoughts are at the active frontier
+        // 2. Live process defaults to collapsed while exposing live frontier status on its summary row
         let liveBlocks: [Block] = [
             .prompt("重构", ["a.swift"]),
             .thought("先读文件"),
@@ -92,9 +92,10 @@ import Testing
             Issue.record("Expected live processGroup")
             return
         }
-        #expect(liveGroup.isLiveFrontier && !liveGroup.shouldAutoCollapse)
+        #expect(liveGroup.isLiveFrontier && liveGroup.shouldAutoCollapse)
+        #expect(liveGroup.summaryTitle.contains("正在执行 1 步操作"))
 
-        // 3. Process auto-collapses once prose begins or turn finishes, while Plan stays outside
+        // 3. Process stays collapsed when prose begins or turn finishes, while Plan stays outside
         let streamedWithPlanAndProse: [Block] = [
             .prompt("重构", ["a.swift"]),
             .thought("先读文件"),
@@ -112,7 +113,7 @@ import Testing
         let collapsedTurns = TurnGrouping.build(blocks: streamedWithPlanAndProse, isSessionRunning: true)
         #expect(collapsedTurns[0].items.count == 4)
         if case let .processGroup(firstGroup) = collapsedTurns[0].items[0] {
-            #expect(firstGroup.shouldAutoCollapse)
+            #expect(!firstGroup.isLiveFrontier && firstGroup.shouldAutoCollapse)
         } else {
             Issue.record("Expected first collapsed processGroup")
         }
@@ -122,7 +123,7 @@ import Testing
             Issue.record("Expected top-level plan item")
         }
         if case let .processGroup(secondGroup) = collapsedTurns[0].items[2] {
-            #expect(secondGroup.shouldAutoCollapse)
+            #expect(!secondGroup.isLiveFrontier && secondGroup.shouldAutoCollapse)
             #expect(secondGroup.aggregateDiffStats?.added == 2)
             #expect(secondGroup.aggregateDiffStats?.removed == 1)
         } else {
@@ -130,7 +131,7 @@ import Testing
         }
         #expect(collapsedTurns[0].copyableReply == "已完成修改。")
 
-        // 4. Failed tool prevents auto-collapse even after turn finishes
+        // 4. Failed tool still defaults to collapsed while surfacing failure count in the summary row
         let failedBlocks: [Block] = [
             .prompt("跑测试", []),
             .tool(ToolItem(id: "f1", kind: .execute, title: "swift test", status: .failed, terminalOutput: "exit 1")),
@@ -141,7 +142,8 @@ import Testing
             Issue.record("Expected processGroup for failed tool")
             return
         }
-        #expect(failedGroup.hasFailure && !failedGroup.shouldAutoCollapse)
+        #expect(failedGroup.hasFailure && failedGroup.shouldAutoCollapse)
+        #expect(failedGroup.summaryTitle.contains("1 步操作（1 项失败）"))
     }
 
     @Test func richACPStreamRoundTripThroughEngineBridge() async throws {

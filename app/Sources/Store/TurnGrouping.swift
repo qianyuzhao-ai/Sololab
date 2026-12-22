@@ -38,7 +38,7 @@ struct ProcessGroup: Equatable, Identifiable, Sendable {
     }
 
     var shouldAutoCollapse: Bool {
-        !isLiveFrontier && !hasFailure
+        true
     }
 
     var toolCount: Int {
