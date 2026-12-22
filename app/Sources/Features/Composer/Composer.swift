@@ -65,11 +65,6 @@ struct Composer: View {
             }
         }
         .padding(DS.Space.md)
-        .background(DS.Color.surfaceRaised, in: .rect(cornerRadius: DS.Radius.xl, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous)
-                .strokeBorder(DS.Color.borderElevated, lineWidth: 1)
-        )
-        .dsShadow(DS.Shadow.floating)
+        .dsGlass(DS.Glass.floating, in: .rect(cornerRadius: DS.Radius.xl, style: .continuous))
     }
 }

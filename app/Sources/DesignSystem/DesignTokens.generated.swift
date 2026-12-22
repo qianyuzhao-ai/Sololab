@@ -182,6 +182,64 @@ enum DS {
         )
     }
 
+    struct GlassSpec: Sendable {
+        enum Variant: Sendable { case regular, clear }
+        let variant: Variant
+        let tint: SwiftUI.Color?
+        let interactive: Bool
+        let fallbackFill: SwiftUI.Color
+        let fallbackBorder: SwiftUI.Color?
+
+        var swiftUIGlass: SwiftUI.Glass {
+            var base: SwiftUI.Glass = variant == .clear ? .clear : .regular
+            if let tint {
+                base = base.tint(tint)
+            }
+            if interactive {
+                base = base.interactive()
+            }
+            return base
+        }
+    }
+
+    enum Glass {
+        static let floating = GlassSpec(
+            variant: .regular,
+            tint: nil,
+            interactive: false,
+            fallbackFill: DS.Color.surfaceRaised,
+            fallbackBorder: DS.Color.borderElevated
+        )
+        static let control = GlassSpec(
+            variant: .regular,
+            tint: nil,
+            interactive: true,
+            fallbackFill: DS.Color.surfaceRaised,
+            fallbackBorder: DS.Color.borderElevated
+        )
+        static let prominent = GlassSpec(
+            variant: .regular,
+            tint: DS.Color.accent,
+            interactive: true,
+            fallbackFill: DS.Color.accent,
+            fallbackBorder: nil
+        )
+        static let destructive = GlassSpec(
+            variant: .regular,
+            tint: DS.Color.statusDanger,
+            interactive: true,
+            fallbackFill: DS.Color.statusDanger,
+            fallbackBorder: nil
+        )
+        static let subtle = GlassSpec(
+            variant: .clear,
+            tint: nil,
+            interactive: true,
+            fallbackFill: DS.Color.surfaceHover,
+            fallbackBorder: DS.Color.borderSubtle
+        )
+    }
+
     enum Motion {
         static let press = Animation.spring(response: 0.20, dampingFraction: 1.00)
         static let pressResponse: Double = 0.20
@@ -213,9 +271,37 @@ private struct DSShadowModifier: ViewModifier {
     }
 }
 
+private struct DSGlassModifier<S: InsettableShape>: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    let spec: DS.GlassSpec
+    let shape: S
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content
+                .background(spec.fallbackFill, in: shape)
+                .overlay {
+                    if let border = spec.fallbackBorder {
+                        shape.strokeBorder(border, lineWidth: 1)
+                    }
+                }
+        } else {
+            content
+                .glassEffect(spec.swiftUIGlass, in: shape)
+        }
+    }
+}
+
 extension View {
     func dsShadow(_ spec: DS.ShadowSpec) -> some View {
         modifier(DSShadowModifier(spec: spec))
+    }
+
+    func dsGlass<S: InsettableShape>(_ spec: DS.GlassSpec, in shape: S) -> some View {
+        modifier(DSGlassModifier(spec: spec, shape: shape))
+    }
+
+    func dsGlass(_ spec: DS.GlassSpec) -> some View {
+        dsGlass(spec, in: Capsule(style: .continuous))
     }
 }
 

@@ -48,48 +48,52 @@ struct ActionButton: View {
         }
     }
 
-    private var background: Color {
+    private var glassSpec: DS.GlassSpec {
         switch variant {
         case .primary:
-            return isEnabled ? DS.Color.accent : DS.Color.surfaceRaised
+            return DS.Glass.prominent
         case .destructive:
-            return isEnabled ? DS.Color.statusDanger : DS.Color.surfaceRaised
+            return DS.Glass.destructive
         case .secondary:
-            return DS.Color.surfaceRaised
+            return DS.Glass.control
         }
     }
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: DS.Space.sm) {
-                if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(DS.Typography.captionMedium)
-                }
-                Text(title)
-                    .font(DS.Typography.controlMedium)
-                    .lineLimit(1)
-            }
-            .foregroundStyle(foreground)
-            .padding(.horizontal, DS.Space.lg)
-            .frame(height: height)
-            .background(background, in: .rect(cornerRadius: DS.Radius.sm, style: .continuous))
-            .overlay {
-                if variant == .secondary && hovered && isEnabled {
-                    RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
-                        .fill(DS.Color.surfaceHover)
-                }
-            }
-            .overlay {
-                if variant == .secondary || !isEnabled {
-                    RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
-                        .strokeBorder(DS.Color.borderSubtle, lineWidth: 0.5)
-                }
-            }
-            .opacity(hovered && variant != .secondary && isEnabled ? 0.92 : 1.0)
-            .contentShape(Rectangle())
+            labelBody
         }
         .buttonStyle(DSPressButtonStyle())
         .onHover { hovered = $0 }
+    }
+
+    @ViewBuilder
+    private var labelBody: some View {
+        let base = HStack(spacing: DS.Space.sm) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(DS.Typography.captionMedium)
+            }
+            Text(title)
+                .font(DS.Typography.controlMedium)
+                .lineLimit(1)
+        }
+        .foregroundStyle(foreground)
+        .padding(.horizontal, DS.Space.lg)
+        .frame(height: height)
+        .contentShape(Capsule(style: .continuous))
+
+        if isEnabled {
+            base
+                .dsGlass(glassSpec)
+                .opacity(hovered && variant != .secondary ? 0.94 : 1.0)
+        } else {
+            base
+                .background(DS.Color.surfaceSunken, in: Capsule(style: .continuous))
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(DS.Color.borderSubtle, lineWidth: 0.5)
+                )
+        }
     }
 }

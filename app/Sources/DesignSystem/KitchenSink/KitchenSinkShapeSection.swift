@@ -27,7 +27,7 @@ struct KitchenSinkShapeSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.xl) {
-            sectionHeader("3. Shape, Elevation & Grid · 同心圆角、阴影层级与 4pt 间距网格", subtitle: "所有数值直接从 DS.Radius、DS.Shadow 与 DS.Space 读取")
+            sectionHeader("3. Shape, Liquid Glass & Grid · 同心圆角、液态玻璃层级与 4pt 间距网格", subtitle: "所有数值与玻璃材质直接从 DS.Radius、DS.Glass、DS.Shadow 与 DS.Space 读取")
 
             // A. Equal-size radius boxes
             HStack(spacing: DS.Space.lg) {
@@ -61,7 +61,7 @@ struct KitchenSinkShapeSection: View {
                         .foregroundStyle(DS.Color.contentSecondary)
 
                     HStack(spacing: DS.Space.md) {
-                        Text("悬浮输入框内嵌动作按钮同心贴合")
+                        Text("悬浮液态玻璃输入框与内嵌胶囊按钮同心贴合")
                             .font(DS.Typography.control)
                             .foregroundStyle(DS.Color.contentSecondary)
                             .padding(.leading, DS.Space.sm)
@@ -69,54 +69,61 @@ struct KitchenSinkShapeSection: View {
                         ActionButton("发送", systemImage: "arrow.up", variant: .secondary) {}
                     }
                     .padding(DS.Space.md)
-                    .background(DS.Color.surfaceRaised, in: .rect(cornerRadius: DS.Radius.xl, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous)
-                            .strokeBorder(DS.Color.borderElevated, lineWidth: 1)
-                    )
-                    .dsShadow(DS.Shadow.floating)
+                    .dsGlass(DS.Glass.floating, in: .rect(cornerRadius: DS.Radius.xl, style: .continuous))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                // Shadows side-by-side on shell/canvas
-                HStack(spacing: DS.Space.lg) {
-                    VStack(alignment: .leading, spacing: DS.Space.xs) {
-                        Text("shadow-canvas")
-                            .font(DS.Typography.code)
-                            .foregroundStyle(DS.Color.contentPrimary)
-                        Text("内嵌主画布轻抬起影 + 0.5pt border-subtle")
-                            .font(DS.Typography.caption)
-                            .foregroundStyle(DS.Color.contentSecondary)
-                    }
-                    .padding(DS.Space.lg)
-                    .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
-                    .background(DS.Color.surfaceCanvas, in: .rect(cornerRadius: DS.Radius.lg, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
-                            .strokeBorder(DS.Color.borderSubtle, lineWidth: 0.5)
+                // Liquid Glass roles over a tinted backdrop so optical refraction is immediately visible
+                ZStack {
+                    LinearGradient(
+                        colors: [DS.Color.folderBgBlue, DS.Color.folderBgPurple, DS.Color.folderBgPink],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
                     )
-                    .dsShadow(DS.Shadow.canvas)
 
-                    VStack(alignment: .leading, spacing: DS.Space.xs) {
-                        Text("shadow-floating")
-                            .font(DS.Typography.code)
-                            .foregroundStyle(DS.Color.contentPrimary)
-                        Text("悬浮输入框与审批卡双层环境影 + 1pt border-elevated")
-                            .font(DS.Typography.caption)
-                            .foregroundStyle(DS.Color.contentSecondary)
+                    GlassEffectContainer(spacing: DS.Space.md) {
+                        HStack(spacing: DS.Space.md) {
+                            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                                Text("glass-floating")
+                                    .font(DS.Typography.code)
+                                    .foregroundStyle(DS.Color.contentPrimary)
+                                Text("Composer / 浮层菜单")
+                                    .font(DS.Typography.caption)
+                                    .foregroundStyle(DS.Color.contentSecondary)
+                            }
+                            .padding(DS.Space.lg)
+                            .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+                            .dsGlass(DS.Glass.floating, in: .rect(cornerRadius: DS.Radius.lg, style: .continuous))
+
+                            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                                Text("glass-control")
+                                    .font(DS.Typography.code)
+                                    .foregroundStyle(DS.Color.contentPrimary)
+                                Text("交互悬浮胶囊")
+                                    .font(DS.Typography.caption)
+                                    .foregroundStyle(DS.Color.contentSecondary)
+                            }
+                            .padding(DS.Space.lg)
+                            .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+                            .dsGlass(DS.Glass.control, in: .rect(cornerRadius: DS.Radius.lg, style: .continuous))
+
+                            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                                Text("glass-prominent")
+                                    .font(DS.Typography.code)
+                                    .foregroundStyle(DS.Color.contentOnAccent)
+                                Text("主动作着色彩玻璃")
+                                    .font(DS.Typography.caption)
+                                    .foregroundStyle(DS.Color.contentOnAccent)
+                            }
+                            .padding(DS.Space.lg)
+                            .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+                            .dsGlass(DS.Glass.prominent, in: .rect(cornerRadius: DS.Radius.lg, style: .continuous))
+                        }
+                        .padding(DS.Space.lg)
                     }
-                    .padding(DS.Space.lg)
-                    .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
-                    .background(DS.Color.surfaceRaised, in: .rect(cornerRadius: DS.Radius.lg, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
-                            .strokeBorder(DS.Color.borderElevated, lineWidth: 1)
-                    )
-                    .dsShadow(DS.Shadow.floating)
                 }
-                .padding(DS.Space.lg)
+                .clipShape(.rect(cornerRadius: DS.Radius.lg, style: .continuous))
                 .frame(maxWidth: .infinity)
-                .background(DS.Color.surfaceShell, in: .rect(cornerRadius: DS.Radius.lg, style: .continuous))
             }
 
             // C. 4pt Spacing Scale Strip

@@ -129,10 +129,12 @@ struct BlockView: View {
                         .font(DS.Typography.controlSemibold)
                         .foregroundStyle(DS.Color.contentPrimary)
                 }
-                VStack(alignment: .leading, spacing: DS.Space.md) {
-                    ForEach(choices, id: \.self) { choice in
-                        Button(choice) {
-                            answer(choice)
+                GlassEffectContainer(spacing: DS.Space.md) {
+                    HStack(spacing: DS.Space.md) {
+                        ForEach(Array(choices.enumerated()), id: \.offset) { index, choice in
+                            ActionButton(choice, variant: index == 0 ? .primary : .secondary) {
+                                answer(choice)
+                            }
                         }
                     }
                 }

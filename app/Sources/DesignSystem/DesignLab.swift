@@ -13,14 +13,18 @@ struct DesignLab: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        ScrollView {
+            KitchenSinkDocument()
+        }
+        .scrollEdgeEffectStyle(.soft, for: .all)
+        .safeAreaInset(edge: .top, spacing: 0) {
             HStack(spacing: DS.Space.lg) {
                 VStack(alignment: .leading, spacing: DS.Space.xxs) {
                     Text("设计系统规范总览")
                         .font(DS.Typography.title)
                         .tracking(DS.Typography.titleTracking)
                         .foregroundStyle(DS.Color.contentPrimary)
-                    Text("实时读取 DESIGN.md 语义 Token、组件契约与双外观对比度")
+                    Text("实时读取 DESIGN.md 语义 Token、Liquid Glass 材质、组件契约与双外观对比度")
                         .font(DS.Typography.caption)
                         .foregroundStyle(DS.Color.contentSecondary)
                 }
@@ -41,17 +45,11 @@ struct DesignLab: View {
                 }
                 .keyboardShortcut(.cancelAction)
             }
-            .padding(.horizontal, DS.Space.xxl)
+            .padding(.horizontal, DS.Space.xl)
             .padding(.vertical, DS.Space.md)
-            .background(DS.Color.surfaceCanvas)
-
-            Rectangle()
-                .fill(DS.Color.borderSubtle)
-                .frame(height: 0.5)
-
-            ScrollView {
-                KitchenSinkDocument()
-            }
+            .dsGlass(DS.Glass.floating, in: .rect(cornerRadius: DS.Radius.xl, style: .continuous))
+            .padding(.horizontal, DS.Space.xl)
+            .padding(.top, DS.Space.md)
         }
         .background(DS.Color.surfaceCanvas)
         .frame(minWidth: 1040, idealWidth: 1180, maxWidth: .infinity, minHeight: 720, idealHeight: 820, maxHeight: .infinity)

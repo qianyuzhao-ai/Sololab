@@ -109,6 +109,7 @@ func parseDesignMD(at url: URL) throws -> DesignSpec {
         "Space": [],
         "Size": [],
         "Shadow": [],
+        "Glass": [],
         "Motion": ["reducedFallback", "resolved"]
     ]
 
@@ -157,6 +158,9 @@ func parseDesignMD(at url: URL) throws -> DesignSpec {
                 case "shadow":
                     let ident = camelCase(k, strippingPrefix: "shadow-")
                     spec.validTokens["Shadow", default: []].insert(ident)
+                case "glass":
+                    let ident = camelCase(k, strippingPrefix: "glass-")
+                    spec.validTokens["Glass", default: []].insert(ident)
                 case "motion":
                     let ident = camelCase(k, strippingPrefix: "motion-")
                     spec.validTokens["Motion", default: []].insert(ident)

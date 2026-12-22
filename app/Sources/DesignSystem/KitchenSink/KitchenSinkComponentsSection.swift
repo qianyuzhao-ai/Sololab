@@ -12,13 +12,15 @@ struct KitchenSinkComponentsSection: View {
 
             VStack(spacing: 0) {
                 HStack(alignment: .top, spacing: 0) {
-                    componentCell("IconButton · 静默态 / 禁用对比") {
-                        HStack(spacing: DS.Space.md) {
-                            IconButton("sidebar.left", label: "切换侧边栏") {}
-                            IconButton("square.and.pencil", label: "新建会话") {}
-                            IconButton("doc.on.doc", label: "复制代码") {}
-                            IconButton("bell", label: "已禁用通知入口") {}
-                                .disabled(true)
+                    componentCell("IconButton · 静默态 / 液态玻璃 / 禁用对比") {
+                        GlassEffectContainer(spacing: DS.Space.md) {
+                            HStack(spacing: DS.Space.md) {
+                                IconButton("sidebar.left", label: "切换侧边栏") {}
+                                IconButton("square.and.pencil", label: "新建会话") {}
+                                IconButton("folder.badge.plus", label: "添加项目目录", style: .glass) {}
+                                IconButton("bell", label: "已禁用通知入口") {}
+                                    .disabled(true)
+                            }
                         }
                     }
 

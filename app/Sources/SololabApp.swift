@@ -25,13 +25,6 @@ import SwiftUI
                 }
                 .windowFullScreenBehavior(.enabled)
                 .windowToolbarFullScreenVisibility(.onHover)
-                // Keep the native title bar at unified height while Workbench draws its controls.
-                .toolbar {
-                    ToolbarSpacer(.flexible, placement: .principal)
-                }
-                .toolbar(removing: .title)
-                .toolbarVisibility(.visible, for: .windowToolbar)
-                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
             .defaultSize(width: 1180, height: 800)
             .windowToolbarStyle(.unified)

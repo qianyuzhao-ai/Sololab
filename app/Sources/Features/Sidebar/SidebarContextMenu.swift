@@ -106,12 +106,7 @@ struct FolderContextMenuCard: View {
         .padding(.vertical, DS.Space.md)
         .padding(.horizontal, DS.Space.md)
         .frame(width: DS.Size.menuWidth)
-        .background(DS.Color.surfaceRaised, in: .rect(cornerRadius: DS.Radius.xl, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous)
-                .strokeBorder(DS.Color.borderElevated, lineWidth: 1)
-        )
-        .dsShadow(DS.Shadow.floating)
+        .dsGlass(DS.Glass.floating, in: .rect(cornerRadius: DS.Radius.xl, style: .continuous))
     }
 
     private var swatchPickerRow: some View {
@@ -215,12 +210,7 @@ struct ChatContextMenuCard: View {
         .padding(.vertical, DS.Space.md)
         .padding(.horizontal, DS.Space.md)
         .frame(width: DS.Size.menuWidth)
-        .background(DS.Color.surfaceRaised, in: .rect(cornerRadius: DS.Radius.xl, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous)
-                .strokeBorder(DS.Color.borderElevated, lineWidth: 1)
-        )
-        .dsShadow(DS.Shadow.floating)
+        .dsGlass(DS.Glass.floating, in: .rect(cornerRadius: DS.Radius.xl, style: .continuous))
     }
 }
 

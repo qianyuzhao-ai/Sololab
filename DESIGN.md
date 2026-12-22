@@ -247,6 +247,24 @@ roles:
       darkOpacity1: 0.36
       darkRadius1: 16
       darkY1: 6
+  glass:
+    glass-floating:
+      variant: regular
+      interactive: false
+    glass-control:
+      variant: regular
+      interactive: true
+    glass-prominent:
+      variant: regular
+      tint: accent
+      interactive: true
+    glass-destructive:
+      variant: regular
+      tint: status-danger
+      interactive: true
+    glass-subtle:
+      variant: clear
+      interactive: true
   motion:
     motion-press:
       response: 0.20
@@ -270,7 +288,25 @@ deprecated:
 
 # Sololab macOS Design System
 
-Native macOS design tokens built on AppKit dynamic semantic colors, SwiftUI materials, concentric continuous corners, and interruptible critically damped springs. Edit this file and run `swift scripts/ds-theme.swift` to regenerate `app/Sources/DesignSystem/DesignTokens.generated.swift`.
+Native macOS 27 Liquid Glass design tokens built on SwiftUI Liquid Glass (`NavigationSplitView`, native toolbar glass capsules, `.dsGlass(...)`, `GlassEffectContainer`, `.scrollEdgeEffectStyle(.soft)`), AppKit dynamic semantic colors, concentric continuous corners, and interruptible critically damped springs. Edit this file and run `swift scripts/ds-theme.swift` to regenerate `app/Sources/DesignSystem/DesignTokens.generated.swift`.
+
+## Liquid Glass Architecture (`DS.Glass`)
+
+Follow Apple's macOS 27 Liquid Glass layering hierarchy strictly — never stack glass on top of glass, and keep reading content on clean opaque surfaces:
+
+- **Navigation & Chrome Layer (System Liquid Glass)**: Use native `NavigationSplitView` for the floating Liquid Glass sidebar, native window `.toolbar` for Liquid Glass button clusters, and `.scrollEdgeEffectStyle(.soft, for: .all)` where scrollable content passes underneath floating glass chrome.
+- **Content Layer (Opaque / Solid)**: Keep `surface-canvas` (conversation reading stage) and `surface-sunken` (prompt blocks, code blocks, expanded tool outputs, search fields) solid and calm — never apply `.dsGlass` to prose or inline content blocks.
+- **glass-floating** (`.regular`): Floating interactive container surfaces above the canvas or window.
+  - Use: Floating `Composer`, floating context menu panels, transient overlays.
+  - Avoid: Message bubbles, code blocks, or nested elements already inside a Liquid Glass container.
+- **glass-control** (`.regular.interactive()`): Interactive floating controls with pointer lensing and press feedback.
+  - Use: Floating secondary `ActionButton` pills (e.g., "回到最新"), floating glass action capsules.
+- **glass-prominent** (`.regular.tint(accent).interactive()`): Primary tinted Liquid Glass CTA.
+  - Use: Primary `ActionButton` (Send, Done, primary approval action).
+- **glass-destructive** (`.regular.tint(status-danger).interactive()`): Destructive tinted Liquid Glass CTA.
+  - Use: Destructive `ActionButton` (Stop generation, reject destructive command).
+- **glass-subtle** (`.clear.interactive()`): Lightweight clear glass surface for low-emphasis floating icon controls or auxiliary pills.
+- **Accessibility**: `.dsGlass(...)` automatically honors `@Environment(\.accessibilityReduceTransparency)`, degrading cleanly to opaque semantic `DS.Color` surfaces with `border-elevated` rims.
 
 ## Color Roles (`DS.Color`)
 

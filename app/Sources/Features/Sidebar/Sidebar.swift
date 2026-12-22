@@ -25,36 +25,32 @@ struct Sidebar: View {
     var body: some View {
         let items = store.sidebarItems
 
-        VStack(spacing: 0) {
-            Color.clear.frame(height: DS.Size.barTop)
-
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: DS.Space.xs) {
-                        if !items.pinned.isEmpty { rows(items.pinned) }
-                        if !items.pinned.isEmpty && !items.regular.isEmpty {
-                            sectionDivider
-                                .padding(.vertical, DS.Space.xs)
-                        }
-                        if !items.regular.isEmpty { rows(items.regular) }
-
-                        if items.pinned.isEmpty && items.regular.isEmpty {
-                            emptyWorkspaceHint
-                        }
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: DS.Space.xs) {
+                    if !items.pinned.isEmpty { rows(items.pinned) }
+                    if !items.pinned.isEmpty && !items.regular.isEmpty {
+                        sectionDivider
+                            .padding(.vertical, DS.Space.xs)
                     }
-                    .padding(.horizontal, DS.Space.md)
-                    .padding(.top, DS.Space.xs)
-                    .padding(.bottom, DS.Space.lg)
+                    if !items.regular.isEmpty { rows(items.regular) }
+
+                    if items.pinned.isEmpty && items.regular.isEmpty {
+                        emptyWorkspaceHint
+                    }
                 }
-                .onChange(of: store.chats.count) {
-                    withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
-                        proxy.scrollTo(store.current.id)
-                    }
+                .padding(.horizontal, DS.Space.md)
+                .padding(.top, DS.Space.xs)
+                .padding(.bottom, DS.Space.lg)
+            }
+            .scrollEdgeEffectStyle(.soft, for: .all)
+            .onChange(of: store.chats.count) {
+                withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                    proxy.scrollTo(store.current.id)
                 }
             }
-
-            sectionDivider
-
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             footerBar
         }
     }
@@ -93,33 +89,41 @@ struct Sidebar: View {
     }
 
     private var footerBar: some View {
-        HStack(spacing: DS.Space.xs) {
-            IconButton("gearshape", label: "设置  ⌘,") {
-                onOpenSettings?()
-            }
+        GlassEffectContainer(spacing: DS.Space.sm) {
+            HStack(spacing: DS.Space.sm) {
+                HStack(spacing: DS.Space.xxs) {
+                    IconButton("gearshape", label: "设置  ⌘,") {
+                        onOpenSettings?()
+                    }
 
-            IconButton(nextAppearanceIcon, label: "切换外观") {
-                theme = currentAppearance == .light ? .dark : .light
-            }
+                    IconButton(nextAppearanceIcon, label: "切换外观") {
+                        theme = currentAppearance == .light ? .dark : .light
+                    }
 
-            if let onOpenHistory {
-                IconButton("clock.arrow.circlepath", label: "Antigravity 会话历史", action: onOpenHistory)
-            }
-            if let onOpenDesignLab {
-                IconButton("flask", label: "规范总览  ⇧⌘D", action: onOpenDesignLab)
-            }
+                    if let onOpenHistory {
+                        IconButton("clock.arrow.circlepath", label: "Antigravity 会话历史", action: onOpenHistory)
+                    }
+                    if let onOpenDesignLab {
+                        IconButton("flask", label: "规范总览  ⇧⌘D", action: onOpenDesignLab)
+                    }
+                }
+                .padding(.horizontal, DS.Space.xs)
+                .frame(height: DS.Size.controlMd)
+                .dsGlass(DS.Glass.control)
 
-            Spacer()
+                Spacer(minLength: 0)
 
-            IconButton("folder.badge.plus", label: "添加项目目录") {
-                guard let directory = chooseProjectDirectory() else { return }
-                withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
-                    store.addProject(directory)
+                IconButton("folder.badge.plus", label: "添加项目目录", style: .glass) {
+                    guard let directory = chooseProjectDirectory() else { return }
+                    withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                        store.addProject(directory)
+                    }
                 }
             }
+            .padding(.horizontal, DS.Space.md)
+            .padding(.top, DS.Space.xs)
+            .padding(.bottom, DS.Space.md)
         }
-        .padding(.horizontal, DS.Space.md)
-        .padding(.vertical, DS.Space.sm)
     }
 
     private var emptyWorkspaceHint: some View {
@@ -400,26 +404,5 @@ private struct SidebarChatTabRow: View {
             ProgressView()
                 .controlSize(.mini)
         }
-    }
-}
-
-struct SidebarToolbar: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let store: WorkbenchStore
-    let onToggleSidebar: () -> Void
-
-    var body: some View {
-        HStack(spacing: 0) {
-            IconButton("sidebar.leading", label: "切换侧边栏  ⌃⌘S", action: onToggleSidebar)
-            Spacer(minLength: DS.Space.xs)
-            IconButton("square.and.pencil", label: "新聊天（无项目分组）  ⌘N") {
-                withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
-                    store.newUngroupedChat()
-                }
-            }
-        }
-        .padding(.trailing, DS.Space.md)
-        .frame(height: DS.Size.barTop - DS.Space.md)
-        .background(Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()))
     }
 }

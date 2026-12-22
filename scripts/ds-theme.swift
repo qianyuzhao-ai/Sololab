@@ -21,6 +21,7 @@ struct ParsedFrontMatter {
     var spaceRoles: [(name: String, value: String)] = []
     var sizeRoles: [(name: String, value: String)] = []
     var shadowRoles: [(name: String, props: [String: String])] = []
+    var glassRoles: [(name: String, props: [String: String])] = []
     var motionRoles: [(name: String, props: [String: String])] = []
     var deprecated: [(old: String, replacement: String)] = []
 }
@@ -102,6 +103,7 @@ func parseFrontMatter(_ lines: [String]) -> ParsedFrontMatter {
                 case "color": upsertProp(&out.colorRoles, name: l2, key: k, val: v)
                 case "typography": upsertProp(&out.typographyRoles, name: l2, key: k, val: v)
                 case "shadow": upsertProp(&out.shadowRoles, name: l2, key: k, val: v)
+                case "glass": upsertProp(&out.glassRoles, name: l2, key: k, val: v)
                 case "motion": upsertProp(&out.motionRoles, name: l2, key: k, val: v)
                 default: break
                 }
@@ -324,7 +326,62 @@ func generateSwift(from fm: ParsedFrontMatter) throws -> String {
     out.append("    }")
     out.append("")
 
-    // 7. Motion
+    // 7. Glass (macOS 27 Native Liquid Glass)
+    out.append("    struct GlassSpec: Sendable {")
+    out.append("        enum Variant: Sendable { case regular, clear }")
+    out.append("        let variant: Variant")
+    out.append("        let tint: SwiftUI.Color?")
+    out.append("        let interactive: Bool")
+    out.append("        let fallbackFill: SwiftUI.Color")
+    out.append("        let fallbackBorder: SwiftUI.Color?")
+    out.append("")
+    out.append("        var swiftUIGlass: SwiftUI.Glass {")
+    out.append("            var base: SwiftUI.Glass = variant == .clear ? .clear : .regular")
+    out.append("            if let tint {")
+    out.append("                base = base.tint(tint)")
+    out.append("            }")
+    out.append("            if interactive {")
+    out.append("                base = base.interactive()")
+    out.append("            }")
+    out.append("            return base")
+    out.append("        }")
+    out.append("    }")
+    out.append("")
+    out.append("    enum Glass {")
+    for role in fm.glassRoles {
+        let ident = camelCase(role.name, strippingPrefix: "glass-")
+        let p = role.props
+        let variant = p["variant"] == "clear" ? ".clear" : ".regular"
+        let interactive = p["interactive"] == "true" ? "true" : "false"
+        let tintExpr: String
+        let fallbackFill: String
+        let fallbackBorder: String
+        if let tintKey = p["tint"], !tintKey.isEmpty {
+            let colorIdent = camelCase(tintKey)
+            tintExpr = "DS.Color.\(colorIdent)"
+            fallbackFill = "DS.Color.\(colorIdent)"
+            fallbackBorder = "nil"
+        } else if variant == ".clear" {
+            tintExpr = "nil"
+            fallbackFill = "DS.Color.surfaceHover"
+            fallbackBorder = "DS.Color.borderSubtle"
+        } else {
+            tintExpr = "nil"
+            fallbackFill = "DS.Color.surfaceRaised"
+            fallbackBorder = "DS.Color.borderElevated"
+        }
+        out.append("        static let \(ident) = GlassSpec(")
+        out.append("            variant: \(variant),")
+        out.append("            tint: \(tintExpr),")
+        out.append("            interactive: \(interactive),")
+        out.append("            fallbackFill: \(fallbackFill),")
+        out.append("            fallbackBorder: \(fallbackBorder)")
+        out.append("        )")
+    }
+    out.append("    }")
+    out.append("")
+
+    // 8. Motion
     out.append("    enum Motion {")
     for role in fm.motionRoles {
         let ident = camelCase(role.name, strippingPrefix: "motion-")
@@ -357,9 +414,37 @@ func generateSwift(from fm: ParsedFrontMatter) throws -> String {
     out.append("    }")
     out.append("}")
     out.append("")
+    out.append("private struct DSGlassModifier<S: InsettableShape>: ViewModifier {")
+    out.append("    @Environment(\\.accessibilityReduceTransparency) private var reduceTransparency")
+    out.append("    let spec: DS.GlassSpec")
+    out.append("    let shape: S")
+    out.append("    func body(content: Content) -> some View {")
+    out.append("        if reduceTransparency {")
+    out.append("            content")
+    out.append("                .background(spec.fallbackFill, in: shape)")
+    out.append("                .overlay {")
+    out.append("                    if let border = spec.fallbackBorder {")
+    out.append("                        shape.strokeBorder(border, lineWidth: 1)")
+    out.append("                    }")
+    out.append("                }")
+    out.append("        } else {")
+    out.append("            content")
+    out.append("                .glassEffect(spec.swiftUIGlass, in: shape)")
+    out.append("        }")
+    out.append("    }")
+    out.append("}")
+    out.append("")
     out.append("extension View {")
     out.append("    func dsShadow(_ spec: DS.ShadowSpec) -> some View {")
     out.append("        modifier(DSShadowModifier(spec: spec))")
+    out.append("    }")
+    out.append("")
+    out.append("    func dsGlass<S: InsettableShape>(_ spec: DS.GlassSpec, in shape: S) -> some View {")
+    out.append("        modifier(DSGlassModifier(spec: spec, shape: shape))")
+    out.append("    }")
+    out.append("")
+    out.append("    func dsGlass(_ spec: DS.GlassSpec) -> some View {")
+    out.append("        dsGlass(spec, in: Capsule(style: .continuous))")
     out.append("    }")
     out.append("}")
 
