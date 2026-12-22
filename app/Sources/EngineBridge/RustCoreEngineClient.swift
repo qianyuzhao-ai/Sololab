@@ -184,7 +184,7 @@ import SololabCore
     }
 
     func send(_ chat: Conversation) {
-        guard !chat.syncing, !chat.isExternallyLocked, chat.agent == agent else { return }
+        guard !chat.syncing, !chat.isComposerLocked, chat.agent == agent else { return }
         if chat.running || chat.waiting {
             enqueue(chat)
             return
@@ -199,7 +199,7 @@ import SololabCore
     }
 
     func enqueue(_ chat: Conversation) {
-        guard !chat.syncing, !chat.isExternallyLocked, chat.agent == agent, chat.hasDraftInput else { return }
+        guard !chat.syncing, !chat.isComposerLocked, chat.agent == agent, chat.hasDraftInput else { return }
         if !chat.running && !chat.waiting && chat.pendingInterjection == nil {
             send(chat)
             return
@@ -211,7 +211,7 @@ import SololabCore
     }
 
     func interject(_ chat: Conversation) {
-        guard !chat.syncing, !chat.isExternallyLocked, chat.agent == agent, chat.hasDraftInput else { return }
+        guard !chat.syncing, !chat.isComposerLocked, chat.agent == agent, chat.hasDraftInput else { return }
         if !chat.running && !chat.waiting {
             send(chat)
             return
@@ -225,7 +225,7 @@ import SololabCore
     }
 
     func interjectQueued(_ promptID: UUID, in chat: Conversation) {
-        guard !chat.syncing, !chat.isExternallyLocked, chat.agent == agent,
+        guard !chat.syncing, !chat.isComposerLocked, chat.agent == agent,
               let index = chat.queuedPrompts.firstIndex(where: { $0.id == promptID }) else { return }
         let item = chat.queuedPrompts.remove(at: index)
         if !chat.running && !chat.waiting {
@@ -242,7 +242,7 @@ import SololabCore
             interjectQueued(promptID, in: chat)
             return
         }
-        guard !chat.syncing, !chat.isExternallyLocked, chat.agent == agent,
+        guard !chat.syncing, !chat.isComposerLocked, chat.agent == agent,
               let index = chat.queuedPrompts.firstIndex(where: { $0.id == promptID }) else { return }
         let item = chat.queuedPrompts.remove(at: index)
         if !submit(text: item.text, rawDraft: item.text, files: item.files, in: chat, clearsDraft: false) {
@@ -251,7 +251,7 @@ import SololabCore
     }
 
     func sendNextQueued(in chat: Conversation) {
-        guard !chat.running, !chat.waiting, !chat.syncing, !chat.isExternallyLocked,
+        guard !chat.running, !chat.waiting, !chat.syncing, !chat.isComposerLocked,
               chat.agent == agent, !chat.queuedPrompts.isEmpty else { return }
         let item = chat.queuedPrompts.removeFirst()
         if !submit(text: item.text, rawDraft: item.text, files: item.files, in: chat, clearsDraft: false) {
@@ -281,8 +281,8 @@ import SololabCore
         clearsDraft: Bool
     ) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || !files.isEmpty, !chat.running, !chat.syncing, !chat.isExternallyLocked,
-              !chat.waiting, chat.syncError == nil, chat.agent == agent else { return false }
+        guard !trimmed.isEmpty || !files.isEmpty, !chat.running, !chat.syncing, !chat.isComposerLocked,
+              !chat.waiting, chat.agent == agent else { return false }
         var directory: String?
         if let project = chat.project {
             guard let folder = store?.workspaceProjects.first(where: { $0.name == project }) else {

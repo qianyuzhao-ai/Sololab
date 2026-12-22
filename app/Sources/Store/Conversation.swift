@@ -488,6 +488,7 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
     var syncing = false
     var syncError: String?
     var isExternallyLocked = false
+    var isComposerLocked: Bool { isExternallyLocked || syncError != nil }
     var contextUsage: ContextUsage?
     var availableCommands: [SlashCommandItem] = []
     var commandOutput: EphemeralCommandOutput?

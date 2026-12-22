@@ -50,7 +50,7 @@ struct ComposerAttachment {
 }
 
 extension Conversation {
-    var canAttachFiles: Bool { !syncing && !isExternallyLocked }
+    var canAttachFiles: Bool { !syncing && !isComposerLocked }
 
     // Keep the order of a mixed drop and report skipped entries without discarding valid ones.
     func attachFiles(_ urls: [URL]) -> [String] {

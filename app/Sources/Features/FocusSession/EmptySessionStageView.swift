@@ -78,7 +78,6 @@ struct SessionSyncFailureView: View {
     let chat: Conversation
     let reason: String
     let projectMissing: Bool
-    let retry: () -> Void
 
     private var title: String {
         if chat.syncing { return "正在重新加载 \(chat.agent.rawValue) 会话…" }
@@ -111,9 +110,6 @@ struct SessionSyncFailureView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            ActionButton("重试", systemImage: "arrow.clockwise", action: retry)
-                .disabled(chat.syncing)
-                .fixedSize()
         }
         .padding(DS.Space.xl)
         .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.md, style: .continuous))

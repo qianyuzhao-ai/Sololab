@@ -23,15 +23,13 @@ struct ConversationView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Keep retry visible even when a cached transcript is scrolled to the end.
+            // Keep the failure reason visible even when a cached transcript is scrolled to the end.
             if let error = chat.syncError {
                 SessionSyncFailureView(
                     chat: chat,
                     reason: error,
                     projectMissing: projectInfo?.directoryMissing == true
-                ) {
-                    Task { await engine.sync(chat, checkAccess: true) }
-                }
+                )
                 .frame(maxWidth: DS.Size.readingMaxWidth)
                 .padding(.horizontal, DS.Space.xxxl)
                 .padding(.top, DS.Space.xl)
@@ -120,7 +118,7 @@ struct ConversationView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 GlassEffectContainer(spacing: DS.Space.md) {
                     Group {
-                        if chat.isExternallyLocked {
+                        if chat.isComposerLocked {
                             lockedComposer
                         } else {
                             Composer(
@@ -166,9 +164,9 @@ struct ConversationView: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: DS.Space.sm) {
-                Text("已在另一个应用中打开")
+                Text(chat.syncError != nil ? "会话同步失败，暂时无法发送" : "已在另一个应用中打开")
                     .font(DS.Typography.controlSemibold)
-                Text("请先在那边关闭会话，才能在这里继续。")
+                Text(chat.syncError != nil ? "同步成功后即可继续，已有草稿会保留。" : "请先在那边关闭会话，才能在这里继续。")
                     .font(DS.Typography.control)
                     .foregroundStyle(DS.Color.contentSecondary)
             }

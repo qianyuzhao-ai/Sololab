@@ -161,7 +161,7 @@ import Testing
                 fi
                 echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessionId":"cx"}}' ;;
             *session/prompt*'"/status'* )
-                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"**Model:** gpt-test\n**Context window:** 10% used"}}}}'
+                printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"**Model:** gpt-test\n**Context window:** 10% used"}}}}'
                 echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"stopReason":"end_turn"}}' ;;
             *session/prompt*'"hello"'*)
                 touch turn1
@@ -230,8 +230,15 @@ import Testing
         ], project: root.lastPathComponent)
         legacy.native = NativeSession(sessionId: "cx", cwd: root.path)
         legacy.syncError = "CLI 回放与本地记录不一致，已保留本地记录。"
+        legacy.draft = "保留草稿"
+        legacy.files = ["draft.txt"]
+        #expect(legacy.isComposerLocked && !legacy.canAttachFiles)
+        engine.send(legacy)
+        #expect(!legacy.running)
         await engine.sync(legacy, checkAccess: true)
         #expect(legacy.syncError == nil)
+        #expect(!legacy.isComposerLocked && legacy.canAttachFiles)
+        #expect(legacy.draft == "保留草稿" && legacy.files == ["draft.txt"])
         #expect(legacy.blocks == [
             .prompt("hello", []), .prose("hi"),
             .prompt("next question", []), .prose("next reply")

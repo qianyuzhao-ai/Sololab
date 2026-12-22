@@ -36,7 +36,6 @@ struct Composer: View {
     }
 
     private var placeholder: String {
-        if chat.syncError != nil { return "可以先写草稿，重新加载会话后再发送…" }
         if busy { return "输入下一条消息：\(queueShortcutHint) 排队，\(interjectShortcutHint) 插话…" }
         return "向 \(chat.agent.rawValue) 提问，输入 / 选择技能，或拖入图片、视频和文件…"
     }
@@ -52,7 +51,7 @@ struct Composer: View {
     }
 
     private var activeSlashQuery: String? {
-        guard !chat.isExternallyLocked, dismissedSlashDraft != chat.draft else { return nil }
+        guard !chat.isComposerLocked, dismissedSlashDraft != chat.draft else { return nil }
         return SkillCatalog.activeSlashQuery(in: chat.draft)
     }
 
