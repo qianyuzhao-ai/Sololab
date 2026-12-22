@@ -10,3 +10,7 @@
      `swift scripts/ds-theme.swift`
    - After editing any `.swift` UI file, always run:
      `swift scripts/ds-validate.swift && swift build --package-path app`
+
+## 开发习惯
+
+1. 每次完成一个功能板块，需要commit相关的改动，commit 内容用中文写。如果遇到了冲突的文件，则暂停通知并询问用户下一步操作。
