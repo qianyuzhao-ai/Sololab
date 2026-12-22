@@ -3,8 +3,8 @@ import SwiftUI
 struct SidebarLabView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var theme: ColorScheme?
-    @State private var preset: SidebarLabPreset = .reference
-    @State private var store = SidebarLabPreset.reference.makeStore()
+    @State private var preset: SidebarLabPreset = .mixedPinned
+    @State private var store = SidebarLabPreset.mixedPinned.makeStore()
     @State private var engine = PreviewMockEngine()
     @State private var widthOption = 1
     @State private var sidebarVisible = true
@@ -146,7 +146,12 @@ struct SidebarLabView: View {
 
             Spacer()
 
-            AgentBadge(agent: store.current.agent, showsName: true, isRunning: store.current.running)
+            AgentBadge(
+                agent: store.current.agent,
+                model: store.current.model,
+                showsName: true,
+                isRunning: store.current.running
+            )
         }
         .padding(.horizontal, DS.Space.xl)
         .frame(height: DS.Size.barTop)

@@ -1,8 +1,7 @@
 @MainActor enum Samples {
     static func store() -> WorkbenchStore {
-        let chats = chats()
-        return WorkbenchStore(
-            chats: chats,
+        WorkbenchStore(
+            chats: chats(),
             projects: projects(),
             expandedProjects: ["Sololab-Swift"]
         )
@@ -10,7 +9,7 @@
 
     static func projects() -> [WorkspaceProject] {
         [
-            WorkspaceProject(name: "Agent OS", folderTint: .pine, isPinnedRoot: true),
+            WorkspaceProject(name: "Agent OS", folderTint: .pine, isPinned: true),
             WorkspaceProject(name: "Labs", folderTint: .iris),
             WorkspaceProject(name: "Sololab-Swift", folderTint: .neutral),
             WorkspaceProject(name: "Sololab-Rust", folderTint: .terracotta),
@@ -56,7 +55,7 @@
             ], project: "qianyu-website"),
             Conversation("跨工作区全局调度草案", .pi, [
                 .prompt("整理 Agent OS 顶层空间定位。", []),
-                .prose("顶层固定空间可在所有具体代码仓库之上保存常驻跨项目会话。")
+                .prose("置顶文件夹和单独置顶的聊天会话都会常驻在顶部分隔线上方。")
             ], project: "Agent OS"),
             Conversation("ACP JSON-RPC 传输层基准测试", .grok, [
                 .prompt("压测 Rust core 吞吐性能。", []),

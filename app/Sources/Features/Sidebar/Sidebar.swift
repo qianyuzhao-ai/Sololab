@@ -9,38 +9,43 @@ struct Sidebar: View {
     let onToggleSidebar: () -> Void
     var onOpenSettings: (() -> Void)?
 
-    @State private var newChatHovered = false
-
     private var nextAppearanceIcon: String {
         currentAppearance == .light ? "moon" : "sun.max"
     }
 
     var body: some View {
-        let allProjects = store.allWorkspaceProjects
-        let pinnedRoots = allProjects.filter(\.isPinnedRoot)
-        let regularProjects = allProjects.filter { !$0.isPinnedRoot }
+        let pinnedFolders = store.pinnedProjects
+        let pinnedTabs = store.pinnedChats
+        let unpinnedFolders = store.unpinnedProjects
+        let hasPinnedItems = !pinnedFolders.isEmpty || !pinnedTabs.isEmpty
 
         VStack(spacing: 0) {
             topChromeBar
 
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.Space.xs) {
-                    if !pinnedRoots.isEmpty {
-                        ForEach(pinnedRoots) { rootProject in
-                            ProjectFolderGroup(project: rootProject, store: store)
+                    if hasPinnedItems {
+                        ForEach(pinnedFolders) { folder in
+                            ProjectFolderGroup(project: folder, store: store)
+                        }
+
+                        ForEach(pinnedTabs) { pinnedChat in
+                            SidebarChatTabRow(
+                                chat: pinnedChat,
+                                store: store,
+                                inRootPinnedZone: true
+                            )
                         }
 
                         sectionDivider
                             .padding(.vertical, DS.Space.xs)
                     }
 
-                    newChatRow
-
-                    ForEach(regularProjects) { project in
+                    ForEach(unpinnedFolders) { project in
                         ProjectFolderGroup(project: project, store: store)
                     }
 
-                    if allProjects.isEmpty {
+                    if pinnedFolders.isEmpty && unpinnedFolders.isEmpty {
                         emptyWorkspaceHint
                     }
                 }
@@ -68,42 +73,15 @@ struct Sidebar: View {
 
             Spacer()
 
-            IconButton("folder.badge.plus", label: "添加项目文件夹") {
+            IconButton("square.and.pencil", label: "新聊天  ⌘N") {
                 withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
-                    store.addDemoProject()
+                    store.newChat(store.current.agent)
                 }
             }
         }
         .padding(.trailing, DS.Space.md)
         .frame(height: DS.Size.barTop)
         .background(Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()))
-    }
-
-    private var newChatRow: some View {
-        Button {
-            withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
-                store.newChat(store.current.agent)
-            }
-        } label: {
-            HStack(spacing: DS.Space.md) {
-                Image(systemName: "plus")
-                    .font(DS.Typography.controlMedium)
-                    .frame(width: DS.Size.iconLg)
-                Text("新聊天")
-                    .font(DS.Typography.controlMedium)
-                Spacer()
-            }
-            .foregroundStyle(newChatHovered ? DS.Color.contentPrimary : DS.Color.contentSecondary)
-            .padding(.horizontal, DS.Space.lg)
-            .frame(height: DS.Size.rowSidebar)
-            .background(
-                newChatHovered ? DS.Color.surfaceHover : Color.clear,
-                in: .rect(cornerRadius: DS.Radius.sm, style: .continuous)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { newChatHovered = $0 }
     }
 
     private var sectionDivider: some View {
@@ -114,13 +92,21 @@ struct Sidebar: View {
     }
 
     private var footerBar: some View {
-        HStack(spacing: DS.Space.sm) {
-            IconButton("gearshape", label: "偏好设置  ⌘,") {
+        HStack(spacing: DS.Space.xs) {
+            IconButton("gearshape", label: "设置  ⌘,") {
                 onOpenSettings?()
             }
-            Spacer()
+
             IconButton(nextAppearanceIcon, label: "切换外观") {
                 theme = currentAppearance == .light ? .dark : .light
+            }
+
+            Spacer()
+
+            IconButton("folder.badge.plus", label: "新建项目") {
+                withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                    store.addDemoProject()
+                }
             }
         }
         .padding(.horizontal, DS.Space.md)
@@ -132,7 +118,7 @@ struct Sidebar: View {
             Text("尚未添加项目文件夹")
                 .font(DS.Typography.controlMedium)
                 .foregroundStyle(DS.Color.contentPrimary)
-            Text("点击右上角文件夹图标打开本地代码目录。")
+            Text("点击右下角新建项目图标打开本地代码目录。")
                 .font(DS.Typography.caption)
                 .foregroundStyle(DS.Color.contentSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -152,11 +138,11 @@ private struct ProjectFolderGroup: View {
     }
 
     private var isCurrentProject: Bool {
-        store.current.project == project.name
+        !store.current.isPinned && store.current.project == project.name
     }
 
     private var sessions: [Conversation] {
-        store.sessions(in: project.name)
+        store.folderSessions(in: project.name)
     }
 
     private var waitingCount: Int {
@@ -186,10 +172,6 @@ private struct ProjectFolderGroup: View {
         return Color.clear
     }
 
-    private var showsCreateButton: Bool {
-        !project.directoryMissing && (isExpanded || headerHovered || isCurrentProject)
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.xxs) {
             projectHeaderRow
@@ -200,7 +182,11 @@ private struct ProjectFolderGroup: View {
                 }
 
                 ForEach(sessions) { chat in
-                    ProjectConversationRow(chat: chat, store: store)
+                    SidebarChatTabRow(
+                        chat: chat,
+                        store: store,
+                        inRootPinnedZone: false
+                    )
                 }
             }
         }
@@ -209,7 +195,7 @@ private struct ProjectFolderGroup: View {
     }
 
     private var projectHeaderRow: some View {
-        HStack(spacing: DS.Space.xs) {
+        HStack(spacing: DS.Space.xxs) {
             Button {
                 withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
                     store.toggleProject(project.name)
@@ -235,15 +221,27 @@ private struct ProjectFolderGroup: View {
             .buttonStyle(.plain)
             .help(project.path)
 
-            if !isExpanded && waitingCount > 0 {
+            if !isExpanded && waitingCount > 0 && !headerHovered {
                 Image(systemName: "hand.raised.fill")
                     .font(DS.Typography.caption)
                     .foregroundStyle(DS.Color.statusWarning)
                     .help("\(waitingCount) 项等待审批")
             }
 
-            if showsCreateButton {
-                IconButton("square.and.pencil", label: "在 \(project.name) 中新建聊天") {
+            if headerHovered {
+                IconButton(
+                    project.isPinned ? "pin.fill" : "pin",
+                    label: project.isPinned ? "取消置顶文件夹" : "置顶文件夹",
+                    size: .mini
+                ) {
+                    withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                        store.toggleProjectPin(project.name)
+                    }
+                }
+            }
+
+            if !project.directoryMissing && (isExpanded || headerHovered || isCurrentProject) {
+                IconButton("square.and.pencil", label: "在 \(project.name) 中新建聊天", size: .mini) {
                     withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
                         store.newChat(in: project.name)
                     }
@@ -251,7 +249,7 @@ private struct ProjectFolderGroup: View {
             }
         }
         .padding(.leading, DS.Space.md)
-        .padding(.trailing, DS.Space.xxs)
+        .padding(.trailing, DS.Space.xs)
         .frame(height: DS.Size.rowSidebar)
         .onHover { headerHovered = $0 }
     }
@@ -272,10 +270,11 @@ private struct ProjectFolderGroup: View {
     }
 }
 
-private struct ProjectConversationRow: View {
+private struct SidebarChatTabRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let chat: Conversation
     @Bindable var store: WorkbenchStore
+    let inRootPinnedZone: Bool
     @State private var rowHovered = false
 
     private var isSelected: Bool {
@@ -283,24 +282,27 @@ private struct ProjectConversationRow: View {
     }
 
     var body: some View {
-        SidebarRow(
-            chat.title,
-            selected: isSelected,
-            density: .regular,
-            selectionAppearance: .elevatedCard,
-            fadesOverflow: true,
-            onHoverChange: { rowHovered = $0 },
-            action: {
-                store.current = chat
-            },
-            leading: {
-                AgentBadge(agent: chat.agent, isRunning: chat.running, style: .mark)
-            },
-            trailing: {
-                trailingContent
-            }
-        )
-        .help("\(chat.agent.rawValue) · \(chat.title)")
+        VStack(spacing: 0) {
+            SidebarRow(
+                chat.title,
+                selected: isSelected,
+                density: .regular,
+                selectionAppearance: inRootPinnedZone ? .subtle : .elevatedCard,
+                fadesOverflow: true,
+                onHoverChange: { rowHovered = $0 },
+                action: {
+                    store.current = chat
+                },
+                leading: {
+                    AgentBadge(agent: chat.agent, model: chat.model, isRunning: chat.running, style: .mark)
+                },
+                trailing: {
+                    trailingContent
+                }
+            )
+            .help("\(chat.agent.rawValue) (\(chat.model)) · \(chat.project) · \(chat.title)")
+        }
+        .padding(.horizontal, inRootPinnedZone ? DS.Space.xs : 0)
     }
 
     @ViewBuilder
@@ -314,7 +316,7 @@ private struct ProjectConversationRow: View {
                 }
                 IconButton(
                     chat.isPinned ? "pin.fill" : "pin",
-                    label: chat.isPinned ? "取消置顶" : "置顶会话",
+                    label: chat.isPinned ? "取消置顶聊天" : "置顶聊天到顶部",
                     size: .mini
                 ) {
                     withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
@@ -330,10 +332,6 @@ private struct ProjectConversationRow: View {
         } else if chat.running {
             ProgressView()
                 .controlSize(.mini)
-        } else if chat.isPinned {
-            Image(systemName: "pin.fill")
-                .font(DS.Typography.caption)
-                .foregroundStyle(DS.Color.contentTertiary)
         }
     }
 }

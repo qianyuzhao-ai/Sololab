@@ -13,7 +13,7 @@ import Observation
         projects: [WorkspaceProject]? = nil,
         expandedProjects: Set<String>? = nil
     ) {
-        let initial = chats.first ?? Conversation("新会话", .codex)
+        let initial = chats.first ?? Conversation("新聊天", .codex)
         let resolvedChats = chats.isEmpty ? [initial] : chats
         self.chats = resolvedChats
         self.current = initial
@@ -53,19 +53,28 @@ import Observation
         return projects.map { byName[$0] ?? WorkspaceProject(name: $0) }
     }
 
+    var pinnedProjects: [WorkspaceProject] {
+        allWorkspaceProjects.filter(\.isPinned)
+    }
+
+    var unpinnedProjects: [WorkspaceProject] {
+        allWorkspaceProjects.filter { !$0.isPinned }
+    }
+
     var results: [Conversation] {
         chats.filter { chat in
-            query.isEmpty || [chat.title, chat.agent.rawValue, chat.project].contains {
+            query.isEmpty || [chat.title, chat.agent.rawValue, chat.model, chat.project].contains {
                 $0.localizedCaseInsensitiveContains(query)
             }
         }
     }
 
-    func sessions(in project: String) -> [Conversation] {
-        let matching = results.filter { $0.project == project }
-        let pinned = matching.filter(\.isPinned)
-        let unpinned = matching.filter { !$0.isPinned }
-        return pinned + unpinned
+    var pinnedChats: [Conversation] {
+        results.filter(\.isPinned)
+    }
+
+    func folderSessions(in project: String) -> [Conversation] {
+        results.filter { $0.project == project && !$0.isPinned }
     }
 
     func isProjectExpanded(_ name: String) -> Bool {
@@ -81,6 +90,14 @@ import Observation
         }
     }
 
+    func toggleProjectPin(_ name: String) {
+        if let idx = workspaceProjects.firstIndex(where: { $0.name == name }) {
+            workspaceProjects[idx].isPinned.toggle()
+        } else {
+            workspaceProjects.append(WorkspaceProject(name: name, isPinned: true))
+        }
+    }
+
     func togglePin(_ chat: Conversation) {
         chat.isPinned.toggle()
     }
@@ -88,8 +105,9 @@ import Observation
     func archiveChat(_ chat: Conversation) {
         guard chats.count > 1 else {
             chat.blocks = []
-            chat.title = "新会话"
+            chat.title = "新聊天"
             chat.draft = ""
+            chat.isPinned = false
             return
         }
         let wasCurrent = current.id == chat.id
@@ -125,6 +143,7 @@ import Observation
         guard !current.running, !current.waiting, agent != current.agent else { return }
         if current.blocks.isEmpty {
             current.agent = agent
+            current.model = agent.defaultModel
         } else {
             newChat(agent)
         }

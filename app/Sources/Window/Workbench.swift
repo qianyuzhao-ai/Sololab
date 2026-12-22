@@ -27,7 +27,7 @@ struct Workbench: View {
                     if !sidebar {
                         HStack(spacing: DS.Space.xs) {
                             IconButton("sidebar.leading", label: "展开侧边栏  ⌃⌘S", action: toggleSidebar)
-                            IconButton("square.and.pencil", label: "新建聊天  ⌘N") {
+                            IconButton("square.and.pencil", label: "新聊天  ⌘N") {
                                 store.newChat(current.agent)
                             }
                         }
@@ -54,9 +54,12 @@ struct Workbench: View {
 
                     Spacer()
 
-                    if current.running {
-                        ProgressView().controlSize(.small)
-                    }
+                    AgentBadge(
+                        agent: current.agent,
+                        model: current.model,
+                        showsName: true,
+                        isRunning: current.running
+                    )
 
                     IconButton("flask", label: "Design Lab  ⇧⌘D") { lab = true }
                         .keyboardShortcut("d", modifiers: [.command, .shift])

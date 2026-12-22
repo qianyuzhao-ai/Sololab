@@ -7,16 +7,18 @@ struct AgentPicker: View {
     var body: some View {
         Menu {
             if !chat.blocks.isEmpty {
-                Text("切换将新建会话")
+                Text("切换 CLI 将新建独立会话")
             }
             ForEach(Agent.allCases, id: \.self) { agent in
-                Button(agent.rawValue) { selectAgent(agent) }
-                    .disabled(agent == chat.agent)
+                Button("\(agent.rawValue) · \(agent.defaultModel)") {
+                    selectAgent(agent)
+                }
+                .disabled(agent == chat.agent)
             }
         } label: {
             HStack(spacing: DS.Space.sm) {
                 AgentBadge(agent: chat.agent)
-                Text(chat.agent.rawValue)
+                Text("\(chat.agent.rawValue) · \(chat.model)")
                     .font(DS.Typography.controlMedium)
                     .foregroundStyle(DS.Color.contentPrimary)
                 Image(systemName: "chevron.down")

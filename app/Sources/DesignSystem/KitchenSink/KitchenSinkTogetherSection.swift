@@ -39,7 +39,12 @@ struct KitchenSinkTogetherSection: View {
                             .foregroundStyle(DS.Color.contentPrimary)
                             .lineLimit(1)
                         Spacer()
-                        AgentBadge(agent: store.current.agent, showsName: true, isRunning: store.current.running)
+                        AgentBadge(
+                            agent: store.current.agent,
+                            model: store.current.model,
+                            showsName: true,
+                            isRunning: store.current.running
+                        )
                     }
                     .padding(.horizontal, DS.Space.xl)
                     .frame(height: DS.Size.barTop)

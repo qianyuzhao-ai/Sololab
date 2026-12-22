@@ -3,6 +3,15 @@ import Observation
 
 enum Agent: String, CaseIterable, Sendable {
     case codex = "Codex", agy = "Antigravity", grok = "Grok Build", pi = "Pi"
+
+    var defaultModel: String {
+        switch self {
+        case .codex: "gpt-5.4"
+        case .agy: "Gemini Carbon"
+        case .grok: "grok-4"
+        case .pi: "pi-coding"
+        }
+    }
 }
 
 enum ProjectFolderTint: String, CaseIterable, Sendable {
@@ -32,20 +41,20 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable {
     var id: String { name }
     let name: String
     var folderTint: ProjectFolderTint
-    var isPinnedRoot: Bool
+    var isPinned: Bool
     var path: String
     var directoryMissing: Bool
 
     init(
         name: String,
         folderTint: ProjectFolderTint = .neutral,
-        isPinnedRoot: Bool = false,
+        isPinned: Bool = false,
         path: String = "",
         directoryMissing: Bool = false
     ) {
         self.name = name
         self.folderTint = folderTint
-        self.isPinnedRoot = isPinnedRoot
+        self.isPinned = isPinned
         self.path = path.isEmpty ? "~/Developer/\(name)" : path
         self.directoryMissing = directoryMissing
     }
@@ -56,6 +65,7 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable {
     let project: String
     var title: String
     var agent: Agent
+    var model: String
     var origin: SessionOrigin
     var isPinned: Bool
     var blocks: [Block]
@@ -73,12 +83,14 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable {
         _ agent: Agent,
         _ blocks: [Block] = [],
         project: String = "Sololab",
+        model: String? = nil,
         origin: SessionOrigin = .active,
         isPinned: Bool = false
     ) {
         self.project = project
         self.title = title
         self.agent = agent
+        self.model = model ?? agent.defaultModel
         self.origin = origin
         self.isPinned = isPinned
         self.blocks = blocks
