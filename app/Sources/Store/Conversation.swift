@@ -448,7 +448,6 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable, Codable {
     var syncing = false
     var syncError: String?
     var isExternallyLocked = false
-    var isForking = false
     var contextUsage: ContextUsage?
     var availableCommands: [SlashCommandItem] = []
     var lastDiagnostic: String?

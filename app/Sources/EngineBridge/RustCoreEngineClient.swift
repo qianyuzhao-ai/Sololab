@@ -29,7 +29,6 @@ import SololabCore
         }
     }
 
-    func fork(_ chat: Conversation) async { await clients[chat.agent]?.fork(chat) }
     func send(_ chat: Conversation) { clients[chat.agent]?.send(chat) }
     func stop(_ chat: Conversation) { clients[chat.agent]?.stop(chat) }
     func answer(_ choice: String, in chat: Conversation) { clients[chat.agent]?.answer(choice, in: chat) }
@@ -266,38 +265,8 @@ import SololabCore
         return (replay.0.map(Block.init), replay.1, replay.2, replay.3, replay.4, replay.5)
     }
 
-    func fork(_ chat: Conversation) async {
-        guard !closed, let store, store.current === chat, let source = chat.native,
-              chat.isExternallyLocked, !chat.syncing, !chat.isForking else { return }
-        chat.isForking = true
-        chat.syncError = nil
-        defer { chat.isForking = false }
-        do {
-            let native = try await Task.detached { [core] in
-                try core.forkSession(source: source)
-            }.value
-            guard !closed else { return }
-            let entry = HistoryEntry(native: native, title: "\(chat.title) · 分支", updatedAt: "")
-            try store.mergeHistory([entry], for: agent)
-            guard let branch = store.chats.first(where: { $0.agent == agent && $0.native == native }) else {
-                chat.syncError = "已创建分支，但无法在本地打开，请刷新会话列表。"
-                return
-            }
-            // Selection triggers the normal ACP replay. Never steal focus after navigation.
-            if store.current === chat {
-                store.query = ""
-                store.current = branch
-            }
-        } catch HistoryError.Unavailable(let message) {
-            chat.syncError = message
-        } catch {
-            chat.syncError = "创建聊天分支失败，原会话已保留。"
-        }
-    }
-
     func sync(_ chat: Conversation, checkAccess: Bool = false) async {
-        guard !closed, chat.agent == agent, let native = chat.native, !chat.running,
-              !chat.syncing, !chat.isForking else { return }
+        guard !closed, chat.agent == agent, let native = chat.native, !chat.running, !chat.syncing else { return }
         let item = versions[native.sessionId]
         let version = item?.native == native ? item?.updatedAt : nil
         // Codex can acquire a writer without changing the transcript timestamp.

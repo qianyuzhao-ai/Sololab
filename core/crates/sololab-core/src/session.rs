@@ -30,7 +30,6 @@ struct Link {
     request: u64,
     can_load: bool,
     can_list: bool,
-    can_fork: bool,
     skip_permissions: bool,
     new_session: bool,
     previous_cost: Option<super::UsageCost>,
@@ -241,7 +240,6 @@ impl Link {
             request: 0,
             can_load: false,
             can_list: false,
-            can_fork: false,
             new_session: false,
             previous_cost: None,
             pending_commands: Vec::new(),
@@ -328,9 +326,7 @@ impl Link {
         }
         self.resources = init["agentCapabilities"]["promptCapabilities"]["embeddedContext"] == true;
         self.can_load = init["agentCapabilities"]["loadSession"] == true;
-        let sessions = &init["agentCapabilities"]["sessionCapabilities"];
-        self.can_list = sessions["list"].is_object();
-        self.can_fork = sessions["fork"].is_object();
+        self.can_list = init["agentCapabilities"]["sessionCapabilities"]["list"].is_object();
         Ok(())
     }
 
@@ -376,25 +372,6 @@ impl Link {
         Ok(entries)
     }
 
-    async fn verify_target(&mut self, cwd: &Path, target: &NativeSession) -> Result<()> {
-        if !self.can_load {
-            return Err("当前 ACP 入口 不支持续接，历史仍可查看。".into());
-        }
-        if self.can_list
-            && !self
-                .entries(Some(&cwd.to_string_lossy()))
-                .await?
-                .iter()
-                .any(|e| {
-                    e.native.session_id == target.session_id
-                        && history::same_dir(&e.native.cwd, &target.cwd)
-                })
-        {
-            return Err("在原目录未找到该 CLI 会话，已保留本地记录。".into());
-        }
-        Ok(())
-    }
-
     async fn initialize(
         &mut self,
         cwd: &Path,
@@ -405,7 +382,21 @@ impl Link {
         self.handshake().await?;
         let replay = Shared::default();
         let session = if let Some(target) = native {
-            self.verify_target(cwd, target).await?;
+            if !self.can_load {
+                return Err("当前 ACP 入口 不支持续接，历史仍可查看。".into());
+            }
+            if self.can_list
+                && !self
+                    .entries(Some(&cwd.to_string_lossy()))
+                    .await?
+                    .iter()
+                    .any(|e| {
+                        e.native.session_id == target.session_id
+                            && history::same_dir(&e.native.cwd, &target.cwd)
+                    })
+            {
+                return Err("在原目录未找到该 CLI 会话，已保留本地记录。".into());
+            }
             self.send(
                 "session/load",
                 json!({"sessionId":target.session_id,"cwd":cwd,"mcpServers":[]}),
@@ -2269,38 +2260,6 @@ impl Catalog {
             link.io.close().await;
         }
     }
-}
-
-pub async fn fork(program: &Program, source: &NativeSession) -> Result<NativeSession> {
-    let cwd = program.cwd(Path::new(&source.cwd))?;
-    if !cwd.is_absolute() || !cwd.is_dir() {
-        return Err("原工作目录不可访问。".into());
-    }
-    // Use a dedicated link so the new writer is released before the UI loads the fork.
-    let mut link = Link::spawn(program, &cwd)?;
-    let result = async {
-        link.handshake().await?;
-        if !link.can_fork {
-            return Err("当前 ACP 入口不支持创建聊天分支。".into());
-        }
-        link.verify_target(&cwd, source).await?;
-        link.send(
-            "session/fork",
-            json!({"sessionId": source.session_id, "cwd": cwd, "mcpServers": []}),
-        )?;
-        let response = link.response().await?;
-        let id = response["sessionId"]
-            .as_str()
-            .filter(|id| !id.trim().is_empty() && *id != source.session_id)
-            .ok_or("ACP 未返回新的分支会话 ID。")?;
-        Ok(NativeSession {
-            session_id: id.to_owned(),
-            cwd: source.cwd.clone(),
-        })
-    }
-    .await;
-    link.io.close().await;
-    result
 }
 
 pub async fn read(
