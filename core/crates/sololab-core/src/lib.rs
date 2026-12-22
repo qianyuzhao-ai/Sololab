@@ -1,12 +1,14 @@
 //! The only application engine. Swift owns editor state and renders turn snapshots.
 mod prompt;
 mod session;
+mod workspace;
 use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex},
 };
 use tokio::{runtime::Runtime, sync::mpsc, task::JoinHandle};
+pub use workspace::*;
 
 uniffi::setup_scaffolding!();
 

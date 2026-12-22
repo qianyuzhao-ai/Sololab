@@ -1,13 +1,15 @@
 import AppKit
 import Foundation
 import Observation
+import SololabCore
 
 @Observable @MainActor final class WorkbenchStore {
     private(set) var chats: [Conversation]
     var workspaceProjects: [WorkspaceProject]
     var current: Conversation
     var query = ""
-    private let sidebarDefaults: UserDefaults?
+    private var database: WorkspaceDb?
+    var storageError: String?
     var onRemoveChat: ((UUID) -> Void)?
     private var sidebarOrder: [SidebarItem.ID] = []
     var expandedProjects: Set<String>
@@ -18,29 +20,28 @@ import Observation
     var renamingChatID: UUID?
     var renamingChatDraft = ""
 
-    convenience init(workspaceDefaults defaults: UserDefaults?) {
-        var projects = defaults?.data(forKey: "workspace.projects.v1")
-            .flatMap { try? JSONDecoder().decode([WorkspaceProject].self, from: $0) } ?? []
-        for index in projects.indices {
-            projects[index].directoryMissing = !FileManager.default.fileExists(atPath: projects[index].path)
+    static func openWorkspace(at url: URL, legacy: UserDefaults?) -> WorkbenchStore {
+        do {
+            let database = try WorkspaceDb(
+                path: url.path,
+                legacyProjects: legacy?.data(forKey: "workspace.projects.v1"),
+                legacySidebar: legacy?.data(forKey: "sidebarLayout.v2")
+            )
+            return WorkbenchStore(chats: [], database: database)
+        } catch {
+            let store = WorkbenchStore(chats: [])
+            store.storageError = "无法打开工作区。本次更改不会保存。\n\(error)"
+            return store
         }
-        self.init(chats: [], projects: projects, sidebarDefaults: defaults)
-    }
-
-    private func saveProjects() {
-        if let data = try? JSONEncoder().encode(workspaceProjects) {
-            sidebarDefaults?.set(data, forKey: "workspace.projects.v1")
-        }
-        saveSidebarLayout()
     }
 
     init(
         chats: [Conversation],
         projects: [WorkspaceProject]? = nil,
         expandedProjects: Set<String>? = nil,
-        sidebarDefaults: UserDefaults? = nil
+        database: WorkspaceDb? = nil
     ) {
-        self.sidebarDefaults = sidebarDefaults
+        self.database = database
         let initial = chats.first ?? Conversation("新聊天", .agy, project: nil)
         let resolvedChats = chats.isEmpty ? [initial] : chats
         self.chats = resolvedChats
@@ -95,9 +96,25 @@ import Observation
     }
 
     enum SidebarItem: Identifiable {
-        enum ID: Hashable, Codable {
+        enum ID: Hashable {
             case folder(String)
             case chat(UUID)
+
+            var key: RowKey {
+                switch self {
+                case .folder(let name): .folder(name: name)
+                case .chat(let id): .chat(id: id.uuidString)
+                }
+            }
+
+            init?(_ key: RowKey) {
+                switch key {
+                case .folder(let name): self = .folder(name)
+                case .chat(let value):
+                    guard let id = UUID(uuidString: value) else { return nil }
+                    self = .chat(id)
+                }
+            }
         }
 
         case folder(WorkspaceProject)
@@ -111,36 +128,40 @@ import Observation
         }
     }
 
-    private struct SidebarLayout: Codable {
-        static let key = "sidebarLayout.v2"
-        let order: [SidebarItem.ID]
-        let pinned: Set<SidebarItem.ID>
-    }
-
     private func restoreSidebarLayout() {
-        guard let data = sidebarDefaults?.data(forKey: SidebarLayout.key),
-              let layout = try? JSONDecoder().decode(SidebarLayout.self, from: data) else { return }
-
-        for index in workspaceProjects.indices {
-            let name = workspaceProjects[index].name
-            workspaceProjects[index].isPinned = layout.pinned.contains(.folder(name))
+        do {
+            guard let layout = try database?.load() else { return }
+            let pinned = Set(layout.pinned)
+            workspaceProjects = layout.folders.map { folder in
+                WorkspaceProject(
+                    name: folder.name,
+                    folderTint: ProjectFolderTint(rawValue: folder.folderTint) ?? .gray,
+                    isPinned: pinned.contains(.folder(name: folder.name)),
+                    path: folder.path,
+                    directoryMissing: !FileManager.default.fileExists(atPath: folder.path)
+                )
+            }
+            for chat in chats { chat.isPinned = pinned.contains(.chat(id: chat.id.uuidString)) }
+            let items = sidebarItems
+            var available = Set((items.pinned + items.regular).map(\.id))
+            sidebarOrder = layout.order.compactMap(SidebarItem.ID.init).filter { available.remove($0) != nil }
+        } catch {
+            database = nil
+            storageError = "无法读取侧栏，已暂停保存。\n\(error)"
         }
-        for chat in chats {
-            chat.isPinned = layout.pinned.contains(.chat(chat.id))
-        }
-        // Only restore IDs still present in this workspace, once per row.
-        let items = sidebarItems
-        var available = Set((items.pinned + items.regular).map(\.id))
-        sidebarOrder = layout.order.filter { available.remove($0) != nil }
     }
 
     private func saveSidebarLayout() {
-        guard let sidebarDefaults else { return }
-        let folders = workspaceProjects.filter(\.isPinned).map { SidebarItem.ID.folder($0.name) }
-        let sessions = chats.filter(\.isPinned).map { SidebarItem.ID.chat($0.id) }
-        let layout = SidebarLayout(order: sidebarOrder, pinned: Set(folders + sessions))
-        if let data = try? JSONEncoder().encode(layout) {
-            sidebarDefaults.set(data, forKey: SidebarLayout.key)
+        guard let database else { return }
+        let folders = workspaceProjects.map {
+            FolderRecord(name: $0.name, path: $0.path, folderTint: $0.folderTint.rawValue, isPinned: $0.isPinned)
+        }
+        let pinned = folders.filter(\.isPinned).map { RowKey.folder(name: $0.name) }
+            + chats.filter(\.isPinned).map { RowKey.chat(id: $0.id.uuidString) }
+        do {
+            try database.save(layout: WorkspaceLayout(folders: folders, order: sidebarOrder.map(\.key), pinned: pinned))
+        } catch {
+            storageError = "无法保存侧栏。\n\(error)"
         }
     }
 
@@ -181,35 +202,16 @@ import Observation
     }
 
     func moveSidebarItems(_ sources: [SidebarItem.ID], before target: SidebarItem.ID?) {
-        guard query.isEmpty, let first = sources.first else { return }
+        guard query.isEmpty else { return }
         let items = sidebarItems
-        let pinned = items.pinned.map(\.id)
-        let regular = items.regular.map(\.id)
-        let section = pinned.contains(first) ? pinned : regular
-        let moving = Set(sources)
-        guard moving.isSubset(of: section) else { return }
-        var reordered = section.filter { !moving.contains($0) }
-        let index: Int
-        if let target {
-            guard let destination = reordered.firstIndex(of: target) else { return }
-            index = destination
-        } else {
-            index = reordered.endIndex
-        }
-        reordered.insert(contentsOf: section.filter(moving.contains), at: index)
-        guard reordered != section else { return }
-
-        // Keep slots belonging to the other section intact across pin/unpin.
-        let visible = pinned + regular
-        let existing = Set(sidebarOrder)
-        let active = Set(visible)
-        let order = visible.filter { !existing.contains($0) } + sidebarOrder.filter(active.contains)
-        let slots = Set(section)
-        let positions = order.indices.filter { slots.contains(order[$0]) }
-        var updated = order
-        for (index, id) in zip(positions, reordered) {
-            updated[index] = id
-        }
+        let updated = reorderSidebar(
+            order: sidebarOrder.map(\.key),
+            pinned: items.pinned.map(\.id.key),
+            regular: items.regular.map(\.id.key),
+            sources: sources.map(\.key),
+            before: target?.key
+        ).compactMap(SidebarItem.ID.init)
+        guard updated != sidebarOrder else { return }
         sidebarOrder = updated
         saveSidebarLayout()
     }
@@ -236,7 +238,7 @@ import Observation
     }
 
     func setProjectTint(_ name: String, tint: ProjectFolderTint) {
-        defer { saveProjects() }
+        defer { saveSidebarLayout() }
         if let idx = workspaceProjects.firstIndex(where: { $0.name == name }) {
             workspaceProjects[idx].folderTint = tint
         } else {
@@ -276,7 +278,7 @@ import Observation
         for chat in chats where chat.project == original {
             chat.project = trimmed
         }
-        saveProjects()
+        saveSidebarLayout()
         if expandedProjects.remove(original) != nil {
             expandedProjects.insert(trimmed)
         }
@@ -356,7 +358,7 @@ import Observation
         for chat in chats where chat.project == name { onRemoveChat?(chat.id) }
         sidebarOrder.removeAll { $0 == .folder(name) }
         workspaceProjects.removeAll { $0.name == name }
-        saveProjects()
+        saveSidebarLayout()
         expandedProjects.remove(name)
         let remainingChats = chats.filter { $0.project != name }
         if remainingChats.isEmpty {
@@ -387,14 +389,14 @@ import Observation
         workspaceProjects.append(WorkspaceProject(name: name, path: url.path))
         if !sidebarOrder.isEmpty { sidebarOrder.append(.folder(name)) }
         expandedProjects.insert(name)
-        saveProjects()
+        saveSidebarLayout()
     }
 
     func relocateProject(_ name: String, to directory: URL) {
         guard let idx = workspaceProjects.firstIndex(where: { $0.name == name }) else { return }
         workspaceProjects[idx].path = directory.standardizedFileURL.path
         workspaceProjects[idx].directoryMissing = false
-        saveProjects()
+        saveSidebarLayout()
     }
 
     func selectAgent(_ agent: Agent) {

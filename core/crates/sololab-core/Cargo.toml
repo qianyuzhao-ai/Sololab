@@ -14,6 +14,9 @@ libc.workspace = true
 serde_json.workspace = true
 sololab-acp = { path = "../sololab-acp" }
 url = "2"
+rusqlite = {version = "0.37", features = ["bundled"]}
+serde = {version = "1", features = ["derive"]}
+thiserror = "2"
 uuid = { version = "1", features = ["v4"] }
 
 [features]

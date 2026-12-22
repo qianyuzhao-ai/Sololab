@@ -4,7 +4,7 @@ import Testing
 
 @MainActor struct AntigravityTests {
     @Test func cleanLaunchAndMissingCLI() async throws {
-        let store = WorkbenchStore(workspaceDefaults: nil)
+        let store = WorkbenchStore(chats: [])
         let engine = RustCoreEngineClient(store: store, executable: URL(fileURLWithPath: "/missing/agy"))
         let chat = store.current
         #expect(store.chats.count == 1 && store.projects.isEmpty)

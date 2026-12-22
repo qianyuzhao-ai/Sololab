@@ -1,4 +1,5 @@
 import Foundation
+import SololabCore
 import Testing
 @testable import Sololab
 
@@ -87,7 +88,7 @@ import Testing
     private let noteID = UUID()
     private let childID = UUID()
 
-    private func fixture(sidebarDefaults: UserDefaults? = nil) -> WorkbenchStore {
+    private func fixture(database: WorkspaceDb? = nil) -> WorkbenchStore {
         WorkbenchStore(chats: [
             Conversation("A", .agy, project: "Sololab-Swift", id: childID),
             Conversation("B", .agy, project: nil, id: noteID)
@@ -95,15 +96,16 @@ import Testing
             WorkspaceProject(name: "Agent OS", isPinned: true),
             WorkspaceProject(name: "Sololab-Swift"), WorkspaceProject(name: "Sololab-Rust"),
             WorkspaceProject(name: "Labs")
-        ], sidebarDefaults: sidebarDefaults)
+        ], database: database)
     }
 
     @Test func sidebarLayoutSurvivesRelaunch() throws {
-        let suite = "SololabTests.\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let path = root.appendingPathComponent("test.db").path
+        let db = try WorkspaceDb(path: path, legacyProjects: nil, legacySidebar: nil)
 
-        let store = fixture(sidebarDefaults: defaults)
+        let store = fixture(database: db)
         let note = try #require(store.chats.first { $0.project == nil })
         let child = try #require(store.chats.first { $0.project == "Sololab-Swift" })
         store.moveSidebarItems([.chat(note.id)], before: .folder("Sololab-Swift"))
@@ -111,29 +113,52 @@ import Testing
         store.moveSidebarItems([.chat(child.id)], before: .folder("Agent OS"))
         let expected = store.sidebarItems
 
-        let restored = fixture(sidebarDefaults: UserDefaults(suiteName: suite))
+        let restored = fixture(database: try WorkspaceDb(path: path, legacyProjects: nil, legacySidebar: nil))
         #expect(restored.sidebarItems.pinned.map(\.id) == expected.pinned.map(\.id))
         #expect(restored.sidebarItems.regular.map(\.id) == expected.regular.map(\.id))
         #expect(fixture().sidebarItems.pinned.count == 1)
     }
 
     @Test func sidebarLayoutHandlesMissingAndRenamedRows() throws {
-        let suite = "SololabTests.\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let store = fixture(sidebarDefaults: defaults)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let path = root.appendingPathComponent("test.db").path
+        let db = try WorkspaceDb(path: path, legacyProjects: nil, legacySidebar: nil)
+        let store = fixture(database: db)
         store.beginRenamingProject("Labs")
         store.renamingProjectDraft = "Renamed"
         store.commitRenamingProject()
         store.newUngroupedChat()
         store.moveSidebarItems([.folder("Renamed")], before: .folder("Sololab-Swift"))
 
-        let restored = WorkbenchStore(workspaceDefaults: defaults)
+        let restored = WorkbenchStore.openWorkspace(at: URL(fileURLWithPath: path), legacy: nil)
         let folders = restored.sidebarItems.regular.compactMap { item -> String? in
             if case .folder(let folder) = item { return folder.name }
             return nil
         }
         #expect(folders == ["Renamed", "Sololab-Swift", "Sololab-Rust"])
+    }
+
+    @Test func importsLegacySidebarOnce() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let url = root.appendingPathComponent("test.db")
+        let suite = "SololabTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let projects = [WorkspaceProject(name: "A", folderTint: .green), WorkspaceProject(name: "B")]
+        defaults.set(try JSONEncoder().encode(projects), forKey: "workspace.projects.v1")
+        let layout = #"{"order":[{"folder":{"_0":"B"}},{"folder":{"_0":"A"}}],"pinned":[{"folder":{"_0":"B"}}]}"#
+        defaults.set(Data(layout.utf8), forKey: "sidebarLayout.v2")
+        let store = WorkbenchStore.openWorkspace(at: url, legacy: defaults)
+        #expect(store.storageError == nil)
+        #expect(store.sidebarItems.pinned.first?.id == .folder("B"))
+        #expect(store.workspaceProjects.first?.folderTint == .green)
+        store.removeProject("B")
+        let reopened = WorkbenchStore.openWorkspace(at: url, legacy: defaults)
+        #expect(reopened.projects == ["A"])
     }
 
     @Test func sidebarReorderingRespectsPinBoundary() {

@@ -5,7 +5,10 @@ import SwiftUI
     private let engine: RustCoreEngineClient
 
     init() {
-        let workspace = WorkbenchStore(workspaceDefaults: UserDefaults(suiteName: "dev.sololab.swift.preview"))
+        let workspace = WorkbenchStore.openWorkspace(
+            at: URL.applicationSupportDirectory.appending(path: "Sololab/sololab.db"),
+            legacy: UserDefaults(suiteName: "dev.sololab.swift.preview")
+        )
         store = workspace
         engine = RustCoreEngineClient(store: workspace)
         // SwiftPM launches a bare executable without the app bundle's activation policy.

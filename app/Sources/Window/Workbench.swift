@@ -118,6 +118,14 @@ struct Workbench: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { _ in
             isFullScreen = false
         }
+        .alert("工作区存储", isPresented: Binding(
+            get: { store.storageError != nil },
+            set: { if !$0 { store.storageError = nil } }
+        )) {
+            Button("好") { store.storageError = nil }
+        } message: {
+            Text(store.storageError ?? "")
+        }
         .preferredColorScheme(theme)
         .sheet(isPresented: $lab) { DesignLab() }
     }

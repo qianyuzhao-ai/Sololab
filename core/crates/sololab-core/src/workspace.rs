@@ -1,0 +1,211 @@
+//! Atomic project and sidebar snapshots. Legacy UserDefaults data is read once.
+use rusqlite::{Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use std::{collections::HashSet, path::Path, sync::Mutex};
+
+#[derive(uniffi::Record, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderRecord {
+    pub name: String,
+    pub path: String,
+    pub folder_tint: String,
+    pub is_pinned: bool,
+}
+
+#[derive(uniffi::Enum, Clone, Serialize, Deserialize, Hash, Eq, PartialEq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub enum RowKey {
+    Folder {
+        #[serde(rename = "_0")]
+        name: String,
+    },
+    Chat {
+        #[serde(rename = "_0")]
+        id: String,
+    },
+}
+
+#[derive(uniffi::Record, Default, Serialize, Deserialize)]
+pub struct WorkspaceLayout {
+    #[serde(default)]
+    pub folders: Vec<FolderRecord>,
+    pub order: Vec<RowKey>,
+    pub pinned: Vec<RowKey>,
+}
+
+#[derive(uniffi::Error, thiserror::Error, Debug)]
+pub enum LayoutError {
+    #[error("项目与侧栏数据读写失败：{message}")]
+    Storage { message: String },
+}
+
+fn failure(e: impl std::fmt::Display) -> LayoutError {
+    LayoutError::Storage {
+        message: e.to_string(),
+    }
+}
+
+#[derive(uniffi::Object)]
+pub struct WorkspaceDb {
+    db: Mutex<Connection>,
+}
+
+#[uniffi::export]
+impl WorkspaceDb {
+    #[uniffi::constructor]
+    pub fn new(
+        path: String,
+        legacy_projects: Option<Vec<u8>>,
+        legacy_sidebar: Option<Vec<u8>>,
+    ) -> Result<Self, LayoutError> {
+        if let Some(parent) = Path::new(&path)
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+        {
+            std::fs::create_dir_all(parent).map_err(failure)?;
+        }
+        let db = Connection::open(path).map_err(failure)?;
+        db.busy_timeout(std::time::Duration::ZERO)
+            .map_err(failure)?;
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS workspace_layout (
+                id INTEGER PRIMARY KEY CHECK(id=1), snapshot BLOB NOT NULL
+            );",
+        )
+        .map_err(failure)?;
+        let store = Self { db: Mutex::new(db) };
+        if store.load()?.is_none() && (legacy_projects.is_some() || legacy_sidebar.is_some()) {
+            let mut initial: WorkspaceLayout = legacy_sidebar
+                .as_deref()
+                .map(serde_json::from_slice)
+                .transpose()
+                .map_err(failure)?
+                .unwrap_or_default();
+            initial.folders = legacy_projects
+                .as_deref()
+                .map(serde_json::from_slice)
+                .transpose()
+                .map_err(failure)?
+                .unwrap_or_default();
+            if legacy_sidebar.is_none() {
+                initial.pinned = initial
+                    .folders
+                    .iter()
+                    .filter(|f| f.is_pinned)
+                    .map(|f| RowKey::Folder {
+                        name: f.name.clone(),
+                    })
+                    .collect();
+            }
+            let bytes = serde_json::to_vec(&initial).map_err(failure)?;
+            store
+                .db
+                .lock()
+                .unwrap()
+                .execute(
+                    "INSERT OR IGNORE INTO workspace_layout VALUES(1, ?1)",
+                    [bytes],
+                )
+                .map_err(failure)?;
+        }
+        Ok(store)
+    }
+
+    pub fn load(&self) -> Result<Option<WorkspaceLayout>, LayoutError> {
+        let bytes: Option<Vec<u8>> = self
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT snapshot FROM workspace_layout WHERE id=1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(failure)?;
+        bytes
+            .map(|data| serde_json::from_slice(&data).map_err(failure))
+            .transpose()
+    }
+
+    pub fn save(&self, layout: WorkspaceLayout) -> Result<(), LayoutError> {
+        let bytes = serde_json::to_vec(&layout).map_err(failure)?;
+        self.db.lock().unwrap().execute(
+            "INSERT INTO workspace_layout VALUES(1, ?1) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot",
+            [bytes]
+        ).map_err(failure)?;
+        Ok(())
+    }
+}
+
+/// Move within one pin section, preserving positions held by the other section.
+#[uniffi::export]
+pub fn reorder_sidebar(
+    order: Vec<RowKey>,
+    pinned: Vec<RowKey>,
+    regular: Vec<RowKey>,
+    sources: Vec<RowKey>,
+    before: Option<RowKey>,
+) -> Vec<RowKey> {
+    let Some(first) = sources.first() else {
+        return order;
+    };
+    let section = if pinned.contains(first) {
+        &pinned
+    } else {
+        &regular
+    };
+    let moving: HashSet<_> = sources.into_iter().collect();
+    if !moving.iter().all(|id| section.contains(id)) {
+        return order;
+    }
+    let mut rows: Vec<_> = section.iter().filter(|k| !moving.contains(k)).collect();
+    let idx = match before {
+        None => rows.len(),
+        Some(key) => match rows.iter().position(|k| **k == key) {
+            Some(i) => i,
+            None => return order,
+        },
+    };
+    rows.splice(idx..idx, section.iter().filter(|k| moving.contains(k)));
+    if rows.iter().copied().eq(section) {
+        return order;
+    }
+    let mut visible: HashSet<_> = pinned.iter().chain(&regular).collect();
+    let existing: HashSet<_> = order.iter().collect();
+    let mut merged: Vec<_> = pinned
+        .iter()
+        .chain(&regular)
+        .filter(|id| !existing.contains(id))
+        .cloned()
+        .collect();
+    merged.extend(order.iter().filter(|id| visible.remove(id)).cloned());
+    let slots: HashSet<_> = section.iter().collect();
+    for (key, new) in merged.iter_mut().filter(|k| slots.contains(*k)).zip(rows) {
+        *key = new.clone();
+    }
+    merged
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn import_only_once() {
+        let path = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let key = path.to_string_lossy().to_string();
+        let legacy = br#"{"order":[{"folder":{"_0":"a"}}],"pinned":[]}"#.to_vec();
+        let db = WorkspaceDb::new(key.clone(), None, Some(legacy.clone())).unwrap();
+        assert_eq!(
+            db.load().unwrap().unwrap().order,
+            [RowKey::Folder { name: "a".into() }]
+        );
+        db.save(WorkspaceLayout::default()).unwrap();
+        drop(db);
+        let db = WorkspaceDb::new(key, None, Some(legacy)).unwrap();
+        assert!(db.load().unwrap().unwrap().order.is_empty());
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+}

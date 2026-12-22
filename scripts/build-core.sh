@@ -3,6 +3,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root/core"
 export CARGO_TARGET_DIR="$root/core/target"
+export MACOSX_DEPLOYMENT_TARGET=27.0
 profile="${1:-debug}"
 case "$profile" in
   debug) cargo_profile=dev ;;
