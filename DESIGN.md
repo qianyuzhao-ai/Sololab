@@ -28,6 +28,8 @@ primitives:
     ghost.edge: "#4055DE"
     ghost.edgeDark: "#657BFF"
     ghost.base: "#DFE4FB"
+    notch.black: "#000000"
+    notch.base: "#1B1F2B"
     neutral.white: "#FFFFFF"
     neutral.shellDark: "#141416"
     neutral.raisedDark: "#282828"
@@ -61,6 +63,12 @@ primitives:
     diff.removedDark: "#FF4F4F22"
 roles:
   color:
+    notch-top:
+      light: notch.black
+      dark: notch.black
+    notch-bottom:
+      light: notch.base
+      dark: notch.base
     ghost-ink:
       light: ghost.ink
       dark: ghost.ink
@@ -188,6 +196,12 @@ roles:
       light: folderWash.orangeLight
       dark: folderWash.orangeDark
   typography:
+    type-quota:
+      size: 17
+      weight: semibold
+      design: default
+      lineSpacing: 2
+      tracking: 0
     type-metric:
       size: 24
       weight: semibold
@@ -225,6 +239,7 @@ roles:
       lineSpacing: 2
       tracking: 0
   radius:
+    radius-cell: 2
     radius-xs: 6
     radius-sm: 8
     radius-md: 12
@@ -273,6 +288,15 @@ roles:
     trend-height: 56
     metric-column: 56
     usage-table-min-width: 496
+    quota-width: 748
+    quota-height: 244
+    quota-chart-width: 280
+    quota-trend-height: 28
+    quota-row: 38
+    pendant-width: 204
+    pendant-height: 44
+    pendant-drop: 40
+    pendant-ghost: 22
   shadow:
     shadow-canvas:
       lightOpacity1: 0.06
@@ -313,6 +337,9 @@ roles:
       variant: clear
       interactive: true
   motion:
+    motion-pendant:
+      response: 0.42
+      damping: 0.52
     motion-press:
       response: 0.20
       damping: 1.00
@@ -432,6 +459,10 @@ Follow Apple's macOS 27 Liquid Glass layering hierarchy strictly — never stack
 - **trend-height** (`56pt`), **metric-column** (`56pt`), **usage-table-min-width** (`496pt`): Compact trend plot and aligned numeric columns in settings.
 - **shadow-canvas** / **shadow-floating** (`DS.Shadow`): Use `shadow-canvas` on the framed main stage and `shadow-floating` on the floating composer and approval cards.
 - **motion-press** (`0.20s, d=1.0`), **motion-disclosure** (`0.24s, d=1.0`), **motion-panel** (`0.34s, d=0.94`): Interruptible springs via `DS.Motion.resolved(_:reduceMotion:)`, degrading to a `150ms` cross-fade when Reduce Motion is enabled.
+
+## Quota panel
+
+The menu bar and camera housing share a dark surface from **notch-top** to **notch-bottom**. Use **type-quota** for compact totals, **radius-cell** for daily marks, and **motion-pendant** for the hanging ghost. The panel and pendant sizes exclude the curved shoulders. Keep header controls clear of the camera housing.
 
 ## Components
 

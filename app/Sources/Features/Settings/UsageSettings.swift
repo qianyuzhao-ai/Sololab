@@ -87,7 +87,7 @@ struct UsageSettings: View {
     }
 }
 
-private enum UsageFormat {
+enum UsageFormat {
     static func tokens(_ value: Double?) -> String {
         guard let value else { return "—" }
         for (unit, suffix) in [(1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")] where value >= unit {

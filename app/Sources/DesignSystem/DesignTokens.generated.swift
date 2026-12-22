@@ -11,6 +11,8 @@ enum DS {
             })
         }
 
+        static let notchTop = SwiftUI.Color(nsColor: NSColor(srgbRed: 0.0000, green: 0.0000, blue: 0.0000, alpha: 1.0000))
+        static let notchBottom = SwiftUI.Color(nsColor: NSColor(srgbRed: 0.1059, green: 0.1216, blue: 0.1686, alpha: 1.0000))
         static let ghostInk = SwiftUI.Color(nsColor: NSColor(srgbRed: 0.0353, green: 0.0431, blue: 0.0980, alpha: 1.0000))
         static let ghostEdge = dynamic(light: { NSColor(srgbRed: 0.2510, green: 0.3333, blue: 0.8706, alpha: 1.0000) }, dark: { NSColor(srgbRed: 0.3961, green: 0.4824, blue: 1.0000, alpha: 1.0000) })
         static let ghostHighlight = SwiftUI.Color(nsColor: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 1.0000))
@@ -103,6 +105,9 @@ enum DS {
     }
 
     enum Typography {
+        static let quota = Font.system(size: 17, weight: .semibold)
+        static let quotaSize: CGFloat = 17
+        static let quotaLineSpacing: CGFloat = 2
         static let metric = Font.system(size: 24, weight: .semibold)
         static let metricSize: CGFloat = 24
         static let metricLineSpacing: CGFloat = 2
@@ -130,6 +135,7 @@ enum DS {
     }
 
     enum Radius {
+        static let cell: CGFloat = 2
         static let xs: CGFloat = 6
         static let sm: CGFloat = 8
         static let md: CGFloat = 12
@@ -183,6 +189,15 @@ enum DS {
         static let trendHeight: CGFloat = 56
         static let metricColumn: CGFloat = 56
         static let usageTableMinWidth: CGFloat = 496
+        static let quotaWidth: CGFloat = 748
+        static let quotaHeight: CGFloat = 244
+        static let quotaChartWidth: CGFloat = 280
+        static let quotaTrendHeight: CGFloat = 28
+        static let quotaRow: CGFloat = 38
+        static let pendantWidth: CGFloat = 204
+        static let pendantHeight: CGFloat = 44
+        static let pendantDrop: CGFloat = 40
+        static let pendantGhost: CGFloat = 22
     }
 
     struct ShadowSpec: Sendable {
@@ -263,6 +278,9 @@ enum DS {
     }
 
     enum Motion {
+        static let pendant = Animation.spring(response: 0.42, dampingFraction: 0.52)
+        static let pendantResponse: Double = 0.42
+        static let pendantDamping: Double = 0.52
         static let press = Animation.spring(response: 0.20, dampingFraction: 1.00)
         static let pressResponse: Double = 0.20
         static let pressDamping: Double = 1.00
