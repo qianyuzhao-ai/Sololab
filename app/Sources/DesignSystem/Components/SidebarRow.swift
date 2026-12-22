@@ -188,6 +188,7 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
         .padding(.horizontal, DS.Space.md)
         .frame(height: rowHeight)
         .background(backgroundFill, in: .rect(cornerRadius: DS.Radius.sm, style: .continuous))
+        .contentShape(.rect(cornerRadius: DS.Radius.sm, style: .continuous))
         .overlay {
             if selected && selectionAppearance == .elevatedCard {
                 RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)

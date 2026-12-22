@@ -652,7 +652,7 @@ func validateFile(
         for dep in spec.deprecated {
             if dep.old.hasPrefix("Agent.") {
                 let member = String(dep.old.dropFirst("Agent.".count))
-                if !regexMatches("\\.\(NSRegularExpression.escapedPattern(for: member))\\b", in: clean).isEmpty {
+                if !regexMatches("\\.\(NSRegularExpression.escapedPattern(for: member))\\b(?!\\s*\\()", in: clean).isEmpty {
                     let compHint = replacementMap[dep.old].map { " Prefer \($0.component) (e.g. `\($0.example)`)." } ?? ""
                     findings.append(Finding(
                         file: normalized, line: lineNo, rule: "deprecated-token", source: src,

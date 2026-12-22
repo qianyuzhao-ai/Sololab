@@ -139,7 +139,6 @@ struct Sidebar: View {
 }
 
 private struct ProjectFolderGroup: View {
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let project: WorkspaceProject
     @Bindable var store: WorkbenchStore
@@ -243,21 +242,8 @@ private struct ProjectFolderGroup: View {
             }
         )
         .help("\(project.path)（右键可切换文件夹颜色与操作）")
-        .onSecondaryClick { screenPoint, window in
-            let targetName = project.name
-            let activeStore = store
-            let scheme = colorScheme
-            FloatingContextMenuPresenter.shared.present(
-                at: screenPoint,
-                parentWindow: window,
-                colorScheme: scheme
-            ) { dismiss in
-                FolderContextMenuCard(
-                    projectName: targetName,
-                    store: activeStore,
-                    onDismiss: dismiss
-                )
-            }
+        .contextMenu {
+            FolderContextMenuContent(project: project, store: store)
         }
     }
 
@@ -308,7 +294,6 @@ private struct ProjectFolderGroup: View {
 }
 
 private struct SidebarChatTabRow: View {
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let chat: Conversation
     @Bindable var store: WorkbenchStore
@@ -357,21 +342,8 @@ private struct SidebarChatTabRow: View {
             .help(tooltipText)
         }
         .padding(.horizontal, standalone ? DS.Space.xs : 0)
-        .onSecondaryClick { screenPoint, window in
-            let targetChat = chat
-            let activeStore = store
-            let scheme = colorScheme
-            FloatingContextMenuPresenter.shared.present(
-                at: screenPoint,
-                parentWindow: window,
-                colorScheme: scheme
-            ) { dismiss in
-                ChatContextMenuCard(
-                    chat: targetChat,
-                    store: activeStore,
-                    onDismiss: dismiss
-                )
-            }
+        .contextMenu {
+            ChatContextMenuContent(chat: chat, store: store)
         }
     }
 
