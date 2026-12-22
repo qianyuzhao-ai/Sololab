@@ -27,6 +27,7 @@ struct Link {
     provider: Provider,
     session: String,
     resources: bool,
+    images: bool,
     request: u64,
     can_load: bool,
     can_list: bool,
@@ -108,6 +109,7 @@ pub async fn run(
                 link.take().unwrap().io.close().await;
             }
             if let Some(client) = &mut link {
+                client.validate_prompt(&blocks)?;
                 if let Some(cfg) = config.as_deref() {
                     client.apply_config(cfg, &state).await?;
                 }
@@ -133,7 +135,7 @@ pub async fn run(
                 )?);
                 let client = link.as_mut().unwrap();
                 let replay = client
-                    .initialize(&cwd, &state, native.as_ref(), config.as_deref())
+                    .initialize(&cwd, &state, native.as_ref(), config.as_deref(), &blocks)
                     .await?;
                 let target = NativeSession {
                     session_id: client.session.clone(),
@@ -185,10 +187,6 @@ pub async fn run(
             }
         };
         let client = link.as_mut().unwrap();
-        if blocks.len() > 1 && !client.resources {
-            finish(&state, Some("当前 ACP 入口 不支持文本附件。".into()), None);
-            continue;
-        }
         let result = client.prompt(blocks, &mut rx, &state, &mut token).await;
         let stderr_diag = if result.is_err() {
             client
@@ -244,6 +242,7 @@ impl Link {
             previous_cost: None,
             pending_commands: Vec::new(),
             resources: false,
+            images: false,
             skip_permissions,
         })
     }
@@ -324,7 +323,9 @@ impl Link {
         if init["protocolVersion"] != 1 {
             return Err("需要支持 ACP v1 的入口。".into());
         }
-        self.resources = init["agentCapabilities"]["promptCapabilities"]["embeddedContext"] == true;
+        let prompts = &init["agentCapabilities"]["promptCapabilities"];
+        self.resources = prompts["embeddedContext"] == true;
+        self.images = prompts["image"] == true;
         self.can_load = init["agentCapabilities"]["loadSession"] == true;
         self.can_list = init["agentCapabilities"]["sessionCapabilities"]["list"].is_object();
         Ok(())
@@ -372,14 +373,31 @@ impl Link {
         Ok(entries)
     }
 
+    fn validate_prompt(&self, blocks: &[Value]) -> Result<()> {
+        for block in blocks {
+            match block["type"].as_str() {
+                Some("image") if !self.images => {
+                    return Err("当前 ACP 入口不支持图片，请移除图片后重试。".into());
+                }
+                Some("resource") if !self.resources => {
+                    return Err("当前 ACP 入口不支持内嵌文本附件，请移除文本附件后重试。".into());
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     async fn initialize(
         &mut self,
         cwd: &Path,
         state: &Shared,
         native: Option<&NativeSession>,
         config: Option<&TurnConfig>,
+        blocks: &[Value],
     ) -> std::result::Result<Vec<Output>, HistoryError> {
         self.handshake().await?;
+        self.validate_prompt(blocks)?;
         let replay = Shared::default();
         let session = if let Some(target) = native {
             if !self.can_load {
@@ -2273,7 +2291,7 @@ pub async fn read(
     let cwd = program.cwd(cwd)?;
     let mut link = Link::spawn(program, &cwd)?;
     let state = Shared::default();
-    let result = link.initialize(&cwd, &state, Some(native), None).await;
+    let result = link.initialize(&cwd, &state, Some(native), None, &[]).await;
     link.io.close().await;
     let mut guard = state.lock().unwrap();
     Ok(history::HistoryReplay {

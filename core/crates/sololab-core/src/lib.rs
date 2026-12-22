@@ -494,8 +494,8 @@ impl Engine {
             Ok(program) => program,
             Err(error) => return Some(error.clone()),
         };
-        if text.trim().is_empty() {
-            return Some("请输入消息。".into());
+        if text.trim().is_empty() && files.is_empty() {
+            return Some("请输入消息或添加附件。".into());
         }
         if let (Some(dir), Some(target)) = (&directory, &native)
             && !history::same_dir(dir, &target.cwd)

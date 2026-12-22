@@ -48,7 +48,7 @@ cargo test --manifest-path core/Cargo.toml --workspace --locked
 ## 3. 一次对话如何执行
 
 1. 用户发送时，Swift 传入本地会话 UUID、可选项目路径、文本与附件路径。Rust 在 PATH、用户本地安装目录和常见 Homebrew 路径查找 agy 和 codex-acp。直接传递参数数组，使用项目 cwd 或独立持久目录。工作目录不构成文件沙箱。
-2. 首轮启动独立进程组并协商 ACP v1。Rust 校验普通文本附件、UTF-8 和总计 256 KiB 的限制，缺少嵌入上下文能力时终止发送。准备阶段超时 30 秒。认证由 CLI 处理，握手只证明协议可用。
+2. 首轮启动独立进程组并协商 ACP v1。Rust 校验普通文件，图片以 image 发送（合计最多 5 MiB），UTF-8 文本以内嵌 resource 发送（合计最多 256 KiB），视频、二进制文件和超出内嵌预算的文本以本地 resource_link 引用。缺少所需的 image 或 embeddedContext 能力时终止发送并保留草稿。准备阶段超时 30 秒。认证由 CLI 处理，握手只证明协议可用。
 3. 对于支持 loadSession 的 ACP 入口，每轮释放进程，下一轮复核目录并调用 session/load，仍使用原 sessionId。单会话同一时刻只接收一个 prompt。stdout 按字节分帧，单帧上限 8 MiB，保留跨分片 UTF-8 和原始请求 ID 类型。stdin 使用独立写任务。当前 stderr 丢弃，后续诊断需先脱敏。
 4. Rust 归约工具、文本与审批，维护当前轮最新快照。Swift 只在该轮活跃时约每 16 ms 读取变化，替换当前轮显示，已结束轮次留在画布。快照数量有界，单轮内容大小仍随输出增长。性能验收单独记录长轮次传输量与帧耗时。
 5. 取消先处理未决审批再发送取消通知。等待 2 秒仍无终态时关闭本连接，向所属进程组发送 TERM，最多等 1 秒再升级 KILL 并回收。关闭应用时等待会话释放。协议错误或异常退出不自动重发提示词。详见[引擎契约](engine-contract.md)。
