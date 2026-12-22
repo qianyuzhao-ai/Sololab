@@ -25,6 +25,22 @@
   - 修改 `DESIGN.md` 后重新生成令牌：`swift scripts/ds-theme.swift`
   - 修改任何 Swift UI 代码后执行静态规范校验：`swift scripts/ds-validate.swift`
 
+## 打包供本机安装的 Release 版
+
+在仓库根目录运行以下命令，版本号可省略，默认使用 `0.1.0`。
+
+```bash
+./scripts/run-app.sh --release 0.1.0
+```
+
+脚本以 Release 配置编译 Rust 和 Swift，打包应用图标，使用本机临时签名并校验磁盘映像。Apple Silicon 上的输出位于 `app/.build/packages/Sololab-Swift-0.1.0-arm64.dmg`。重复构建同一版本会替换构建目录内的同名安装包。
+
+1. 退出正在运行的 Swift 开发版。开发版和本机 Release 版共用偏好设置及 `~/Library/Application Support/Sololab/sololab.db`。
+2. 打开 DMG，将 `Sololab Swift.app` 拖到 `Applications`。可与已有的 `SoloLab.app` 并存。
+3. 推出磁盘映像，从“应用程序”打开 `Sololab Swift`。各 CLI 和 ACP 适配器沿用本机安装。
+
+此安装包面向本机 macOS 27 或更新版本，未使用 Developer ID 签名或提交 Apple 公证。切回调试开发时运行 `./scripts/run-app.sh --build-only`，脚本会重新生成 Debug 版 Rust 桥接库。
+
 ## 快捷键与核心交互
 
 - `⌘N` 新建无项目分组会话，`⌃⌘S` 折叠/展开侧栏，`⇧⌘D`（或点击侧栏左下角实验瓶按钮）打开设计系统规范总览（`DesignLab`）。
