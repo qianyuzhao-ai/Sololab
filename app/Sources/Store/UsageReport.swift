@@ -31,11 +31,20 @@ enum UsageColumn: String, CaseIterable {
 }
 
 extension WorkbenchStore {
-    var usageSamples: [UsageSample] {
+    func refreshUsage() async {
+        guard !scanningUsage else { return }
+        scanningUsage = true
+        usageHistory = await usageScanner.scan()
+        scanningUsage = false
+    }
+
+    var snapshotSamples: [UsageSample] {
         chats.flatMap { chat in
             chat.usage.map { UsageSample(agent: chat.agent, turn: $0) }
         }
     }
+
+    var usageSamples: [UsageSample] { usageHistory.merging(snapshotSamples) }
 }
 
 struct UsageSample: Equatable {
@@ -43,6 +52,7 @@ struct UsageSample: Equatable {
     let turn: TurnUsage
     var cacheWrite: UInt64?
     var session: String?
+    var cumulative: UInt64?
     var date: Date { Date(timeIntervalSince1970: turn.completedAt) }
 }
 

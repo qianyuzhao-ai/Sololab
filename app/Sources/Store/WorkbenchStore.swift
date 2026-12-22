@@ -16,6 +16,9 @@ import SololabCore
             catch { storageError = "无法保存当前会话。\(error)" }
         }
     }
+    let usageScanner = UsageScanner()
+    var usageHistory = UsageHistory()
+    var scanningUsage = false
     var query = ""
     var launch: LaunchProgress? = LaunchProgress()
     var launchStatus: LaunchStage? { launch?.stage }
