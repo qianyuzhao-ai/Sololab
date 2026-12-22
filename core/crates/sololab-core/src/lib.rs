@@ -409,6 +409,8 @@ pub enum Provider {
     #[default]
     Antigravity,
     Codex,
+    Grok,
+    Pi,
 }
 
 impl Provider {
@@ -416,6 +418,8 @@ impl Provider {
         match self {
             Self::Antigravity => "agy",
             Self::Codex => "codex-acp",
+            Self::Grok => "grok",
+            Self::Pi => "pi-acp",
         }
     }
 
@@ -433,9 +437,9 @@ struct Program {
 impl Program {
     fn cwd(&self, path: &std::path::Path) -> Result<PathBuf, String> {
         match self.provider {
-            Provider::Codex => path
+            Provider::Codex | Provider::Grok | Provider::Pi => path
                 .canonicalize()
-                .map_err(|e| format!("无法访问 Codex 会话目录：{e}")),
+                .map_err(|e| format!("无法访问会话目录：{e}")),
             Provider::Antigravity => Ok(path.to_owned()),
         }
     }
@@ -467,6 +471,9 @@ impl Engine {
                     && path.file_name().is_some_and(|name| name == "codex")
                 {
                     return Err("Codex 需要 codex-acp 适配器，不能直接启动 codex。".into());
+                }
+                if provider == Provider::Pi && path.file_name().is_some_and(|name| name == "pi") {
+                    return Err("Pi 需要 pi-acp 适配器，不能直接启动 pi。".into());
                 }
                 Ok(Program { path, provider })
             });

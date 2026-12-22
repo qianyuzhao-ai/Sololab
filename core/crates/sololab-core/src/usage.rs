@@ -47,6 +47,66 @@ pub struct TurnUsage {
     pub cost: Option<UsageCost>,
 }
 
+// pi-acp's built-in /session returns cumulative counters. Ignore all other
+// lines (notably session file paths) and never treat context size as usage.
+#[derive(Debug, PartialEq)]
+pub(crate) struct PiTokens {
+    input: u64,
+    output: u64,
+    read: u64,
+    write: u64,
+    total: u64,
+}
+
+impl PiTokens {
+    pub fn parse(report: &str) -> Option<Self> {
+        let line = report.lines().find_map(|s| s.strip_prefix("Tokens: "))?;
+        let mut fields = line.split(", ");
+        let mut counter = |prefix: &str| fields.next()?.strip_prefix(prefix)?.parse::<u64>().ok();
+        let tokens = Self {
+            input: counter("in ")?,
+            output: counter("out ")?,
+            read: counter("cache read ")?,
+            write: counter("cache write ")?,
+            total: counter("total ")?,
+        };
+        (fields.next().is_none()
+            && tokens
+                .input
+                .checked_add(tokens.read)?
+                .checked_add(tokens.write)?
+                .checked_add(tokens.output)?
+                == tokens.total)
+            .then_some(tokens)
+    }
+
+    pub fn since(&self, before: &Self) -> Option<Value> {
+        let read = self.read.checked_sub(before.read)?;
+        let input = self
+            .input
+            .checked_sub(before.input)?
+            .checked_add(read)?
+            .checked_add(self.write.checked_sub(before.write)?)?;
+        let output = self.output.checked_sub(before.output)?;
+        let total = self.total.checked_sub(before.total)?;
+        Some(serde_json::json!({
+            "inputTokens":input, "cachedReadTokens":read,"outputTokens":output,"totalTokens":total
+        }))
+    }
+}
+
+// Grok's top-level _meta.totalTokens is cumulative and its flat input/output
+// describe only the last model call. Only the nested prompt ledger is per turn.
+pub(crate) fn response_usage(provider: super::Provider, result: &Value) -> &Value {
+    if provider == super::Provider::Grok && !result["usage"].is_object() {
+        let ledger = &result["_meta"]["usage"];
+        if ledger["usageIsIncomplete"] != true {
+            return ledger;
+        }
+    }
+    &result["usage"]
+}
+
 impl TurnUsage {
     pub(crate) fn from_response(
         usage: &Value,
@@ -64,7 +124,9 @@ impl TurnUsage {
             input,
             cached_read: usage["cachedReadTokens"].as_u64(),
             output,
-            thought: usage["thoughtTokens"].as_u64(),
+            thought: usage["thoughtTokens"]
+                .as_u64()
+                .or_else(|| usage["reasoningTokens"].as_u64()),
             total: usage["totalTokens"]
                 .as_u64()
                 .or_else(|| input?.checked_add(output?)),
@@ -196,6 +258,41 @@ impl Engine {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn pi_session_deltas_exclude_old_turns_and_reject_inconsistent_reports() {
+        let before = PiTokens::parse(
+            "Messages: 2\nTokens: in 9, out 6, cache read 5, cache write 1, total 21",
+        )
+        .unwrap();
+        let after =
+            PiTokens::parse("Tokens: in 13, out 8, cache read 7, cache write 2, total 30").unwrap();
+        let delta = after.since(&before).unwrap();
+        assert_eq!(
+            delta,
+            serde_json::json!({"inputTokens":7,"cachedReadTokens":2,"outputTokens":2,"totalTokens":9})
+        );
+        assert_eq!(before.since(&after), None);
+        assert_eq!(
+            PiTokens::parse("Tokens: in 9, out 6, cache read 5, cache write 1, total 18"),
+            None
+        );
+        assert_eq!(PiTokens::parse("Messages: 5"), None);
+    }
+
+    #[test]
+    fn grok_uses_only_complete_prompt_ledger_or_standard_usage() {
+        let mut result = serde_json::json!({"_meta":{"totalTokens":99,"inputTokens":2,"outputTokens":1,"usage":{"totalTokens":13,"reasoningTokens":4}}});
+        let parse = |result: &Value| {
+            TurnUsage::from_response(response_usage(crate::Provider::Grok, result), None, None)
+        };
+        assert_eq!(parse(&result).total, Some(13));
+        assert_eq!(parse(&result).thought, Some(4));
+        result["_meta"]["usage"]["usageIsIncomplete"] = true.into();
+        assert_eq!(parse(&result).total, None);
+        result["usage"] = serde_json::json!({"totalTokens":14});
+        assert_eq!(parse(&result).total, Some(14));
+    }
 
     #[test]
     fn quota_uses_durations_and_skips_unreported_or_unrelated_meters() {

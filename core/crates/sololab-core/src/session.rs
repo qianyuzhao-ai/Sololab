@@ -39,6 +39,7 @@ struct Link {
     can_load: bool,
     can_list: bool,
     can_query_quota: bool,
+    pi_session_stats: bool,
     can_read_session: bool,
     archive_protocol: ArchiveProtocol,
     skip_permissions: bool,
@@ -162,7 +163,26 @@ pub async fn run(
                     view.replay = merged;
                 });
             }
-            Ok::<_, HistoryError>(blocks)
+            let client = link.as_mut().unwrap();
+            let before = if client.pi_session_stats
+                && timeout(Duration::from_secs(2), client.advertises_command("session"))
+                    .await
+                    .unwrap_or(Ok(false))?
+            {
+                update(&state, |v| {
+                    v.available_commands = client.pending_commands.clone()
+                });
+                // Do not submit a user prompt on a link with a pending stats request.
+                let report = timeout(Duration::from_secs(3), client.command_report("/session"))
+                    .await
+                    .map_err(|_| "Pi 会话统计超时，消息尚未发送。")?;
+                report
+                    .ok()
+                    .and_then(|text| super::usage::PiTokens::parse(&text))
+            } else {
+                None
+            };
+            Ok::<_, HistoryError>((blocks, before))
         };
         let result = tokio::select! {
             biased;
@@ -174,7 +194,7 @@ pub async fn run(
                 result.unwrap_or_else(|_| Err("ACP 启动超时。".into()))
             }
         };
-        let blocks = match result {
+        let (blocks, before) = match result {
             Ok(blocks) => blocks,
             Err(message) => {
                 let diag = link
@@ -198,7 +218,9 @@ pub async fn run(
             }
         };
         let client = link.as_mut().unwrap();
-        let result = client.prompt(blocks, &mut rx, &state, &mut token).await;
+        let result = client
+            .prompt(blocks, before, &mut rx, &state, &mut token)
+            .await;
         let stderr_diag = if result.is_err() {
             client
                 .io
@@ -239,7 +261,8 @@ impl Link {
         let args: &[&str] = match (program.provider, skip_permissions) {
             (Provider::Antigravity, true) => &["acp", "--dangerously-skip-permissions"],
             (Provider::Antigravity, false) => &["acp"],
-            (Provider::Codex, _) => &[],
+            (Provider::Grok, _) => &["agent", "stdio"],
+            (Provider::Codex | Provider::Pi, _) => &[],
         };
         let io = Connection::spawn(&program.path, args, cwd)?;
         Ok(Self {
@@ -250,6 +273,7 @@ impl Link {
             can_load: false,
             can_list: false,
             can_query_quota: false,
+            pi_session_stats: false,
             can_read_session: false,
             archive_protocol: ArchiveProtocol::None,
             new_session: false,
@@ -344,8 +368,8 @@ impl Link {
         Ok(session)
     }
 
-    // agy may advertise commands just after the session/new response.
-    async fn advertises_usage(&mut self) -> Result<bool> {
+    // Both agy and pi-acp may send their commands after session/new.
+    async fn advertises_command(&mut self, name: &str) -> Result<bool> {
         while self.commands_session.as_deref() != Some(&self.session) {
             let frame = self.io.receive().await?;
             if frame.get("method").is_some() && frame.get("id").is_some() {
@@ -354,26 +378,23 @@ impl Link {
                 self.record_commands(&frame["params"]);
             }
         }
-        Ok(self
-            .pending_commands
-            .iter()
-            .any(|item| item.name == "usage"))
+        Ok(self.pending_commands.iter().any(|item| item.name == name))
     }
 
-    async fn agy_usage(&mut self) -> Result<String> {
+    async fn command_report(&mut self, command: &str) -> Result<String> {
         let id = self.session.clone();
         let state = Shared::default();
         self.send(
             "session/prompt",
             json!({"sessionId": id,
-            "prompt":[{"type":"text","text":"/usage"}]}),
+            "prompt":[{"type":"text","text":command}]}),
         )?;
         let response = self
             .receive_result(Some((&id, &state)))
             .await
             .map_err(|e| e.to_string())?;
         if response["stopReason"] != "end_turn" {
-            return Err("Antigravity 未完成额度查询".into());
+            return Err(format!("ACP 未完成 {command} 查询"));
         }
         let mut report = String::new();
         for block in &state.lock().unwrap().view.blocks {
@@ -420,6 +441,10 @@ impl Link {
         self.resources = prompts["embeddedContext"] == true;
         self.images = prompts["image"] == true;
         self.can_load = init["agentCapabilities"]["loadSession"] == true;
+        self.pi_session_stats = self.provider == Provider::Pi
+            && self.can_load
+            && init["agentInfo"]["name"] == "pi-acp"
+            && init["agentInfo"]["version"] == "0.0.36";
         self.can_query_quota = init["agentCapabilities"]["quota"].is_object();
         self.can_list = init["agentCapabilities"]["sessionCapabilities"]["list"].is_object();
         self.can_read_session = init["_meta"]["sessionRead"]["supported"] == true;
@@ -765,6 +790,7 @@ impl Link {
     async fn prompt(
         &mut self,
         blocks: Vec<Value>,
+        before: Option<super::usage::PiTokens>,
         rx: &mut Receiver<Command>,
         state: &Shared,
         token: &mut u64,
@@ -846,7 +872,13 @@ impl Link {
                         self.reject_request(&frame)?
                     }
                 } else if active && method == "session/update" {
-                    turn.apply(state, &params["update"]);
+                    self.record_commands(params);
+                    let event = &params["update"];
+                    if self.provider != Provider::Pi
+                        || event["sessionUpdate"] != "current_mode_update"
+                    {
+                        turn.apply(state, event);
+                    }
                 }
             } else if frame["id"] == self.request {
                 let current = state.lock().unwrap().session_cost.take();
@@ -856,9 +888,30 @@ impl Link {
                 self.previous_cost = current;
                 self.new_session = false;
                 if frame["result"]["stopReason"].is_string() && frame["error"].is_null() {
+                    let result = &frame["result"];
+                    let usage = super::usage::response_usage(self.provider, result);
+                    // The stats exchange is isolated from visible blocks and persisted history.
+                    // This reloadable link closes after the turn even if the report times out.
+                    let delta = if !usage.is_object()
+                        && result["stopReason"] == "end_turn"
+                        && turn.cancel_deadline.is_none()
+                        && let Some(base) = &before
+                        && self
+                            .pending_commands
+                            .iter()
+                            .any(|item| item.name == "session")
+                    {
+                        timeout(Duration::from_secs(3), self.command_report("/session"))
+                            .await
+                            .ok()
+                            .and_then(Result::ok)
+                            .and_then(|text| super::usage::PiTokens::parse(&text)?.since(base))
+                    } else {
+                        None
+                    };
                     update(state, |v| {
                         v.turn_usage = Some(super::TurnUsage::from_response(
-                            &frame["result"]["usage"],
+                            delta.as_ref().unwrap_or(usage),
                             v.model_id.clone().or_else(|| v.model.clone()),
                             cost,
                         ));
@@ -2438,11 +2491,11 @@ impl Catalog {
                         .await?;
                 }
                 if !client.session.is_empty()
-                    && timeout(Duration::from_secs(2), client.advertises_usage())
+                    && timeout(Duration::from_secs(2), client.advertises_command("usage"))
                         .await
                         .unwrap_or(Ok(false))?
                 {
-                    let text = client.agy_usage().await?;
+                    let text = client.command_report("/usage").await?;
                     return Ok(super::usage::parse_agy_quota(&text));
                 }
             }
@@ -2774,7 +2827,8 @@ fn parse_session_catalog_for(provider: Option<Provider>, payload: &Value) -> Ses
                 .collect();
         }
     }
-    if out.modes.is_empty() && out.current_mode_id.is_none() {
+    // pi-acp exposes thinking levels again as legacy modes, not permissions.
+    if provider != Some(Provider::Pi) && out.modes.is_empty() && out.current_mode_id.is_none() {
         let modes = &payload["modes"];
         out.current_mode_id = modes["currentModeId"].as_str().map(ToOwned::to_owned);
         if let Some(list) = modes["availableModes"].as_array() {
