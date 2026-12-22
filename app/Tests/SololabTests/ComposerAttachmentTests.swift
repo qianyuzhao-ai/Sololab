@@ -51,8 +51,8 @@ import Testing
         #expect(chat.files.isEmpty)
     }
 
-    @Test(arguments: [true, false])
-    func attachmentOnlyPromptNegotiatesImageCapability(supportsImage: Bool) async throws {
+    @Test(arguments: [true, false], [true, false])
+    func attachmentOnlyPromptNegotiatesImageCapability(supportsImage: Bool, oversized: Bool) async throws {
         let root = try makeFolder()
         defer { try? FileManager.default.removeItem(at: root) }
         let executable = root.appendingPathComponent("agy")
@@ -82,26 +82,42 @@ import Testing
         let video = root.appendingPathComponent("clip.mp4")
         let bytes = Data([137, 80, 78, 71, 13, 10, 26, 10])
         try bytes.write(to: image)
+        let largeSize: UInt64 = 5 * 1024 * 1024 + 1
+        if oversized {
+            let handle = try FileHandle(forWritingTo: image)
+            defer { try? handle.close() }
+            try handle.truncate(atOffset: largeSize)
+        }
         try Data([0, 1, 2]).write(to: video)
         #expect(chat.attachFiles([image, video]).isEmpty)
         let files = chat.files
         engine.send(chat)
         try #require(chat.running)
-        if !supportsImage { chat.draft = "继续编辑" }
+        let shouldSend = oversized || supportsImage
+        if !shouldSend { chat.draft = "继续编辑" }
         for _ in 0..<300 {
             if !chat.running { break }
             try await Task.sleep(for: .milliseconds(10))
         }
         try #require(!chat.running)
-        if supportsImage {
+        if shouldSend {
             let data = try Data(contentsOf: root.appendingPathComponent("prompt.json"))
             let frame = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
             #expect(frame["method"] as? String == "session/prompt")
             let params = try #require(frame["params"] as? [String: Any])
             let blocks = try #require(params["prompt"] as? [[String: Any]])
             try #require(blocks.count == 2)
-            #expect(blocks[0]["type"] as? String == "image")
-            #expect(blocks[0]["data"] as? String == bytes.base64EncodedString())
+            if oversized {
+                #expect(blocks[0]["type"] as? String == "resource_link")
+                #expect(blocks[0]["size"] as? UInt64 == largeSize)
+                #expect(blocks[0]["mimeType"] as? String == "image/png")
+                #expect(blocks[0]["data"] == nil)
+                let uri = try #require(blocks[0]["uri"] as? String)
+                #expect(URL(string: uri)?.path == files[0])
+            } else {
+                #expect(blocks[0]["type"] as? String == "image")
+                #expect(blocks[0]["data"] as? String == bytes.base64EncodedString())
+            }
             #expect(blocks[1]["type"] as? String == "resource_link")
             #expect(blocks[1]["mimeType"] as? String == "video/mp4")
             #expect(chat.title == "截图.png")

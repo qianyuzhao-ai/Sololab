@@ -61,13 +61,11 @@ pub async fn prepare(text: String, files: Vec<String>) -> Result<Vec<Value>, Str
         }
         let size = meta.len();
         let is_image = mime.is_some_and(|m| m.starts_with("image/"));
-        if is_image && (size == 0 || size > images_left) {
-            return Err(format!(
-                "无法附加「{name}」。图片不能为空，每条消息的图片总计不能超过 5 MiB。"
-            ));
+        if is_image && size == 0 {
+            return Err(format!("无法附加「{name}」。图片不能为空。"));
         }
 
-        // Video and binary attachments stay on disk. A resource_link never embeds their bytes.
+        // Files over the remaining inline budget use the same local link as videos.
         let limit = if is_image { images_left } else { text_left };
         let binary = mime.is_some_and(|m| {
             m.starts_with("video/") || m.starts_with("audio/") || m == "application/pdf"
@@ -146,6 +144,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn images_over_the_remaining_budget_are_linked_without_consuming_it() {
+        let root = env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&root).await.unwrap();
+        let paths = ["large photo.jpg", "exact.png", "extra.webp"]
+            .map(|name| root.join(name).to_str().unwrap().to_owned());
+        for (path, size) in paths.iter().zip([IMAGE_BUDGET + 1, IMAGE_BUDGET, 1]) {
+            fs::File::create(path)
+                .await
+                .unwrap()
+                .set_len(size)
+                .await
+                .unwrap();
+        }
+        let blocks = prepare(String::new(), paths.to_vec()).await.unwrap();
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(
+            blocks[0],
+            json!({
+                "type": "resource_link",
+                "uri": Url::from_file_path(&paths[0]).unwrap().as_str(),
+                "name": "large photo.jpg",
+                "mimeType": "image/jpeg",
+                "size": IMAGE_BUDGET + 1
+            })
+        );
+        assert_eq!(blocks[1]["type"], "image");
+        assert_eq!(blocks[2]["type"], "resource_link");
+        assert_eq!(blocks[2]["name"], "extra.webp");
+        assert!(blocks[2].get("data").is_none());
+        fs::remove_dir_all(root).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn invalid_attachments_never_reach_the_agent() {
         let root = env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         fs::create_dir(&root).await.unwrap();
@@ -156,14 +187,12 @@ mod tests {
                 .await
                 .is_err()
         );
-        fs::write(&file, vec![1; IMAGE_BUDGET as usize / 2 + 1])
-            .await
-            .unwrap();
+        fs::write(&file, []).await.unwrap();
         assert!(
-            prepare("read".into(), vec![file.clone(), file])
+            prepare("read".into(), vec![file])
                 .await
                 .unwrap_err()
-                .contains("5 MiB")
+                .contains("图片不能为空")
         );
         fs::remove_dir_all(root).await.unwrap();
     }
