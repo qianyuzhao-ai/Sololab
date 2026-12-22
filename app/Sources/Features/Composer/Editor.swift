@@ -3,6 +3,7 @@ import SwiftUI
 struct Editor: NSViewRepresentable {
     @Binding var text: String
     @Binding var height: CGFloat
+    var sendShortcut: SendShortcut = .returnKey
     let submit: () -> Void
 
     final class Delegate: NSObject, NSTextViewDelegate {
@@ -14,12 +15,36 @@ struct Editor: NSViewRepresentable {
         }
         func textView(_ view: NSTextView, doCommandBy selector: Selector) -> Bool {
             guard selector == #selector(NSResponder.insertNewline(_:)), !view.hasMarkedText() else { return false }
-            if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
-                view.insertNewlineIgnoringFieldEditor(nil)
-            } else {
-                owner.submit()
+            let modifiers = NSApp.currentEvent?.modifierFlags ?? []
+            switch owner.sendShortcut {
+            case .returnKey:
+                if modifiers.contains(.shift) {
+                    view.insertNewlineIgnoringFieldEditor(nil)
+                } else {
+                    owner.submit()
+                }
+            case .commandReturn:
+                if modifiers.contains(.command) {
+                    owner.submit()
+                } else {
+                    view.insertNewlineIgnoringFieldEditor(nil)
+                }
             }
             return true
+        }
+    }
+
+    final class ComposerTextView: NSTextView {
+        var onCommandReturn: (() -> Void)?
+
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            let isReturn = event.keyCode == 36 || event.keyCode == 76
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if isReturn, flags == .command, !hasMarkedText(), window?.firstResponder === self, let onCommandReturn {
+                onCommandReturn()
+                return true
+            }
+            return super.performKeyEquivalent(with: event)
         }
     }
 
@@ -28,7 +53,7 @@ struct Editor: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
         scroll.drawsBackground = false
-        let view = NSTextView()
+        let view = ComposerTextView()
         view.isRichText = false
         view.isAutomaticQuoteSubstitutionEnabled = false
         view.isAutomaticDashSubstitutionEnabled = false
@@ -40,6 +65,10 @@ struct Editor: NSViewRepresentable {
         view.autoresizingMask = [.width]
         view.textContainer?.widthTracksTextView = true
         view.delegate = context.coordinator
+        view.onCommandReturn = { [weak coordinator = context.coordinator] in
+            guard let coordinator, coordinator.owner.sendShortcut == .commandReturn else { return }
+            coordinator.owner.submit()
+        }
         scroll.documentView = view
         DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
         return scroll
@@ -47,7 +76,11 @@ struct Editor: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.owner = self
-        guard let view = scroll.documentView as? NSTextView else { return }
+        guard let view = scroll.documentView as? ComposerTextView else { return }
+        view.onCommandReturn = { [weak coordinator = context.coordinator] in
+            guard let coordinator, coordinator.owner.sendShortcut == .commandReturn else { return }
+            coordinator.owner.submit()
+        }
         if view.string != text && !view.hasMarkedText() { view.string = text }
         DispatchQueue.main.async {
             guard let container = view.textContainer, let layout = view.layoutManager else { return }

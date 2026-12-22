@@ -5,6 +5,8 @@ struct ConversationView: View {
     let chat: Conversation
     let engine: any CoreEngineClient
     let selectAgent: (Agent) -> Void
+    var autoFollowOutput = true
+    var sendShortcut: SendShortcut = .returnKey
     @State private var follow = true
 
     var body: some View {
@@ -47,8 +49,19 @@ struct ConversationView: View {
                     }
                 }
             }
+            .onAppear {
+                follow = autoFollowOutput
+            }
+            .onChange(of: autoFollowOutput) { _, enabled in
+                if enabled {
+                    follow = true
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                } else {
+                    follow = false
+                }
+            }
             .onChange(of: chat.blocks.last) {
-                if follow { proxy.scrollTo("bottom", anchor: .bottom) }
+                if autoFollowOutput && follow { proxy.scrollTo("bottom", anchor: .bottom) }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 GlassEffectContainer(spacing: DS.Space.md) {
@@ -66,7 +79,7 @@ struct ConversationView: View {
                         if let error = chat.syncError {
                             Text(error).font(DS.Typography.control).foregroundStyle(DS.Color.contentSecondary)
                         }
-                        Composer(chat: chat, engine: engine, selectAgent: selectAgent)
+                        Composer(chat: chat, engine: engine, selectAgent: selectAgent, sendShortcut: sendShortcut)
                             .disabled(chat.syncing)
                     }
                     .frame(maxWidth: DS.Size.readingMaxWidth)

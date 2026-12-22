@@ -1,16 +1,25 @@
 import SwiftUI
 
 @main struct SololabApp: App {
+    private let databaseURL: URL
+    private let settings: AppSettings
     private let store: WorkbenchStore
     private let engine: RustCoreEngineClient
 
     init() {
+        let dbURL = URL.applicationSupportDirectory.appending(path: "Sololab/sololab.db")
+        let appSettings = AppSettings()
         let workspace = WorkbenchStore.openWorkspace(
-            at: URL.applicationSupportDirectory.appending(path: "Sololab/sololab.db"),
+            at: dbURL,
             legacy: UserDefaults(suiteName: "dev.sololab.swift.preview")
         )
+        databaseURL = dbURL
+        settings = appSettings
         store = workspace
-        engine = RustCoreEngineClient(store: workspace)
+        engine = RustCoreEngineClient(
+            store: workspace,
+            executable: appSettings.executableURL(for: .agy)
+        )
         // SwiftPM launches a bare executable without the app bundle's activation policy.
         if Bundle.main.bundleIdentifier == nil {
             NSApplication.shared.setActivationPolicy(.regular)
@@ -19,14 +28,20 @@ import SwiftUI
 
     var body: some Scene {
         Window("Sololab", id: "workbench") {
-            Workbench(store: store, engine: engine)
+            Workbench(store: store, engine: engine, settings: settings)
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     engine.shutdown()
                 }
                 .windowFullScreenBehavior(.enabled)
                 .windowToolbarFullScreenVisibility(.visible)
         }
-            .defaultSize(width: 1180, height: 800)
-            .windowToolbarStyle(.unified)
+        .defaultSize(width: 1180, height: 800)
+        .windowToolbarStyle(.unified)
+
+        Settings {
+            SettingsView(settings: settings, store: store, databaseURL: databaseURL)
+                .preferredColorScheme(settings.colorScheme)
+        }
+        .windowToolbarStyle(.unified)
     }
 }

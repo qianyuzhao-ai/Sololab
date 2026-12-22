@@ -4,6 +4,7 @@ struct Composer: View {
     @Bindable var chat: Conversation
     let engine: any CoreEngineClient
     let selectAgent: (Agent) -> Void
+    var sendShortcut: SendShortcut = .returnKey
     @State private var height: CGFloat = DS.Size.editorMinHeight
 
     private var busy: Bool { chat.running || chat.waiting }
@@ -32,7 +33,7 @@ struct Composer: View {
                         .foregroundStyle(DS.Color.contentTertiary)
                         .allowsHitTesting(false)
                 }
-                Editor(text: $chat.draft, height: $height) { engine.send(chat) }
+                Editor(text: $chat.draft, height: $height, sendShortcut: sendShortcut) { engine.send(chat) }
                     .frame(height: height)
             }
             .padding(.horizontal, DS.Space.xs)

@@ -1,0 +1,441 @@
+import AppKit
+import SwiftUI
+
+enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
+    case general
+    case agents
+    case storage
+    case about
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general: "通用"
+        case .agents: "Agent 与 ACP"
+        case .storage: "工作区与存储"
+        case .about: "关于与诊断"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .general: "gearshape"
+        case .agents: "cpu"
+        case .storage: "externaldrive"
+        case .about: "info.circle"
+        }
+    }
+}
+
+struct SettingsView: View {
+    @Bindable var settings: AppSettings
+    @Bindable var store: WorkbenchStore
+    let databaseURL: URL
+    @State private var selection: SettingsSection = .general
+    @State private var probeTick = 0
+    @State private var showingDesignLab = false
+
+    var body: some View {
+        NavigationSplitView {
+            ScrollView {
+                VStack(alignment: .leading, spacing: DS.Space.xs) {
+                    ForEach(SettingsSection.allCases) { section in
+                        SidebarRow(
+                            section.title,
+                            selected: selection == section,
+                            density: .regular,
+                            selectionAppearance: .elevatedCard,
+                            action: { selection = section },
+                            leading: {
+                                Image(systemName: section.systemImage)
+                                    .font(DS.Typography.controlMedium)
+                                    .foregroundStyle(
+                                        selection == section
+                                            ? DS.Color.contentPrimary
+                                            : DS.Color.contentSecondary
+                                    )
+                                    .frame(width: DS.Size.iconLg)
+                            }
+                        )
+                    }
+                }
+                .padding(.horizontal, DS.Space.md)
+                .padding(.vertical, DS.Space.md)
+            }
+            .scrollEdgeEffectStyle(.soft, for: .all)
+            .navigationSplitViewColumnWidth(
+                min: DS.Size.sidebarMinWidth,
+                ideal: DS.Size.sidebarMinWidth,
+                max: DS.Size.sidebarWidth
+            )
+            .toolbar(removing: .sidebarToggle)
+        } detail: {
+            ScrollView {
+                VStack(alignment: .leading, spacing: DS.Space.xl) {
+                    switch selection {
+                    case .general:
+                        generalSection
+                    case .agents:
+                        agentsSection
+                    case .storage:
+                        storageSection
+                    case .about:
+                        aboutSection
+                    }
+                }
+                .padding(DS.Space.xxl)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollEdgeEffectStyle(.soft, for: .all)
+            .background(DS.Color.surfaceCanvas)
+            .navigationTitle(selection.title)
+        }
+        .navigationSplitViewStyle(.balanced)
+        .frame(minWidth: 680, idealWidth: 740, minHeight: 460, idealHeight: 540)
+        .sheet(isPresented: $showingDesignLab) { DesignLab() }
+    }
+
+    // MARK: - General
+
+    private var generalSection: some View {
+        VStack(alignment: .leading, spacing: DS.Space.xl) {
+            settingsGroup("外观") {
+                SettingRow("外观模式", subtitle: "默认跟随 macOS 系统外观，也可手动固定为浅色或深色") {
+                    Picker("外观模式", selection: $settings.appearance) {
+                        ForEach(AppearanceMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                }
+            }
+
+            settingsGroup("对话与输入") {
+                SettingRow("流式输出自动跟随", subtitle: "Agent 持续输出新内容时保持滚动在底部，手动上滚后暂停跟随") {
+                    Toggle("", isOn: $settings.autoFollowOutput)
+                        .labelsHidden()
+                }
+
+                rowDivider
+
+                SettingRow("发送快捷键", subtitle: "控制输入框按下回车时的默认行为") {
+                    Picker("发送快捷键", selection: $settings.sendShortcut) {
+                        ForEach(SendShortcut.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+
+                rowDivider
+
+                SettingRow("自动刷新侧栏会话", subtitle: "启动应用或回到前台时通过 ACP 刷新终端历史列表") {
+                    Toggle("", isOn: $settings.autoRefreshHistory)
+                        .labelsHidden()
+                }
+            }
+        }
+    }
+
+    // MARK: - Agents & ACP
+
+    private var agentsSection: some View {
+        let orderedAgents: [Agent] = [.agy, .codex, .grok, .pi]
+
+        return VStack(alignment: .leading, spacing: DS.Space.xl) {
+            HStack(alignment: .top, spacing: DS.Space.md) {
+                Image(systemName: "lock.shield")
+                    .font(DS.Typography.controlMedium)
+                    .foregroundStyle(DS.Color.accent)
+                    .frame(width: DS.Size.iconLg)
+                VStack(alignment: .leading, spacing: DS.Space.xs) {
+                    Text("仅通过本地 stdio ACP 协议连接")
+                        .font(DS.Typography.controlMedium)
+                        .foregroundStyle(DS.Color.contentPrimary)
+                    Text("Sololab 仅探测可执行文件路径并通过 ACP 协议通信，不读取或保存各 CLI 的登录凭据与私有历史。修改自定义可执行文件路径后需重启应用生效。")
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(DS.Color.contentSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                ActionButton("重新检测", systemImage: "arrow.clockwise", variant: .secondary) {
+                    probeTick += 1
+                }
+            }
+            .padding(DS.Space.lg)
+            .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.md, style: .continuous))
+
+            ForEach(orderedAgents, id: \.self) { agent in
+                agentCard(agent)
+                    .id("\(agent.rawValue)-\(probeTick)")
+            }
+        }
+    }
+
+    private func agentCard(_ agent: Agent) -> some View {
+        let probe = settings.locateExecutable(for: agent)
+        let pathSubtitle: String = {
+            if probe.exists {
+                return probe.isCustom ? "自定义路径：\(probe.path)" : "已检测到：\(probe.path)"
+            }
+            if probe.isCustom {
+                return "自定义路径不可执行：\(probe.path)"
+            }
+            return "未在 PATH 中检测到 \(agent.acpBinaryName)"
+        }()
+
+        return VStack(alignment: .leading, spacing: DS.Space.md) {
+            HStack(spacing: DS.Space.md) {
+                AgentBadge(agent: agent, showsName: true)
+                Text(agent.acpEntryCommand)
+                    .font(DS.Typography.code)
+                    .foregroundStyle(DS.Color.contentSecondary)
+                    .padding(.horizontal, DS.Space.md)
+                    .padding(.vertical, DS.Space.xxs)
+                    .background(DS.Color.surfaceCanvas, in: .rect(cornerRadius: DS.Radius.xs, style: .continuous))
+                Spacer()
+                HStack(spacing: DS.Space.xs) {
+                    Circle()
+                        .fill(statusDotColor(integrated: agent.isACPIntegrated, exists: probe.exists))
+                        .frame(width: DS.Size.agentDot, height: DS.Size.agentDot)
+                    Text(agentStatusText(integrated: agent.isACPIntegrated, exists: probe.exists))
+                        .font(DS.Typography.captionMedium)
+                        .foregroundStyle(DS.Color.contentSecondary)
+                }
+            }
+
+            rowDivider
+
+            SettingRow("可执行文件路径", subtitle: pathSubtitle) {
+                HStack(spacing: DS.Space.sm) {
+                    if probe.isCustom {
+                        ActionButton("恢复默认", variant: .secondary) {
+                            settings.setCustomExecutablePath(nil, for: agent)
+                            probeTick += 1
+                        }
+                    }
+                    ActionButton("选择…", variant: .secondary) {
+                        if let selected = chooseExecutableFile(startingAt: probe.exists ? probe.path : nil) {
+                            settings.setCustomExecutablePath(selected.path, for: agent)
+                            probeTick += 1
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, DS.Space.xl)
+        .padding(.vertical, DS.Space.lg)
+        .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.md, style: .continuous))
+    }
+
+    private func statusDotColor(integrated: Bool, exists: Bool) -> Color {
+        if integrated && exists { return DS.Color.folderGreen }
+        if integrated && !exists { return DS.Color.statusWarning }
+        return DS.Color.contentTertiary
+    }
+
+    private func agentStatusText(integrated: Bool, exists: Bool) -> String {
+        if integrated && exists { return "已接入 ACP · 已就绪" }
+        if integrated && !exists { return "已接入 ACP · 未找到可执行文件" }
+        return exists ? "已检测到 · 待接入" : "待接入"
+    }
+
+    // MARK: - Storage & Workspace
+
+    private var storageSection: some View {
+        let missingCount = store.workspaceProjects.filter(\.directoryMissing).count
+        let dbSizeText = formattedDatabaseSize(at: databaseURL)
+
+        return VStack(alignment: .leading, spacing: DS.Space.xl) {
+            settingsGroup("本地工作区数据") {
+                SettingRow("工作区数据库", subtitle: displayHomeRelativePath(databaseURL.path)) {
+                    HStack(spacing: DS.Space.md) {
+                        Text(dbSizeText)
+                            .font(DS.Typography.code)
+                            .monospacedDigit()
+                            .foregroundStyle(DS.Color.contentSecondary)
+                        ActionButton("在 Finder 中显示", variant: .secondary) {
+                            revealDatabaseInFinder()
+                        }
+                    }
+                }
+
+                rowDivider
+
+                SettingRow(
+                    "项目与会话统计",
+                    subtitle: missingCount > 0
+                        ? "全部会话记录均本地持久化存储（其中 \(missingCount) 个项目目录已移动）"
+                        : "全部会话记录均保存在本机应用支持目录，不上传云端"
+                ) {
+                    Text("\(store.workspaceProjects.count) 个项目 · \(store.chats.count) 个会话")
+                        .font(DS.Typography.code)
+                        .monospacedDigit()
+                        .foregroundStyle(DS.Color.contentSecondary)
+                }
+            }
+
+            settingsGroup("已注册项目目录") {
+                if store.workspaceProjects.isEmpty {
+                    Text("暂无已添加的项目目录，可在主窗口侧边栏右下角添加本地文件夹。")
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(DS.Color.contentSecondary)
+                        .padding(.vertical, DS.Space.md)
+                } else {
+                    ForEach(Array(store.workspaceProjects.enumerated()), id: \.element.id) { index, project in
+                        if index > 0 {
+                            rowDivider
+                        }
+                        SettingRow(
+                            project.name,
+                            subtitle: project.directoryMissing
+                                ? "目录已移动：\(project.path)"
+                                : project.path
+                        ) {
+                            HStack(spacing: DS.Space.sm) {
+                                if project.directoryMissing {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .font(DS.Typography.caption)
+                                        .foregroundStyle(DS.Color.statusWarning)
+                                    ActionButton("重新定位", variant: .secondary) {
+                                        if let url = chooseDirectory() {
+                                            store.relocateProject(project.name, to: url)
+                                        }
+                                    }
+                                } else {
+                                    ActionButton("显示", variant: .secondary) {
+                                        store.revealInFinder(project)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - About & Diagnostics
+
+    private var aboutSection: some View {
+        let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1"
+
+        return VStack(alignment: .leading, spacing: DS.Space.xl) {
+            settingsGroup("应用信息") {
+                SettingRow("Sololab", subtitle: "原生 macOS 27 Liquid Glass 多编码 Agent 工作台") {
+                    Text("v\(appVersion)")
+                        .font(DS.Typography.code)
+                        .monospacedDigit()
+                        .foregroundStyle(DS.Color.contentSecondary)
+                }
+
+                rowDivider
+
+                SettingRow("协议与隔离", subtitle: "每个活跃会话独占独立 ACP 进程，严格遵循仅 ACP 连接规则") {
+                    Text("ACP v1")
+                        .font(DS.Typography.code)
+                        .foregroundStyle(DS.Color.contentSecondary)
+                }
+
+                rowDivider
+
+                SettingRow("系统基线", subtitle: "Apple Silicon · Swift 6 · SwiftUI Liquid Glass") {
+                    Text("macOS 27")
+                        .font(DS.Typography.code)
+                        .foregroundStyle(DS.Color.contentSecondary)
+                }
+            }
+
+            settingsGroup("开发者工具") {
+                SettingRow("设计系统规范总览", subtitle: "查看 DESIGN.md 语义令牌、Liquid Glass 材质与组件状态矩阵（⇧⌘D）") {
+                    ActionButton("打开规范总览", variant: .secondary) {
+                        showingDesignLab = true
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Shared Helpers
+
+    private func settingsGroup<Content: View>(
+        _ title: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: DS.Space.sm) {
+            Text(title)
+                .font(DS.Typography.captionMedium)
+                .foregroundStyle(DS.Color.contentSecondary)
+                .padding(.horizontal, DS.Space.xs)
+
+            VStack(alignment: .leading, spacing: 0) {
+                content()
+            }
+            .padding(.horizontal, DS.Space.xl)
+            .padding(.vertical, DS.Space.xs)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.md, style: .continuous))
+        }
+    }
+
+    private var rowDivider: some View {
+        Rectangle()
+            .fill(DS.Color.borderSubtle)
+            .frame(height: 0.5)
+    }
+
+    private func displayHomeRelativePath(_ path: String) -> String {
+        let home = NSHomeDirectory()
+        if path.hasPrefix(home) {
+            return "~" + path.dropFirst(home.count)
+        }
+        return path
+    }
+
+    private func formattedDatabaseSize(at url: URL) -> String {
+        guard let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+              let bytes = values.fileSize else {
+            return "尚未生成"
+        }
+        return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
+
+    private func revealDatabaseInFinder() {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: databaseURL.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([databaseURL])
+        } else {
+            let folder = databaseURL.deletingLastPathComponent()
+            if fm.fileExists(atPath: folder.path) {
+                NSWorkspace.shared.open(folder)
+            }
+        }
+    }
+
+    @MainActor
+    private func chooseExecutableFile(startingAt currentPath: String?) -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.showsHiddenFiles = true
+        panel.prompt = "选择可执行文件"
+        if let currentPath {
+            panel.directoryURL = URL(fileURLWithPath: currentPath).deletingLastPathComponent()
+        }
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    @MainActor
+    private func chooseDirectory() -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.prompt = "选择目录"
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+}

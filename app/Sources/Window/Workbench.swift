@@ -3,21 +3,36 @@ import SwiftUI
 
 struct Workbench: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var theme: ColorScheme?
+    @Environment(\.openSettings) private var openSettings
     let store: WorkbenchStore
     let engine: RustCoreEngineClient
+    let settings: AppSettings
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var lab = false
     private var current: Conversation { store.current }
+
+    private var themeBinding: Binding<ColorScheme?> {
+        Binding(
+            get: { settings.colorScheme },
+            set: { scheme in
+                switch scheme {
+                case .light: settings.appearance = .light
+                case .dark: settings.appearance = .dark
+                case nil: settings.appearance = .system
+                @unknown default: settings.appearance = .system
+                }
+            }
+        )
+    }
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             Sidebar(
                 store: store,
-                theme: $theme,
+                theme: themeBinding,
                 onOpenDesignLab: { lab = true },
                 onRefreshHistory: refreshHistory,
-                onOpenSettings: { lab = true }
+                onOpenSettings: { openSettings() }
             )
             .navigationSplitViewColumnWidth(
                 min: DS.Size.sidebarMinWidth,
@@ -25,7 +40,13 @@ struct Workbench: View {
                 max: DS.Size.sidebarMaxWidth
             )
         } detail: {
-            ConversationView(chat: current, engine: engine, selectAgent: store.selectAgent)
+            ConversationView(
+                chat: current,
+                engine: engine,
+                selectAgent: store.selectAgent,
+                autoFollowOutput: settings.autoFollowOutput,
+                sendShortcut: settings.sendShortcut
+            )
                 .id(current.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(DS.Color.surfaceCanvas)
@@ -88,12 +109,18 @@ struct Workbench: View {
             .opacity(0)
             .accessibilityHidden(true)
         )
-        .task { await engine.refreshSidebar() }
+        .task {
+            if settings.autoRefreshHistory {
+                await engine.refreshSidebar()
+            }
+        }
         .task(id: current.id) { [current] in
             await engine.sync(current)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            refreshHistory()
+            if settings.autoRefreshHistory {
+                refreshHistory()
+            }
         }
         .task(id: current.draft) { [current] in
             do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
@@ -108,7 +135,7 @@ struct Workbench: View {
         } message: {
             Text(store.storageError ?? "")
         }
-        .preferredColorScheme(theme)
+        .preferredColorScheme(settings.colorScheme)
         .sheet(isPresented: $lab) { DesignLab() }
     }
 
