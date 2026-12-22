@@ -81,10 +81,12 @@ struct KitchenSinkComponentsSection: View {
                 horizontalHairline
 
                 HStack(alignment: .top, spacing: 0) {
-                    componentCell("SearchField + ActionButton(.regular) · 32pt 并排对齐校验") {
-                        HStack(spacing: DS.Space.md) {
-                            SearchField("搜索项目文件或会话", text: $searchQuery, shortcut: "⌘K")
-                            ActionButton("新建会话", systemImage: "plus", variant: .secondary, size: .regular) {}
+                    componentCell("SearchField(.glass) + ActionButton(.regular) · 32pt 并排对齐校验") {
+                        GlassEffectContainer(spacing: DS.Space.md) {
+                            HStack(spacing: DS.Space.md) {
+                                SearchField("搜索项目文件或会话", text: $searchQuery, shortcut: "⌘K", style: .glass)
+                                ActionButton("新建会话", systemImage: "plus", variant: .secondary, size: .regular) {}
+                            }
                         }
                     }
 

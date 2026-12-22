@@ -45,6 +45,8 @@ import SwiftUI
             SettingsView(settings: settings, store: store, databaseURL: databaseURL)
                 .preferredColorScheme(settings.colorScheme)
         }
+        .defaultSize(width: 780, height: 560)
+        .windowResizability(.contentMinSize)
         .windowToolbarStyle(.unified)
     }
 }

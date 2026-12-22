@@ -27,6 +27,14 @@ struct Sidebar: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.Space.xs) {
+                    if let error = store.historyError {
+                        Label("部分 CLI 同步不可用", systemImage: "exclamationmark.triangle")
+                            .font(DS.Typography.caption)
+                            .foregroundStyle(DS.Color.contentSecondary)
+                            .padding(.horizontal, DS.Space.sm)
+                            .padding(.bottom, DS.Space.xs)
+                            .help(error)
+                    }
                     if !items.pinned.isEmpty { rows(items.pinned) }
                     if !items.pinned.isEmpty && !items.regular.isEmpty {
                         sectionDivider
@@ -49,18 +57,6 @@ struct Sidebar: View {
                 .padding(.bottom, DS.Space.lg)
             }
             .scrollEdgeEffectStyle(.soft, for: .all)
-            .safeAreaInset(edge: .top, spacing: DS.Space.xs) {
-                VStack(alignment: .leading, spacing: DS.Space.sm) {
-                    SearchField("搜索会话、目录或 ID", text: $store.query)
-                    if let error = store.historyError {
-                        Label("部分 CLI 同步不可用", systemImage: "exclamationmark.triangle")
-                            .font(DS.Typography.caption)
-                            .foregroundStyle(DS.Color.contentSecondary)
-                            .help(error)
-                    }
-                }
-                .padding(.horizontal, DS.Space.lg)
-            }
             .onChange(of: store.current.id) {
                 withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
                     proxy.scrollTo(store.current.id)
@@ -108,24 +104,12 @@ struct Sidebar: View {
     private var footerBar: some View {
         GlassEffectContainer(spacing: DS.Space.sm) {
             HStack(spacing: DS.Space.sm) {
-                HStack(spacing: DS.Space.xxs) {
-                    IconButton("gearshape", label: "设置  ⌘,") {
-                        onOpenSettings?()
-                    }
-
-                    IconButton(nextAppearanceIcon, label: "切换外观") {
-                        theme = currentAppearance == .light ? .dark : .light
-                    }
-
-                    if let onOpenDesignLab {
-                        IconButton("flask", label: "规范总览  ⇧⌘D", action: onOpenDesignLab)
-                    }
+                IconButton("gearshape", label: "设置  ⌘,", style: .glass) {
+                    onOpenSettings?()
                 }
-                .padding(.horizontal, DS.Space.xs)
-                .frame(height: DS.Size.controlMd)
-                .dsGlass(DS.Glass.control)
 
-                Spacer(minLength: 0)
+                SearchField("搜索", text: $store.query, style: .glass)
+                    .help("搜索会话、目录或 ID")
 
                 IconButton("folder.badge.plus", label: "添加项目目录", style: .glass) {
                     guard let directory = chooseProjectDirectory() else { return }

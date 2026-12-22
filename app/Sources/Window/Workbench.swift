@@ -32,7 +32,6 @@ struct Workbench: View {
             Sidebar(
                 store: store,
                 theme: themeBinding,
-                onOpenDesignLab: { lab = true },
                 onOpenSettings: { openSettings() }
             )
             .navigationSplitViewColumnWidth(
@@ -84,6 +83,15 @@ struct Workbench: View {
                             }
                             .help("复制会话 ID · " + native.cwd)
                         }
+                    }
+
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            lab = true
+                        } label: {
+                            Label("规范总览", systemImage: "flask")
+                        }
+                        .help("规范总览  ⇧⌘D")
                     }
 
                     ToolbarItem(placement: .primaryAction) {

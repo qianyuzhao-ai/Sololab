@@ -92,7 +92,8 @@ struct SettingsView: View {
             .navigationTitle(selection.title)
         }
         .navigationSplitViewStyle(.balanced)
-        .frame(minWidth: 680, idealWidth: 740, minHeight: 460, idealHeight: 540)
+        .frame(minWidth: 620, idealWidth: 780, maxWidth: .infinity, minHeight: 420, idealHeight: 560, maxHeight: .infinity)
+        .background(ResizableSettingsWindowHelper())
         .sheet(isPresented: $showingDesignLab) { DesignLab() }
     }
 
@@ -437,5 +438,33 @@ struct SettingsView: View {
         panel.canChooseDirectories = true
         panel.prompt = "选择目录"
         return panel.runModal() == .OK ? panel.url : nil
+    }
+}
+
+private struct ResizableSettingsWindowHelper: NSViewRepresentable {
+    final class HelperView: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            configure(window)
+        }
+
+        func configure(_ window: NSWindow?) {
+            guard let window else { return }
+            if !window.styleMask.contains(.resizable) {
+                window.styleMask.insert(.resizable)
+            }
+            window.maxSize = NSSize(
+                width: CGFloat.greatestFiniteMagnitude,
+                height: CGFloat.greatestFiniteMagnitude
+            )
+        }
+    }
+
+    func makeNSView(context: Context) -> HelperView {
+        HelperView()
+    }
+
+    func updateNSView(_ nsView: HelperView, context: Context) {
+        nsView.configure(nsView.window)
     }
 }
