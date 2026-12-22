@@ -12,7 +12,10 @@ import SwiftUI
 struct Sidebar: View {
     @Environment(\.colorScheme) private var currentAppearance
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var recentExpanded = true
+    @AppStorage("sidebar.projectsExpanded") private var projectsExpanded = true
+    @AppStorage("sidebar.recentExpanded") private var recentExpanded = true
+    @State private var revealProjects = false
+    @State private var revealRecent = false
     @Bindable var store: WorkbenchStore
     @Binding var theme: ColorScheme?
     var onOpenDesignLab: (() -> Void)?
@@ -37,10 +40,6 @@ struct Sidebar: View {
                             .help(error)
                     }
                     if !items.pinned.isEmpty { rows(items.pinned, pinned: true) }
-                    if !items.pinned.isEmpty && items.regular.first?.id.isFolder == true {
-                        sectionDivider
-                            .padding(.vertical, DS.Space.xs)
-                    }
                     if !items.regular.isEmpty { rows(items.regular, pinned: false) }
 
                     if items.pinned.isEmpty && items.regular.isEmpty {
@@ -59,11 +58,12 @@ struct Sidebar: View {
             }
             .scrollEdgeEffectStyle(.soft, for: .all)
             .onChange(of: store.query.isEmpty) { _, empty in
-                if !empty { recentExpanded = true }
+                revealProjects = !empty
+                revealRecent = !empty
             }
             .onChange(of: store.current.id) {
                 if store.current.project == nil && !store.current.isPinned {
-                    recentExpanded = true
+                    revealRecent = true
                 }
                 withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
                     proxy.scrollTo(store.current.id)
@@ -79,14 +79,21 @@ struct Sidebar: View {
         let folders = items.prefix(while: \.id.isFolder)
         let chats = items.dropFirst(folders.count)
         return VStack(alignment: .leading, spacing: DS.Space.xs) {
-            if !folders.isEmpty { projectRows(folders) }
+            if !folders.isEmpty {
+                if !pinned {
+                    sectionHeader("项目", expanded: $projectsExpanded, reveal: $revealProjects)
+                }
+                if pinned || projectsExpanded || revealProjects {
+                    projectRows(folders)
+                }
+            }
             if !chats.isEmpty {
                 if !pinned {
-                    recentHeader
+                    sectionHeader("最近", expanded: $recentExpanded, reveal: $revealRecent)
                 } else if !folders.isEmpty {
                     sectionDivider.padding(.vertical, DS.Space.xs)
                 }
-                if pinned || recentExpanded {
+                if pinned || recentExpanded || revealRecent {
                     ForEach(chats) { item in
                         if case .chat(let chat) = item {
                             SidebarChatTabRow(chat: chat, store: store, standalone: true)
@@ -98,20 +105,23 @@ struct Sidebar: View {
         }
     }
 
-    private var recentHeader: some View {
-        SidebarRow("最近", density: .compact, action: {
+    private func sectionHeader(_ title: String, expanded: Binding<Bool>, reveal: Binding<Bool>) -> some View {
+        // Search and creation can reveal a group without overwriting the saved preference.
+        let visible = expanded.wrappedValue || reveal.wrappedValue
+        return SidebarRow(title, density: .compact, action: {
             withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
-                recentExpanded.toggle()
+                reveal.wrappedValue = false
+                expanded.wrappedValue = !visible
             }
         }, leading: {
             Image(systemName: "chevron.right")
                 .font(DS.Typography.captionMedium)
                 .foregroundStyle(DS.Color.contentSecondary)
                 .frame(width: DS.Size.iconLg)
-                .rotationEffect(.degrees(recentExpanded ? 90 : 0))
+                .rotationEffect(.degrees(visible ? 90 : 0))
                 .accessibilityHidden(true)
         })
-        .accessibilityLabel(recentExpanded ? "折叠最近聊天" : "展开最近聊天")
+        .accessibilityLabel(visible ? "折叠" + title : "展开" + title)
     }
 
     private func projectRows(_ folders: ArraySlice<WorkbenchStore.SidebarItem>) -> some View {
@@ -157,6 +167,7 @@ struct Sidebar: View {
                     guard let directory = chooseProjectDirectory() else { return }
                     withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
                         store.addProject(directory)
+                        revealProjects = true
                     }
                 }
             }
