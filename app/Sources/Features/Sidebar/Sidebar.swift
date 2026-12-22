@@ -1,6 +1,14 @@
 import AppKit
 import SwiftUI
 
+@MainActor private func chooseProjectDirectory() -> URL? {
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = false
+    panel.canChooseDirectories = true
+    panel.prompt = "选择目录"
+    return panel.runModal() == .OK ? panel.url : nil
+}
+
 struct Sidebar: View {
     @Environment(\.colorScheme) private var currentAppearance
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -99,9 +107,10 @@ struct Sidebar: View {
 
             Spacer()
 
-            IconButton("folder.badge.plus", label: "新建项目") {
+            IconButton("folder.badge.plus", label: "添加项目目录") {
+                guard let directory = chooseProjectDirectory() else { return }
                 withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
-                    store.addDemoProject()
+                    store.addProject(directory)
                 }
             }
         }
@@ -284,7 +293,7 @@ private struct ProjectFolderGroup: View {
                 .lineLimit(1)
             Spacer(minLength: DS.Space.xxs)
             ActionButton("定位", variant: .secondary) {
-                store.relocateProject(project.name)
+                if let url = chooseProjectDirectory() { store.relocateProject(project.name, to: url) }
             }
         }
         .padding(.horizontal, DS.Space.md)

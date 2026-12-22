@@ -7,14 +7,14 @@ enum Agent: String, CaseIterable, Sendable {
     var defaultModel: String {
         switch self {
         case .codex: "gpt-5.4"
-        case .agy: "Gemini Carbon"
+        case .agy: "CLI 默认模型"
         case .grok: "grok-4"
         case .pi: "pi-coding"
         }
     }
 }
 
-enum ProjectFolderTint: String, CaseIterable, Identifiable, Sendable {
+enum ProjectFolderTint: String, Codable, CaseIterable, Identifiable, Sendable {
     case gray = "石墨灰"
     case green = "绿色"
     case blue = "蓝色"
@@ -42,7 +42,7 @@ enum Block: Equatable {
     case note(String)
 }
 
-struct WorkspaceProject: Identifiable, Equatable, Sendable {
+struct WorkspaceProject: Identifiable, Equatable, Sendable, Codable {
     var id: String { name }
     var name: String
     var folderTint: ProjectFolderTint

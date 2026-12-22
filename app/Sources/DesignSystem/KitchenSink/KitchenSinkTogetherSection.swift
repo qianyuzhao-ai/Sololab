@@ -1,15 +1,14 @@
 import SwiftUI
 
 struct KitchenSinkTogetherSection: View {
-    @State private var store = Samples.store()
-    @State private var previewEngine = PreviewMockEngine()
+    @State private var store = WorkbenchStore(chats: [])
     @State private var theme: ColorScheme?
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.lg) {
             sectionHeader(
                 "7. Together · 核心工作台联调（着色文件夹分组 Sidebar + 中央 Agent 对话流）",
-                subtitle: "直接组合真实 Sidebar 与 ConversationView，检验文件夹主题染色背景、空文件夹提示、独立新聊天与主画布的整体层次"
+                subtitle: "检验侧栏分组、空文件夹提示与主画布的整体层次。设计预览不会调用 CLI。"
             )
 
             HStack(spacing: 0) {
@@ -50,7 +49,7 @@ struct KitchenSinkTogetherSection: View {
                     .padding(.horizontal, DS.Space.xl)
                     .frame(height: DS.Size.barTop)
 
-                    ConversationView(chat: store.current, engine: previewEngine, selectAgent: store.selectAgent)
+                    ContentUnavailableView("设计预览", systemImage: "text.bubble", description: Text("请在主窗口使用 Antigravity CLI。"))
                         .id(store.current.id)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

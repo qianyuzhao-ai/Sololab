@@ -6,14 +6,13 @@ struct AgentPicker: View {
 
     var body: some View {
         Menu {
-            if !chat.blocks.isEmpty {
-                Text("切换 CLI 将新建独立会话")
-            }
             ForEach(Agent.allCases, id: \.self) { agent in
-                Button("\(agent.rawValue) · \(agent.defaultModel)") {
-                    selectAgent(agent)
+                if agent == .agy {
+                    Button("Antigravity · \(chat.model)") { selectAgent(agent) }
+                        .disabled(agent == chat.agent)
+                } else {
+                    Text("\(agent.rawValue) · 暂未接入")
                 }
-                .disabled(agent == chat.agent)
             }
         } label: {
             HStack(spacing: DS.Space.sm) {

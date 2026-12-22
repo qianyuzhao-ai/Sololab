@@ -13,7 +13,7 @@
 
 ### 当前进度
 
-V1 目前处于 **Phase 0（原生前端与设计系统打磨）**。`Sololab-Swift` 已落地完整的 macOS 原生设计系统工具链（`DESIGN.md` → 代码生成 + 静态门禁校验 + 规范总览 Kitchen Sink）及工作台核心界面（侧边栏、Focus 会话流、悬浮输入框与模拟引擎）。Phase 1 将对接 `Sololab-Rust` 内核与真实 CLI。
+V1 已开始接入真实 CLI。主窗口通过 Swift 的 `CoreEngineClient` 接口调用本机 `agy acp`，支持 Antigravity 多轮对话、工具事件、审批和停止。Rust UniFFI 桥、历史恢复及其余 CLI 尚未接入。运行方法见[客户端说明](../app/README.md)。
 
 ### 当前仓库导览（`Sololab-Swift`）
 

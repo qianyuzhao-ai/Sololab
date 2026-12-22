@@ -84,39 +84,56 @@ import Testing
         #expect(store.sidebarItems.regular.map(\.id) == [newest, .folder("Empty"), .folder("B")])
     }
 
+    private let noteID = UUID()
+    private let childID = UUID()
+
+    private func fixture(sidebarDefaults: UserDefaults? = nil) -> WorkbenchStore {
+        WorkbenchStore(chats: [
+            Conversation("A", .agy, project: "Sololab-Swift", id: childID),
+            Conversation("B", .agy, project: nil, id: noteID)
+        ], projects: [
+            WorkspaceProject(name: "Agent OS", isPinned: true),
+            WorkspaceProject(name: "Sololab-Swift"), WorkspaceProject(name: "Sololab-Rust"),
+            WorkspaceProject(name: "Labs")
+        ], sidebarDefaults: sidebarDefaults)
+    }
+
     @Test func sidebarLayoutSurvivesRelaunch() throws {
         let suite = "SololabTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
-        let store = Samples.store(sidebarDefaults: defaults)
+        let store = fixture(sidebarDefaults: defaults)
         let note = try #require(store.chats.first { $0.project == nil })
         let child = try #require(store.chats.first { $0.project == "Sololab-Swift" })
-        store.moveSidebarItems([.chat(note.id)], before: .folder("Sololab-Rust"))
+        store.moveSidebarItems([.chat(note.id)], before: .folder("Sololab-Swift"))
         store.togglePin(child)
         store.moveSidebarItems([.chat(child.id)], before: .folder("Agent OS"))
         let expected = store.sidebarItems
 
-        let restored = Samples.store(sidebarDefaults: UserDefaults(suiteName: suite))
+        let restored = fixture(sidebarDefaults: UserDefaults(suiteName: suite))
         #expect(restored.sidebarItems.pinned.map(\.id) == expected.pinned.map(\.id))
         #expect(restored.sidebarItems.regular.map(\.id) == expected.regular.map(\.id))
-        #expect(Samples.store().sidebarItems.pinned.count == 1)
+        #expect(fixture().sidebarItems.pinned.count == 1)
     }
 
     @Test func sidebarLayoutHandlesMissingAndRenamedRows() throws {
         let suite = "SololabTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let store = Samples.store(sidebarDefaults: defaults)
+        let store = fixture(sidebarDefaults: defaults)
         store.beginRenamingProject("Labs")
         store.renamingProjectDraft = "Renamed"
         store.commitRenamingProject()
         store.newUngroupedChat()
         store.moveSidebarItems([.folder("Renamed")], before: .folder("Sololab-Swift"))
 
-        let restored = Samples.store(sidebarDefaults: defaults)
-        #expect(restored.sidebarItems.regular.first?.id == .folder("Labs"))
-        #expect(restored.sidebarItems.regular.count == Samples.store().sidebarItems.regular.count)
+        let restored = WorkbenchStore(workspaceDefaults: defaults)
+        let folders = restored.sidebarItems.regular.compactMap { item -> String? in
+            if case .folder(let folder) = item { return folder.name }
+            return nil
+        }
+        #expect(folders == ["Renamed", "Sololab-Swift", "Sololab-Rust"])
     }
 
     @Test func sidebarReorderingRespectsPinBoundary() {

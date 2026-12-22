@@ -16,7 +16,7 @@ struct Composer: View {
             if !chat.files.isEmpty {
                 HStack(spacing: DS.Space.sm) {
                     ForEach(chat.files, id: \.self) { file in
-                        ContextPill(file, systemImage: "doc.text") {
+                        ContextPill(URL(fileURLWithPath: file).lastPathComponent, systemImage: "doc.text") {
                             chat.files.removeAll { $0 == file }
                         }
                     }
@@ -39,21 +39,15 @@ struct Composer: View {
             .padding(.top, chat.files.isEmpty ? DS.Space.xs : 0)
 
             HStack(spacing: DS.Space.md) {
-                Menu {
-                    ForEach(["MessageView.swift", "App.swift", "Package.swift"], id: \.self) { file in
-                        Button(file) { chat.files.append(file) }
-                            .disabled(chat.files.contains(file))
+                IconButton("at", label: "附加 UTF-8 文本文件（共 256 KB 以内）") {
+                    let panel = NSOpenPanel()
+                    panel.allowsMultipleSelection = true
+                    guard panel.runModal() == .OK else { return }
+                    for url in panel.urls where !chat.files.contains(url.path) {
+                        chat.files.append(url.path)
                     }
-                } label: {
-                    Image(systemName: "at")
-                        .font(DS.Typography.controlMedium)
-                        .foregroundStyle(DS.Color.contentSecondary)
-                        .frame(width: DS.Size.controlSm, height: DS.Size.controlSm)
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("附加项目文件")
+                .disabled(busy)
 
                 AgentPicker(chat: chat, selectAgent: selectAgent)
                     .disabled(busy)

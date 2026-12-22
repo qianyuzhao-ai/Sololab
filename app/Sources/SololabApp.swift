@@ -1,12 +1,13 @@
 import SwiftUI
 
 @main struct SololabApp: App {
-    @State private var store = Samples.store(
-        sidebarDefaults: UserDefaults(suiteName: "dev.sololab.swift.preview")
-    )
-    private let engine = PreviewMockEngine()
+    private let store: WorkbenchStore
+    private let engine: AntigravityEngine
 
     init() {
+        let workspace = WorkbenchStore(workspaceDefaults: UserDefaults(suiteName: "dev.sololab.swift.preview"))
+        store = workspace
+        engine = AntigravityEngine(store: workspace)
         // SwiftPM launches a bare executable without the app bundle's activation policy.
         if Bundle.main.bundleIdentifier == nil {
             NSApplication.shared.setActivationPolicy(.regular)
@@ -16,6 +17,9 @@ import SwiftUI
     var body: some Scene {
         Window("Sololab", id: "workbench") {
             Workbench(store: store, engine: engine)
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    engine.shutdown()
+                }
                 .windowFullScreenBehavior(.enabled)
                 .windowToolbarFullScreenVisibility(.onHover)
                 // Keep the native title bar at unified height while Workbench draws its controls.

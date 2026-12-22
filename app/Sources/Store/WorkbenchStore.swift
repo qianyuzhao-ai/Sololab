@@ -8,7 +8,7 @@ import Observation
     var current: Conversation
     var query = ""
     private let sidebarDefaults: UserDefaults?
-    private var originalFolderNames: [String: String] = [:]
+    var onRemoveChat: ((UUID) -> Void)?
     private var sidebarOrder: [SidebarItem.ID] = []
     var expandedProjects: Set<String>
 
@@ -18,6 +18,22 @@ import Observation
     var renamingChatID: UUID?
     var renamingChatDraft = ""
 
+    convenience init(workspaceDefaults defaults: UserDefaults?) {
+        var projects = defaults?.data(forKey: "workspace.projects.v1")
+            .flatMap { try? JSONDecoder().decode([WorkspaceProject].self, from: $0) } ?? []
+        for index in projects.indices {
+            projects[index].directoryMissing = !FileManager.default.fileExists(atPath: projects[index].path)
+        }
+        self.init(chats: [], projects: projects, sidebarDefaults: defaults)
+    }
+
+    private func saveProjects() {
+        if let data = try? JSONEncoder().encode(workspaceProjects) {
+            sidebarDefaults?.set(data, forKey: "workspace.projects.v1")
+        }
+        saveSidebarLayout()
+    }
+
     init(
         chats: [Conversation],
         projects: [WorkspaceProject]? = nil,
@@ -25,7 +41,7 @@ import Observation
         sidebarDefaults: UserDefaults? = nil
     ) {
         self.sidebarDefaults = sidebarDefaults
-        let initial = chats.first ?? Conversation("新聊天", .codex, project: nil)
+        let initial = chats.first ?? Conversation("新聊天", .agy, project: nil)
         let resolvedChats = chats.isEmpty ? [initial] : chats
         self.chats = resolvedChats
         self.current = initial
@@ -96,7 +112,7 @@ import Observation
     }
 
     private struct SidebarLayout: Codable {
-        static let key = "sidebarLayout.v1"
+        static let key = "sidebarLayout.v2"
         let order: [SidebarItem.ID]
         let pinned: Set<SidebarItem.ID>
     }
@@ -120,14 +136,9 @@ import Observation
 
     private func saveSidebarLayout() {
         guard let sidebarDefaults else { return }
-        // Preview folder names reset on launch, so use their original names as keys.
-        func persistentID(_ id: SidebarItem.ID) -> SidebarItem.ID {
-            guard case .folder(let name) = id else { return id }
-            return .folder(originalFolderNames[name] ?? name)
-        }
-        let folders = workspaceProjects.filter(\.isPinned).map { persistentID(.folder($0.name)) }
+        let folders = workspaceProjects.filter(\.isPinned).map { SidebarItem.ID.folder($0.name) }
         let sessions = chats.filter(\.isPinned).map { SidebarItem.ID.chat($0.id) }
-        let layout = SidebarLayout(order: sidebarOrder.map(persistentID), pinned: Set(folders + sessions))
+        let layout = SidebarLayout(order: sidebarOrder, pinned: Set(folders + sessions))
         if let data = try? JSONEncoder().encode(layout) {
             sidebarDefaults.set(data, forKey: SidebarLayout.key)
         }
@@ -225,6 +236,7 @@ import Observation
     }
 
     func setProjectTint(_ name: String, tint: ProjectFolderTint) {
+        defer { saveProjects() }
         if let idx = workspaceProjects.firstIndex(where: { $0.name == name }) {
             workspaceProjects[idx].folderTint = tint
         } else {
@@ -258,13 +270,13 @@ import Observation
         } else {
             workspaceProjects.append(WorkspaceProject(name: trimmed))
         }
-        originalFolderNames[trimmed] = originalFolderNames.removeValue(forKey: original) ?? original
         if let index = sidebarOrder.firstIndex(of: .folder(original)) {
             sidebarOrder[index] = .folder(trimmed)
         }
         for chat in chats where chat.project == original {
             chat.project = trimmed
         }
+        saveProjects()
         if expandedProjects.remove(original) != nil {
             expandedProjects.insert(trimmed)
         }
@@ -311,11 +323,10 @@ import Observation
     }
 
     func archiveChat(_ chat: Conversation) {
+        onRemoveChat?(chat.id)
         guard chats.count > 1 else {
-            chat.blocks = []
-            chat.title = "新聊天"
-            chat.draft = ""
-            chat.isPinned = false
+            current = Conversation("新聊天", .agy, project: chat.project)
+            chats = [current]
             return
         }
         let wasCurrent = current.id == chat.id
@@ -327,6 +338,7 @@ import Observation
     }
 
     func archiveAllChats(in project: String) {
+        for chat in chats where chat.project == project { onRemoveChat?(chat.id) }
         let remaining = chats.filter { $0.project != project }
         if remaining.isEmpty {
             let fallback = Conversation("新聊天", current.agent, project: nil)
@@ -341,9 +353,10 @@ import Observation
     }
 
     func removeProject(_ name: String) {
-        originalFolderNames.removeValue(forKey: name)
+        for chat in chats where chat.project == name { onRemoveChat?(chat.id) }
         sidebarOrder.removeAll { $0 == .folder(name) }
         workspaceProjects.removeAll { $0.name == name }
+        saveProjects()
         expandedProjects.remove(name)
         let remainingChats = chats.filter { $0.project != name }
         if remainingChats.isEmpty {
@@ -358,26 +371,30 @@ import Observation
         }
     }
 
-    func addDemoProject() {
-        let base = "New-Project"
-        var index = 1
-        var candidate = base
-        let existing = Set(projects)
-        while existing.contains(candidate) {
-            index += 1
-            candidate = "\(base)-\(index)"
+    func addProject(_ directory: URL) {
+        let url = directory.standardizedFileURL
+        if let existing = workspaceProjects.first(where: { $0.path == url.path }) {
+            expandedProjects.insert(existing.name)
+            return
         }
-        let tints = ProjectFolderTint.allCases
-        workspaceProjects.append(
-            WorkspaceProject(name: candidate, folderTint: tints[workspaceProjects.count % tints.count])
-        )
-        if !sidebarOrder.isEmpty { sidebarOrder.append(.folder(candidate)) }
-        expandedProjects.insert(candidate)
+        let base = url.lastPathComponent
+        var name = base
+        var suffix = 2
+        while projects.contains(name) {
+            name = "\(base) (\(suffix))"
+            suffix += 1
+        }
+        workspaceProjects.append(WorkspaceProject(name: name, path: url.path))
+        if !sidebarOrder.isEmpty { sidebarOrder.append(.folder(name)) }
+        expandedProjects.insert(name)
+        saveProjects()
     }
 
-    func relocateProject(_ name: String) {
+    func relocateProject(_ name: String, to directory: URL) {
         guard let idx = workspaceProjects.firstIndex(where: { $0.name == name }) else { return }
+        workspaceProjects[idx].path = directory.standardizedFileURL.path
         workspaceProjects[idx].directoryMissing = false
+        saveProjects()
     }
 
     func selectAgent(_ agent: Agent) {

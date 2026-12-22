@@ -129,11 +129,9 @@ struct BlockView: View {
                         .font(DS.Typography.controlSemibold)
                         .foregroundStyle(DS.Color.contentPrimary)
                 }
-                HStack(spacing: DS.Space.md) {
-                    ForEach(Array(choices.enumerated()), id: \.offset) { index, choice in
-                        let buttonVariant: ActionButton.Variant =
-                            choice == "拒绝" ? .destructive : (index == 0 ? .primary : .secondary)
-                        ActionButton(choice, variant: buttonVariant) {
+                VStack(alignment: .leading, spacing: DS.Space.md) {
+                    ForEach(choices, id: \.self) { choice in
+                        Button(choice) {
                             answer(choice)
                         }
                     }
