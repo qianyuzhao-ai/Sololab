@@ -4,6 +4,32 @@ import Testing
 @testable import Sololab
 
 @MainActor struct ConversationStreamTests {
+    @Test func replyRevealKeepsGraphemesAndFormattingAndBoundsLag() {
+        let text = MarkdownInlineFormatter.attributed("中👩🏽‍💻**文**结束")
+        func visible(_ position: Double) -> AttributedString {
+            RevealedText(text: text, count: text.characters.count, animatableData: position).visibleText
+        }
+        #expect(String(visible(2).characters) == "中👩🏽‍💻")
+        #expect(visible(3).runs.last?.inlinePresentationIntent == .stronglyEmphasized)
+        #expect(visible(-1).characters.isEmpty)
+        #expect(visible(5) == text)
+        #expect(visible(120) == text)
+        let burst = AttributedString(String(repeating: "字", count: 200))
+        #expect(RevealedText(text: burst, count: 200, animatableData: 0).visibleText.characters.count == 152)
+    }
+
+    @Test func onlyLatestTurnChangesDuringStreamingAndCompletion() {
+        let blocks: [Block] = [.prose("历史"), .prompt("问题", []), .prose("回复")]
+        let before = TurnGrouping.split(blocks)
+        let after = TurnGrouping.split(Array(blocks.dropLast()) + [.prose("回复完成")])
+        #expect(before.count == 2)
+        #expect(before[0] == after[0])
+        #expect(before[1].id == after[1].id)
+        let done = TurnGrouping.render(after[1], running: false)
+        #expect(done.copyableReply == "回复完成")
+        #expect(done.items == [.prose(id: "turn-1-b-0", text: "回复完成", isStreaming: false)])
+    }
+
     @Test func markdownParserHandlesStreamingCodeFencesTablesListsAndLinkSafety() {
         // 1. Streaming unclosed fence across chunks
         let partial = "前导说明\n\n```swi"

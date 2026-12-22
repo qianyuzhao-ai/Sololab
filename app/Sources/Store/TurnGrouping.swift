@@ -177,124 +177,127 @@ struct ConversationTurn: Equatable, Identifiable, Sendable {
 }
 
 enum TurnGrouping {
-    static func build(blocks: [Block], isSessionRunning: Bool) -> [ConversationTurn] {
-        guard !blocks.isEmpty else { return [] }
+    struct RawTurn: Equatable, Identifiable {
+        let id: Int
+        let prompt: TurnPrompt?
+        var responseBlocks: [Block] = []
+    }
 
-        struct RawTurn {
-            var prompt: TurnPrompt?
-            var responseBlocks: [Block] = []
-        }
-
+    static func split(_ blocks: [Block]) -> [RawTurn] {
         var rawTurns: [RawTurn] = []
         for block in blocks {
             if case let .prompt(text, files, localPaths) = block {
                 let prompt = TurnPrompt(text: text, files: files, localPaths: localPaths)
-                rawTurns.append(RawTurn(prompt: prompt))
+                rawTurns.append(RawTurn(id: rawTurns.count, prompt: prompt))
             } else {
                 if rawTurns.isEmpty {
-                    rawTurns.append(RawTurn(prompt: nil))
+                    rawTurns.append(RawTurn(id: rawTurns.count, prompt: nil))
                 }
                 rawTurns[rawTurns.count - 1].responseBlocks.append(block)
             }
         }
 
-        return rawTurns.enumerated().map { turnIdx, raw in
-            let turnID = "turn-\(turnIdx)"
-            let isLastTurn = turnIdx == rawTurns.count - 1
-            let turnRunning = isLastTurn && isSessionRunning
+        return rawTurns
+    }
 
-            var items: [TurnRenderItem] = []
-            var pendingSteps: [ProcessStep] = []
-            var groupCounter = 0
+    static func build(blocks: [Block], isSessionRunning: Bool) -> [ConversationTurn] {
+        let turns = split(blocks)
+        return turns.map { render($0, running: isSessionRunning && $0.id == turns.count - 1) }
+    }
 
-            func flushProcessGroup(followedByProseOrEnd: Bool) {
-                guard !pendingSteps.isEmpty else { return }
-                let groupID = "\(turnID)-proc-\(groupCounter)"
-                groupCounter += 1
-                let isLive = turnRunning && !followedByProseOrEnd
-                items.append(.processGroup(ProcessGroup(
-                    id: groupID,
-                    steps: pendingSteps,
-                    isLiveFrontier: isLive
-                )))
-                pendingSteps.removeAll(keepingCapacity: true)
-            }
+    static func render(_ raw: RawTurn, running turnRunning: Bool) -> ConversationTurn {
+        let turnID = "turn-\(raw.id)"
+        var items: [TurnRenderItem] = []
+        var pendingSteps: [ProcessStep] = []
+        var groupCounter = 0
 
-            for (bIdx, block) in raw.responseBlocks.enumerated() {
-                let itemID = "\(turnID)-b-\(bIdx)"
-                let isTrailingBlock = bIdx == raw.responseBlocks.count - 1
-                switch block {
-                case .prompt:
-                    break
-                case let .thought(text):
-                    pendingSteps.append(.thought(id: itemID, text: text))
-                case let .tool(tool):
-                    pendingSteps.append(.tool(id: tool.id.isEmpty ? itemID : "\(turnID)-tool-\(tool.id)-\(bIdx)", item: tool))
-                case let .decisionRecord(receipt):
-                    pendingSteps.append(.decisionRecord(id: itemID, receipt: receipt))
-                case let .pendingDecision(decision):
-                    // Keep preceding process steps live while waiting for user approval.
-                    flushProcessGroup(followedByProseOrEnd: false)
-                    items.append(.pendingDecision(id: "\(turnID)-dec-\(decision.token)", decision: decision))
-                case let .plan(snapshot):
-                    // Plans remain visible outside the collapsed process summary.
-                    let hasLaterProse = raw.responseBlocks[(bIdx + 1)...].contains {
-                        if case .prose = $0 { return true }
-                        if case .code = $0 { return true }
-                        return false
-                    }
-                    flushProcessGroup(followedByProseOrEnd: hasLaterProse || !turnRunning)
-                    let planKey = snapshot.planId.map { "\(turnID)-plan-\($0)" } ?? itemID
-                    items.append(.plan(id: planKey, snapshot: snapshot))
-                case let .questionSummary(summary):
-                    // Interactive Q&A summaries remain visible outside the collapsed process summary.
-                    let hasLaterProse = raw.responseBlocks[(bIdx + 1)...].contains {
-                        if case .prose = $0 { return true }
-                        if case .code = $0 { return true }
-                        return false
-                    }
-                    flushProcessGroup(followedByProseOrEnd: hasLaterProse || !turnRunning)
-                    let qaKey = summary.id.isEmpty ? itemID : "\(turnID)-qa-\(summary.id)-\(bIdx)"
-                    items.append(.questionSummary(id: qaKey, summary: summary))
-                case let .media(payload):
-                    flushProcessGroup(followedByProseOrEnd: true)
-                    items.append(.media(id: itemID, payload: payload))
-                case let .prose(text):
-                    flushProcessGroup(followedByProseOrEnd: true)
-                    items.append(.prose(id: itemID, text: text, isStreaming: turnRunning && isTrailingBlock))
-                case let .code(lang, source):
-                    flushProcessGroup(followedByProseOrEnd: true)
-                    items.append(.code(id: itemID, language: lang, source: source))
-                case let .note(text):
-                    flushProcessGroup(followedByProseOrEnd: !turnRunning)
-                    items.append(.note(id: itemID, text: text))
-                }
-            }
-
-            flushProcessGroup(followedByProseOrEnd: !turnRunning)
-
-            var replySegments: [String] = []
-            for block in raw.responseBlocks {
-                switch block {
-                case let .prose(text) where !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
-                    replySegments.append(text)
-                case let .code(lang, src) where !src.isEmpty:
-                    replySegments.append("```\(lang)\n\(src)\n```")
-                default:
-                    break
-                }
-            }
-            let copyable = replySegments.isEmpty ? nil : replySegments.joined(separator: "\n\n")
-            let waitingFirst = turnRunning && raw.responseBlocks.isEmpty && raw.prompt != nil
-
-            return ConversationTurn(
-                id: turnID,
-                prompt: raw.prompt,
-                items: items,
-                isRunning: turnRunning,
-                isWaitingFirstOutput: waitingFirst,
-                copyableReply: copyable
-            )
+        func flushProcessGroup(followedByProseOrEnd: Bool) {
+            guard !pendingSteps.isEmpty else { return }
+            let groupID = "\(turnID)-proc-\(groupCounter)"
+            groupCounter += 1
+            let isLive = turnRunning && !followedByProseOrEnd
+            items.append(.processGroup(ProcessGroup(
+                id: groupID,
+                steps: pendingSteps,
+                isLiveFrontier: isLive
+            )))
+            pendingSteps.removeAll(keepingCapacity: true)
         }
+
+        for (bIdx, block) in raw.responseBlocks.enumerated() {
+            let itemID = "\(turnID)-b-\(bIdx)"
+            let isTrailingBlock = bIdx == raw.responseBlocks.count - 1
+            switch block {
+            case .prompt:
+                break
+            case let .thought(text):
+                pendingSteps.append(.thought(id: itemID, text: text))
+            case let .tool(tool):
+                pendingSteps.append(.tool(id: tool.id.isEmpty ? itemID : "\(turnID)-tool-\(tool.id)-\(bIdx)", item: tool))
+            case let .decisionRecord(receipt):
+                pendingSteps.append(.decisionRecord(id: itemID, receipt: receipt))
+            case let .pendingDecision(decision):
+                // Keep preceding process steps live while waiting for user approval.
+                flushProcessGroup(followedByProseOrEnd: false)
+                items.append(.pendingDecision(id: "\(turnID)-dec-\(decision.token)", decision: decision))
+            case let .plan(snapshot):
+                // Plans remain visible outside the collapsed process summary.
+                let hasLaterProse = raw.responseBlocks[(bIdx + 1)...].contains {
+                    if case .prose = $0 { return true }
+                    if case .code = $0 { return true }
+                    return false
+                }
+                flushProcessGroup(followedByProseOrEnd: hasLaterProse || !turnRunning)
+                let planKey = snapshot.planId.map { "\(turnID)-plan-\($0)" } ?? itemID
+                items.append(.plan(id: planKey, snapshot: snapshot))
+            case let .questionSummary(summary):
+                // Interactive Q&A summaries remain visible outside the collapsed process summary.
+                let hasLaterProse = raw.responseBlocks[(bIdx + 1)...].contains {
+                    if case .prose = $0 { return true }
+                    if case .code = $0 { return true }
+                    return false
+                }
+                flushProcessGroup(followedByProseOrEnd: hasLaterProse || !turnRunning)
+                let qaKey = summary.id.isEmpty ? itemID : "\(turnID)-qa-\(summary.id)-\(bIdx)"
+                items.append(.questionSummary(id: qaKey, summary: summary))
+            case let .media(payload):
+                flushProcessGroup(followedByProseOrEnd: true)
+                items.append(.media(id: itemID, payload: payload))
+            case let .prose(text):
+                flushProcessGroup(followedByProseOrEnd: true)
+                items.append(.prose(id: itemID, text: text, isStreaming: turnRunning && isTrailingBlock))
+            case let .code(lang, source):
+                flushProcessGroup(followedByProseOrEnd: true)
+                items.append(.code(id: itemID, language: lang, source: source))
+            case let .note(text):
+                flushProcessGroup(followedByProseOrEnd: !turnRunning)
+                items.append(.note(id: itemID, text: text))
+            }
+        }
+
+        flushProcessGroup(followedByProseOrEnd: !turnRunning)
+
+        var replySegments: [String] = []
+        for block in raw.responseBlocks {
+            switch block {
+            case let .prose(text) where !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
+                replySegments.append(text)
+            case let .code(lang, src) where !src.isEmpty:
+                replySegments.append("```\(lang)\n\(src)\n```")
+            default:
+                break
+            }
+        }
+        let copyable = replySegments.isEmpty ? nil : replySegments.joined(separator: "\n\n")
+        let waitingFirst = turnRunning && raw.responseBlocks.isEmpty && raw.prompt != nil
+
+        return ConversationTurn(
+            id: turnID,
+            prompt: raw.prompt,
+            items: items,
+            isRunning: turnRunning,
+            isWaitingFirstOutput: waitingFirst,
+            copyableReply: copyable
+        )
     }
 }

@@ -8,21 +8,36 @@ struct MarkdownStreamView: View {
         let blocks = MarkdownBlockParser.cachedBlocks(for: text, isStreaming: isStreaming)
         VStack(alignment: .leading, spacing: DS.Space.lg) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
-                blockView(block, isFirst: index == 0)
+                MarkdownBlockContent(block: block, isFirst: index == 0,
+                                     isLive: isStreaming && index == blocks.count - 1)
+                    .equatable()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+}
+
+private struct MarkdownBlockContent: View, Equatable {
+    let block: MarkdownBlock
+    let isFirst: Bool
+    let isLive: Bool
 
     @ViewBuilder
-    private func blockView(_ block: MarkdownBlock, isFirst: Bool) -> some View {
+    var body: some View {
         switch block {
         case let .heading(level, title):
             headingView(level: level, title: title)
                 .padding(.top, isFirst ? 0 : DS.Space.md)
 
         case let .paragraph(body):
-            Text(MarkdownInlineFormatter.attributed(body))
+            let formatted = MarkdownInlineFormatter.attributed(body)
+            Group {
+                if isLive {
+                    LiveParagraph(text: formatted)
+                } else {
+                    Text(formatted)
+                }
+            }
                 .font(DS.Typography.bodyReading)
                 .foregroundStyle(DS.Color.contentPrimary)
                 .lineSpacing(DS.Typography.bodyReadingLineSpacing)
@@ -171,4 +186,33 @@ struct MarkdownStreamView: View {
         case .trailing: .trailing
         }
     }
+}
+
+// Interpolate only the formatted tail. The ACP snapshot, Markdown parser and
+// completed paragraphs never participate in display-frame updates.
+private struct LiveParagraph: View {
+    let text: AttributedString
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var body: some View {
+        let count = text.characters.count
+        RevealedText(text: text, count: count, animatableData: Double(count))
+            .animation(reduced ? nil : DS.Motion.press, value: count)
+    }
+}
+
+struct RevealedText: View, Animatable {
+    let text: AttributedString
+    let count: Int
+    var animatableData: Double
+
+    // Bound the backlog after a burst. Slice by grapheme, preserving links and emoji.
+    var visibleText: AttributedString {
+        let pending = min(count, 48, max(0, count - Int(animatableData.rounded())))
+        guard pending > 0 else { return text }
+        let end = text.characters.index(text.endIndex, offsetBy: -pending)
+        return AttributedString(text[..<end])
+    }
+
+    var body: some View { Text(visibleText) }
 }

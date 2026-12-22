@@ -1,6 +1,6 @@
 import Foundation
 
-@MainActor protocol CoreEngineClient {
+@MainActor protocol CoreEngineClient: AnyObject, Sendable {
     func sync(_ chat: Conversation, checkAccess: Bool) async
     func send(_ chat: Conversation)
     func enqueue(_ chat: Conversation)

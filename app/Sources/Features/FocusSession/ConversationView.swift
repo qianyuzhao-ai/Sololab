@@ -39,7 +39,8 @@ struct ConversationView: View {
     }
 
     private var transcript: some View {
-        let turns = TurnGrouping.build(blocks: chat.blocks, isSessionRunning: chat.running)
+        let turns = TurnGrouping.split(chat.blocks)
+        let running = chat.running
 
         return ScrollViewReader { proxy in
             ScrollView {
@@ -48,12 +49,9 @@ struct ConversationView: View {
                         EmptySessionStageView(chat: chat, projectInfo: projectInfo)
                     }
                     ForEach(turns) { turn in
-                        ConversationTurnView(
-                            turn: turn,
-                            agent: chat.agent,
-                            workspaceName: chat.project,
-                            answer: { choice in engine.answer(choice, in: chat) }
-                        )
+                        TranscriptTurn(raw: turn, running: running && turn.id == turns.count - 1,
+                                       chat: chat, engine: engine)
+                            .equatable()
                     }
 
                     if chat.syncError == nil, projectInfo?.directoryMissing == true {
@@ -92,8 +90,8 @@ struct ConversationView: View {
                 isNearBottom = nearBottom
             }
             .onScrollPhaseChange { _, phase, context in
-                if phase == .interacting { follow = false }
-                if phase == .idle {
+                if phase == .tracking || phase == .interacting { follow = false }
+                if phase == .idle && !follow {
                     follow = Self.nearBottom(context.geometry)
                 }
             }
@@ -103,15 +101,23 @@ struct ConversationView: View {
                     proxy.scrollTo("bottom", anchor: .bottom)
                 }
             }
-            .onChange(of: chat.streamRevision) {
-                if autoFollowOutput && follow {
+            .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentSize.height }) { old, new in
+                // Most deltas stay on the same line. Follow only actual layout growth.
+                guard new > old, chat.running, autoFollowOutput, follow else { return }
+                withAnimation(reduceMotion ? nil : DS.Motion.press) {
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                }
+            }
+            .onChange(of: chat.running) { _, running in
+                // The final snapshot can add a footer or replace a partial Markdown block.
+                if !running && autoFollowOutput && follow {
                     proxy.scrollTo("bottom", anchor: .bottom)
                 }
             }
             .onChange(of: chat.blocks.count) { previous, count in
                 // History may arrive after the empty state has already been laid out.
-                let loadedHistory = previous == 0 && count > 0 && !chat.running
-                if follow && (loadedHistory || autoFollowOutput) {
+                let loadedHistory = previous == 0 && count > 0
+                if !chat.running && follow && (loadedHistory || autoFollowOutput) {
                     proxy.scrollTo("bottom", anchor: .bottom)
                 }
             }
@@ -195,5 +201,28 @@ struct ConversationView: View {
         .padding(.vertical, DS.Space.xl)
         .background(DS.Color.surfaceCanvas, in: shape)
         .overlay(shape.strokeBorder(DS.Color.borderElevated, lineWidth: 1))
+    }
+}
+
+// Resolve process groups and copyable Markdown only for turns that changed.
+// Observation still tracks changes to the chat's agent and project in body.
+private struct TranscriptTurn: View, Equatable {
+    let raw: TurnGrouping.RawTurn
+    let running: Bool
+    let chat: Conversation
+    let engine: any CoreEngineClient
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.chat === rhs.chat && lhs.engine === rhs.engine &&
+            lhs.running == rhs.running && lhs.raw == rhs.raw
+    }
+
+    var body: some View {
+        ConversationTurnView(
+            turn: TurnGrouping.render(raw, running: running),
+            agent: chat.agent,
+            workspaceName: chat.project,
+            answer: { engine.answer($0, in: chat) }
+        )
     }
 }
