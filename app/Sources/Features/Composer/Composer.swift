@@ -76,6 +76,9 @@ struct Composer: View {
                 AgentPicker(chat: chat, selectAgent: selectAgent)
                     .disabled(busy)
 
+                ModelEffortPicker(chat: chat)
+                    .disabled(busy)
+
                 Spacer(minLength: DS.Space.md)
 
                 ActionButton(
