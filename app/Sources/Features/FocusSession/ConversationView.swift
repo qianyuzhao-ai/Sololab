@@ -14,7 +14,10 @@ struct ConversationView: View {
                         ContentUnavailableView(
                             "新会话",
                             systemImage: "text.bubble",
-                            description: Text("在 \(chat.project) 中预览 \(chat.agent.rawValue) 的模拟回复")
+                            description: Text(
+                                chat.project.map { "在 \($0) 中与 \(chat.agent.rawValue) (\(chat.model)) 对话" }
+                                    ?? "在独立聊天中与 \(chat.agent.rawValue) (\(chat.model)) 对话"
+                            )
                         )
                         .padding(.top, DS.Space.xxxl)
                     }

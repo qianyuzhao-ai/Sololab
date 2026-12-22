@@ -5,7 +5,7 @@ import Foundation
         WorkbenchStore(
             chats: chats(),
             projects: projects(),
-            expandedProjects: ["Sololab-Swift"]
+            expandedProjects: ["Sololab-Swift", "Sololab-Rust"]
         )
     }
 
@@ -48,9 +48,21 @@ import Foundation
             ], project: "Sololab-Swift"),
             Conversation("macOS Native Multi-Agent Workbench", .agy, [
                 .prompt("整理侧边栏的交互细节。", []),
-                .activity("checklist", "执行计划 · 2 项", "完成", "✓ 检查项目文件夹卡片收折\n✓ 验证右键切换 macOS 八色主题与菜单"),
-                .prose("右键任意项目文件夹即可实时切换 macOS 系统主题色、置顶、重命名、在 Finder 中显示或归档。")
+                .activity("checklist", "执行计划 · 2 项", "完成", "✓ 文件夹主题色延伸至分组背景\n✓ 右上角新建无项目独立对话"),
+                .prose("分组卡片会自动染上该文件夹对应的柔和主题底色；点击空文件夹（如 `Labs`）会展开「暂无对话 · + 新聊天」引导。")
             ], project: "Sololab-Swift"),
+            Conversation("Mac Native Performance Evaluation", .agy, [
+                .prompt("评估多进程并发流式输出时的帧率稳定性。", []),
+                .prose("60/120fps 滚动锚点在连续输出下保持稳定。")
+            ], project: "Sololab-Rust"),
+            Conversation("窄屏时隐藏左侧导航", .codex, [
+                .prompt("支持拖拽调节侧边栏宽度与快捷键折叠。", []),
+                .prose("侧边栏现支持在 200pt–360pt 间自由拖拽调节宽度，双击分隔边恢复默认 240pt。")
+            ], project: "Sololab-Rust"),
+            Conversation("macOS 原生性能与动画表现", .codex, [
+                .prompt("校准临界阻尼弹簧参数。", []),
+                .prose("展开收起采用零回弹临界阻尼弹簧。")
+            ], project: "Sololab-Rust"),
             Conversation("Run Project And Open Browser", .agy, [
                 .prompt("启动本地站点预览。", []),
                 .prose("已在本地端口启动开发服务器。")
@@ -63,10 +75,10 @@ import Foundation
                 .prompt("整理 Agent OS 顶层空间定位。", []),
                 .prose("置顶文件夹和单独置顶的聊天会话都会常驻在顶部分隔线上方。")
             ], project: "Agent OS"),
-            Conversation("ACP JSON-RPC 传输层基准测试", .grok, [
-                .prompt("压测 Rust core 吞吐性能。", []),
-                .prose("流式分帧延迟稳定在亚毫秒级。")
-            ], project: "Sololab-Rust")
+            Conversation("临时速记：Swift 6 严格并发迁移备忘", .codex, [
+                .prompt("记录一下 isolated deinit 的用法。", []),
+                .prose("这是一条不归属任何项目文件夹的独立聊天记录；点击右上角新建聊天按钮会直接在此区域新增对话。")
+            ], project: nil)
         ]
     }
 }

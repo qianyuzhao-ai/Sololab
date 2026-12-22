@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct Workbench: View {
@@ -6,6 +7,8 @@ struct Workbench: View {
     let store: WorkbenchStore
     let engine: any CoreEngineClient
     @State private var sidebar = true
+    @State private var sidebarWidth: CGFloat = DS.Size.sidebarWidth
+    @State private var dragStartWidth: CGFloat?
     @State private var lab = false
     private var current: Conversation { store.current }
 
@@ -16,10 +19,16 @@ struct Workbench: View {
                     store: store,
                     theme: $theme,
                     onToggleSidebar: toggleSidebar,
+                    onOpenDesignLab: { lab = true },
                     onOpenSettings: { lab = true }
                 )
-                .frame(width: DS.Size.sidebarWidth)
+                .frame(width: sidebarWidth)
                 .transition(.move(edge: .leading).combined(with: .opacity))
+
+                SidebarResizeHandle(
+                    width: $sidebarWidth,
+                    dragStartWidth: $dragStartWidth
+                )
             }
 
             VStack(spacing: 0) {
@@ -27,25 +36,27 @@ struct Workbench: View {
                     if !sidebar {
                         HStack(spacing: DS.Space.xs) {
                             IconButton("sidebar.leading", label: "展开侧边栏  ⌃⌘S", action: toggleSidebar)
-                            IconButton("square.and.pencil", label: "新聊天  ⌘N") {
-                                store.newChat(current.agent)
+                            IconButton("square.and.pencil", label: "新聊天（无项目分组）  ⌘N") {
+                                store.newUngroupedChat()
                             }
                         }
                         .padding(.leading, DS.Size.trafficLightInset)
                     }
 
-                    HStack(spacing: DS.Space.sm) {
-                        Image(systemName: "folder")
-                            .font(DS.Typography.controlMedium)
-                            .foregroundStyle(DS.Color.contentSecondary)
-                        Text(current.project)
-                            .font(DS.Typography.controlMedium)
-                            .foregroundStyle(DS.Color.contentSecondary)
-                    }
+                    if let projectName = current.project {
+                        HStack(spacing: DS.Space.sm) {
+                            Image(systemName: "folder")
+                                .font(DS.Typography.controlMedium)
+                                .foregroundStyle(DS.Color.contentSecondary)
+                            Text(projectName)
+                                .font(DS.Typography.controlMedium)
+                                .foregroundStyle(DS.Color.contentSecondary)
+                        }
 
-                    Text("/")
-                        .font(DS.Typography.control)
-                        .foregroundStyle(DS.Color.contentTertiary)
+                        Text("/")
+                            .font(DS.Typography.control)
+                            .foregroundStyle(DS.Color.contentTertiary)
+                    }
 
                     Text(current.title)
                         .font(DS.Typography.controlSemibold)
@@ -60,9 +71,6 @@ struct Workbench: View {
                         showsName: true,
                         isRunning: current.running
                     )
-
-                    IconButton("flask", label: "Design Lab  ⇧⌘D") { lab = true }
-                        .keyboardShortcut("d", modifiers: [.command, .shift])
                 }
                 .padding(.horizontal, DS.Space.xl)
                 .frame(height: DS.Size.barTop)
@@ -91,8 +99,10 @@ struct Workbench: View {
             Group {
                 Button("") { toggleSidebar() }
                     .keyboardShortcut("s", modifiers: [.command, .control])
-                Button("") { store.newChat(current.agent) }
+                Button("") { store.newUngroupedChat() }
                     .keyboardShortcut("n")
+                Button("") { lab = true }
+                    .keyboardShortcut("d", modifiers: [.command, .shift])
             }
             .opacity(0)
             .accessibilityHidden(true)
@@ -105,5 +115,66 @@ struct Workbench: View {
         withAnimation(DS.Motion.resolved(DS.Motion.panel, reduceMotion: reduced)) {
             sidebar.toggle()
         }
+    }
+}
+
+private struct SidebarResizeHandle: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Binding var width: CGFloat
+    @Binding var dragStartWidth: CGFloat?
+    @State private var hovered = false
+
+    private var isActive: Bool {
+        hovered || dragStartWidth != nil
+    }
+
+    var body: some View {
+        ZStack {
+            ResizeCursorView()
+            Capsule()
+                .fill(isActive ? DS.Color.borderSubtle : Color.clear)
+                .frame(width: DS.Space.xxs)
+                .padding(.vertical, DS.Space.xxl)
+        }
+        .frame(width: DS.Size.resizeHandleWidth)
+        .frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
+        .gesture(
+            DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { value in
+                    let start = dragStartWidth ?? width
+                    if dragStartWidth == nil {
+                        dragStartWidth = start
+                    }
+                    let proposed = start + value.translation.width
+                    width = min(DS.Size.sidebarMaxWidth, max(DS.Size.sidebarMinWidth, proposed))
+                }
+                .onEnded { _ in
+                    dragStartWidth = nil
+                }
+        )
+        .onTapGesture(count: 2) {
+            withAnimation(DS.Motion.resolved(DS.Motion.panel, reduceMotion: reduceMotion)) {
+                width = DS.Size.sidebarWidth
+            }
+        }
+        .accessibilityLabel("拖拽调整侧边栏宽度")
+    }
+}
+
+private struct ResizeCursorView: NSViewRepresentable {
+    final class CursorNSView: NSView {
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: .resizeLeftRight)
+        }
+    }
+
+    func makeNSView(context: Context) -> CursorNSView {
+        CursorNSView()
+    }
+
+    func updateNSView(_ nsView: CursorNSView, context: Context) {
+        nsView.window?.invalidateCursorRects(for: nsView)
     }
 }

@@ -8,6 +8,7 @@ struct Sidebar: View {
     @Binding var theme: ColorScheme?
     var showsTrafficLightInset = true
     let onToggleSidebar: () -> Void
+    var onOpenDesignLab: (() -> Void)?
     var onOpenSettings: (() -> Void)?
 
     private var nextAppearanceIcon: String {
@@ -18,41 +19,66 @@ struct Sidebar: View {
         let pinnedFolders = store.pinnedProjects
         let pinnedTabs = store.pinnedChats
         let unpinnedFolders = store.unpinnedProjects
+        let ungroupedTabs = store.ungroupedChats
         let hasPinnedItems = !pinnedFolders.isEmpty || !pinnedTabs.isEmpty
 
         VStack(spacing: 0) {
             topChromeBar
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: DS.Space.xs) {
-                    if hasPinnedItems {
-                        ForEach(pinnedFolders) { folder in
-                            ProjectFolderGroup(project: folder, store: store)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: DS.Space.xs) {
+                        if hasPinnedItems {
+                            ForEach(pinnedFolders) { folder in
+                                ProjectFolderGroup(project: folder, store: store)
+                            }
+
+                            ForEach(pinnedTabs) { pinnedChat in
+                                SidebarChatTabRow(
+                                    chat: pinnedChat,
+                                    store: store,
+                                    standalone: true
+                                )
+                                .id(pinnedChat.id)
+                            }
+
+                            sectionDivider
+                                .padding(.vertical, DS.Space.xs)
                         }
 
-                        ForEach(pinnedTabs) { pinnedChat in
-                            SidebarChatTabRow(
-                                chat: pinnedChat,
-                                store: store,
-                                inRootPinnedZone: true
-                            )
+                        ForEach(unpinnedFolders) { project in
+                            ProjectFolderGroup(project: project, store: store)
                         }
 
-                        sectionDivider
-                            .padding(.vertical, DS.Space.xs)
-                    }
+                        if !ungroupedTabs.isEmpty {
+                            if !unpinnedFolders.isEmpty {
+                                sectionDivider
+                                    .padding(.vertical, DS.Space.xs)
+                            }
 
-                    ForEach(unpinnedFolders) { project in
-                        ProjectFolderGroup(project: project, store: store)
-                    }
+                            ForEach(ungroupedTabs) { chat in
+                                SidebarChatTabRow(
+                                    chat: chat,
+                                    store: store,
+                                    standalone: true
+                                )
+                                .id(chat.id)
+                            }
+                        }
 
-                    if pinnedFolders.isEmpty && unpinnedFolders.isEmpty {
-                        emptyWorkspaceHint
+                        if pinnedFolders.isEmpty && unpinnedFolders.isEmpty && ungroupedTabs.isEmpty {
+                            emptyWorkspaceHint
+                        }
+                    }
+                    .padding(.horizontal, DS.Space.md)
+                    .padding(.top, DS.Space.xs)
+                    .padding(.bottom, DS.Space.lg)
+                }
+                .onChange(of: store.chats.count) {
+                    withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                        proxy.scrollTo(store.current.id)
                     }
                 }
-                .padding(.horizontal, DS.Space.md)
-                .padding(.top, DS.Space.xs)
-                .padding(.bottom, DS.Space.lg)
             }
 
             sectionDivider
@@ -74,9 +100,9 @@ struct Sidebar: View {
 
             Spacer()
 
-            IconButton("square.and.pencil", label: "新聊天  ⌘N") {
+            IconButton("square.and.pencil", label: "新聊天（无项目分组）  ⌘N") {
                 withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
-                    store.newChat(store.current.agent)
+                    store.newUngroupedChat()
                 }
             }
         }
@@ -102,6 +128,10 @@ struct Sidebar: View {
                 theme = currentAppearance == .light ? .dark : .light
             }
 
+            if let onOpenDesignLab {
+                IconButton("flask", label: "规范总览  ⇧⌘D", action: onOpenDesignLab)
+            }
+
             Spacer()
 
             IconButton("folder.badge.plus", label: "新建项目") {
@@ -116,10 +146,10 @@ struct Sidebar: View {
 
     private var emptyWorkspaceHint: some View {
         VStack(alignment: .leading, spacing: DS.Space.sm) {
-            Text("尚未添加项目文件夹")
+            Text("暂无项目与对话")
                 .font(DS.Typography.controlMedium)
                 .foregroundStyle(DS.Color.contentPrimary)
-            Text("点击右下角新建项目图标打开本地代码目录。")
+            Text("点击右上角发起独立聊天，或点击右下角添加本地项目文件夹。")
                 .font(DS.Typography.caption)
                 .foregroundStyle(DS.Color.contentSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -134,6 +164,7 @@ private struct ProjectFolderGroup: View {
     let project: WorkspaceProject
     @Bindable var store: WorkbenchStore
     @State private var headerHovered = false
+    @State private var emptyRowHovered = false
 
     private var isExpanded: Bool {
         store.isProjectExpanded(project.name)
@@ -156,11 +187,8 @@ private struct ProjectFolderGroup: View {
     }
 
     private var containerBackground: Color {
-        if isExpanded {
-            return DS.Color.surfaceSunken
-        }
-        if isCurrentProject {
-            return DS.Color.surfaceSelected
+        if isExpanded || isCurrentProject {
+            return project.folderTint.backgroundWash
         }
         if headerHovered {
             return DS.Color.surfaceHover
@@ -175,14 +203,17 @@ private struct ProjectFolderGroup: View {
             if isExpanded {
                 if project.directoryMissing {
                     missingDirectoryBanner
-                }
-
-                ForEach(sessions) { chat in
-                    SidebarChatTabRow(
-                        chat: chat,
-                        store: store,
-                        inRootPinnedZone: false
-                    )
+                } else if sessions.isEmpty {
+                    emptyFolderRow
+                } else {
+                    ForEach(sessions) { chat in
+                        SidebarChatTabRow(
+                            chat: chat,
+                            store: store,
+                            standalone: false
+                        )
+                        .id(chat.id)
+                    }
                 }
             }
         }
@@ -221,7 +252,7 @@ private struct ProjectFolderGroup: View {
                             .help("\(waitingCount) 项等待审批")
                     }
 
-                    if !project.directoryMissing && (isExpanded || headerHovered || isCurrentProject) {
+                    if !project.directoryMissing && headerHovered {
                         IconButton("square.and.pencil", label: "在 \(project.name) 中新建聊天", size: .mini) {
                             withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
                                 store.newChat(in: project.name)
@@ -250,6 +281,36 @@ private struct ProjectFolderGroup: View {
         }
     }
 
+    private var emptyFolderRow: some View {
+        Button {
+            withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                store.newChat(in: project.name)
+            }
+        } label: {
+            HStack(spacing: DS.Space.sm) {
+                Text("暂无对话")
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Color.contentSecondary)
+                Spacer()
+                HStack(spacing: DS.Space.xxs) {
+                    Image(systemName: "plus")
+                    Text("新聊天")
+                }
+                .font(DS.Typography.captionMedium)
+                .foregroundStyle(emptyRowHovered ? DS.Color.contentPrimary : DS.Color.contentSecondary)
+            }
+            .padding(.horizontal, DS.Space.md)
+            .frame(height: DS.Size.controlMd)
+            .background(
+                emptyRowHovered ? DS.Color.surfaceHover : Color.clear,
+                in: .rect(cornerRadius: DS.Radius.sm, style: .continuous)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { emptyRowHovered = $0 }
+    }
+
     private var missingDirectoryBanner: some View {
         HStack(spacing: DS.Space.sm) {
             Text("目录已移动，历史只读")
@@ -271,7 +332,7 @@ private struct SidebarChatTabRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let chat: Conversation
     @Bindable var store: WorkbenchStore
-    let inRootPinnedZone: Bool
+    let standalone: Bool
     @State private var rowHovered = false
 
     private var isSelected: Bool {
@@ -282,13 +343,20 @@ private struct SidebarChatTabRow: View {
         store.renamingChatID == chat.id
     }
 
+    private var tooltipText: String {
+        if let project = chat.project {
+            return "\(chat.agent.rawValue) (\(chat.model)) · \(project) · \(chat.title)"
+        }
+        return "\(chat.agent.rawValue) (\(chat.model)) · 无项目分组 · \(chat.title)"
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             SidebarRow(
                 chat.title,
                 selected: isSelected,
                 density: .regular,
-                selectionAppearance: inRootPinnedZone ? .subtle : .elevatedCard,
+                selectionAppearance: .elevatedCard,
                 fadesOverflow: true,
                 isEditing: isRenaming,
                 editingText: $store.renamingChatDraft,
@@ -305,9 +373,9 @@ private struct SidebarChatTabRow: View {
                     trailingContent
                 }
             )
-            .help("\(chat.agent.rawValue) (\(chat.model)) · \(chat.project) · \(chat.title)")
+            .help(tooltipText)
         }
-        .padding(.horizontal, inRootPinnedZone ? DS.Space.xs : 0)
+        .padding(.horizontal, standalone ? DS.Space.xs : 0)
         .onSecondaryClick { screenPoint, window in
             let targetChat = chat
             let activeStore = store

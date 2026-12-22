@@ -1,15 +1,15 @@
 import SwiftUI
 
 struct KitchenSinkTogetherSection: View {
-    @State private var store = SidebarLabPreset.reference.makeStore()
+    @State private var store = Samples.store()
     @State private var previewEngine = PreviewMockEngine()
     @State private var theme: ColorScheme?
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.lg) {
             sectionHeader(
-                "7. Together · 核心目标界面联调（项目文件夹卡片式 Sidebar + 中央 Agent 对话流）",
-                subtitle: "直接组合真实 Sidebar 与 ConversationView，检验文件夹凹陷卡片、选中白胶囊与主画布的整体层次"
+                "7. Together · 核心工作台联调（着色文件夹分组 Sidebar + 中央 Agent 对话流）",
+                subtitle: "直接组合真实 Sidebar 与 ConversationView，检验文件夹主题染色背景、空文件夹提示、独立新聊天与主画布的整体层次"
             )
 
             HStack(spacing: 0) {
@@ -23,17 +23,19 @@ struct KitchenSinkTogetherSection: View {
 
                 VStack(spacing: 0) {
                     HStack(spacing: DS.Space.md) {
-                        HStack(spacing: DS.Space.sm) {
-                            Image(systemName: "folder")
-                                .font(DS.Typography.controlMedium)
-                                .foregroundStyle(DS.Color.contentSecondary)
-                            Text(store.current.project)
-                                .font(DS.Typography.controlMedium)
-                                .foregroundStyle(DS.Color.contentSecondary)
+                        if let projectName = store.current.project {
+                            HStack(spacing: DS.Space.sm) {
+                                Image(systemName: "folder")
+                                    .font(DS.Typography.controlMedium)
+                                    .foregroundStyle(DS.Color.contentSecondary)
+                                Text(projectName)
+                                    .font(DS.Typography.controlMedium)
+                                    .foregroundStyle(DS.Color.contentSecondary)
+                            }
+                            Text("/")
+                                .font(DS.Typography.control)
+                                .foregroundStyle(DS.Color.contentTertiary)
                         }
-                        Text("/")
-                            .font(DS.Typography.control)
-                            .foregroundStyle(DS.Color.contentTertiary)
                         Text(store.current.title)
                             .font(DS.Typography.controlSemibold)
                             .foregroundStyle(DS.Color.contentPrimary)

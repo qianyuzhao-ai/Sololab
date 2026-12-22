@@ -38,6 +38,14 @@ enum DS {
         static let folderPink = dynamic(light: { NSColor(srgbRed: 0.8706, green: 0.4196, blue: 0.5412, alpha: 1.0000) }, dark: { NSColor(srgbRed: 0.9294, green: 0.4941, blue: 0.6118, alpha: 1.0000) })
         static let folderRed = SwiftUI.Color(nsColor: NSColor.systemRed)
         static let folderOrange = SwiftUI.Color(nsColor: NSColor.systemOrange)
+        static let folderBgGray = SwiftUI.Color(nsColor: NSColor.tertiarySystemFill)
+        static let folderBgGreen = dynamic(light: { NSColor(srgbRed: 0.1176, green: 0.6196, blue: 0.3529, alpha: 0.1176) }, dark: { NSColor(srgbRed: 0.1647, green: 0.7804, blue: 0.4392, alpha: 0.1490) })
+        static let folderBgBlue = dynamic(light: { NSColor(srgbRed: 0.0392, green: 0.4784, blue: 1.0000, alpha: 0.1176) }, dark: { NSColor(srgbRed: 0.2000, green: 0.5843, blue: 1.0000, alpha: 0.1490) })
+        static let folderBgPurple = dynamic(light: { NSColor(srgbRed: 0.3686, green: 0.3608, blue: 0.9020, alpha: 0.1176) }, dark: { NSColor(srgbRed: 0.4902, green: 0.4784, blue: 1.0000, alpha: 0.1490) })
+        static let folderBgYellow = dynamic(light: { NSColor(srgbRed: 0.8510, green: 0.6078, blue: 0.0000, alpha: 0.1294) }, dark: { NSColor(srgbRed: 1.0000, green: 0.8392, blue: 0.0392, alpha: 0.1412) })
+        static let folderBgPink = dynamic(light: { NSColor(srgbRed: 0.8706, green: 0.3569, blue: 0.5098, alpha: 0.1176) }, dark: { NSColor(srgbRed: 1.0000, green: 0.3922, blue: 0.5098, alpha: 0.1490) })
+        static let folderBgRed = dynamic(light: { NSColor(srgbRed: 0.8784, green: 0.2431, blue: 0.2431, alpha: 0.1176) }, dark: { NSColor(srgbRed: 1.0000, green: 0.3098, blue: 0.3098, alpha: 0.1490) })
+        static let folderBgOrange = dynamic(light: { NSColor(srgbRed: 0.8784, green: 0.4275, blue: 0.2118, alpha: 0.1412) }, dark: { NSColor(srgbRed: 1.0000, green: 0.5490, blue: 0.2588, alpha: 0.1490) })
 
         static func agent(_ agent: Agent) -> SwiftUI.Color {
             switch agent {
@@ -138,6 +146,9 @@ enum DS {
         static let rowSidebar: CGFloat = 34
         static let barTop: CGFloat = 44
         static let sidebarWidth: CGFloat = 240
+        static let sidebarMinWidth: CGFloat = 200
+        static let sidebarMaxWidth: CGFloat = 360
+        static let resizeHandleWidth: CGFloat = 6
         static let readingMaxWidth: CGFloat = 720
         static let trafficLightInset: CGFloat = 76
         static let agentDot: CGFloat = 7

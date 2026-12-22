@@ -67,7 +67,7 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable {
 
 @Observable @MainActor final class Conversation: Identifiable {
     let id = UUID()
-    var project: String
+    var project: String?
     var title: String
     var agent: Agent
     var model: String
@@ -87,7 +87,7 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable {
         _ title: String,
         _ agent: Agent,
         _ blocks: [Block] = [],
-        project: String = "Sololab",
+        project: String? = "Sololab",
         model: String? = nil,
         origin: SessionOrigin = .active,
         isPinned: Bool = false

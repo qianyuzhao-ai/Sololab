@@ -37,6 +37,20 @@ primitives:
     cobalt.dark: "#4D8FF7"
     iris.light: "#5856D6"
     iris.dark: "#7D7AFF"
+    folderWash.greenLight: "#1E9E5A1E"
+    folderWash.greenDark: "#2AC77026"
+    folderWash.blueLight: "#0A7AFF1E"
+    folderWash.blueDark: "#3395FF26"
+    folderWash.purpleLight: "#5E5CE61E"
+    folderWash.purpleDark: "#7D7AFF26"
+    folderWash.yellowLight: "#D99B0021"
+    folderWash.yellowDark: "#FFD60A24"
+    folderWash.pinkLight: "#DE5B821E"
+    folderWash.pinkDark: "#FF648226"
+    folderWash.redLight: "#E03E3E1E"
+    folderWash.redDark: "#FF4F4F26"
+    folderWash.orangeLight: "#E06D3624"
+    folderWash.orangeDark: "#FF8C4226"
 roles:
   color:
     surface-shell:
@@ -120,6 +134,30 @@ roles:
     folder-orange:
       light: appkit.orange
       dark: appkit.orange
+    folder-bg-gray:
+      light: appkit.tertiaryFill
+      dark: appkit.tertiaryFill
+    folder-bg-green:
+      light: folderWash.greenLight
+      dark: folderWash.greenDark
+    folder-bg-blue:
+      light: folderWash.blueLight
+      dark: folderWash.blueDark
+    folder-bg-purple:
+      light: folderWash.purpleLight
+      dark: folderWash.purpleDark
+    folder-bg-yellow:
+      light: folderWash.yellowLight
+      dark: folderWash.yellowDark
+    folder-bg-pink:
+      light: folderWash.pinkLight
+      dark: folderWash.pinkDark
+    folder-bg-red:
+      light: folderWash.redLight
+      dark: folderWash.redDark
+    folder-bg-orange:
+      light: folderWash.orangeLight
+      dark: folderWash.orangeDark
   typography:
     type-title:
       size: 15
@@ -173,6 +211,9 @@ roles:
     row-sidebar: 34
     bar-top: 44
     sidebar-width: 240
+    sidebar-min-width: 200
+    sidebar-max-width: 360
+    resize-handle-width: 6
     reading-max-width: 720
     traffic-light-inset: 76
     agent-dot: 7
@@ -274,6 +315,8 @@ Native macOS design tokens built on AppKit dynamic semantic colors, SwiftUI mate
   - Use: `7pt` agent identity dots and `16pt` geometric CLI marks paired with visible agent names or VoiceOver labels.
 - **folder-gray** / **folder-green** / **folder-blue** / **folder-purple** / **folder-yellow** / **folder-pink** / **folder-red** / **folder-orange**: Native macOS system accent tints (`NSColor.system*`).
   - Use: User-selectable project folder icon tints and right-click folder color picker swatches.
+- **folder-bg-gray** .. **folder-bg-orange**: Soft translucent folder card background washes paired 1:1 with each folder tint.
+  - Use: Expanded (and collapsed active) project folder group container background so the folder's chosen accent subtly tints its card well while preserving full legibility and contrast for inner white selection pills.
 
 ## Typography Roles (`DS.Typography`)
 

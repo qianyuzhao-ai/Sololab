@@ -20,7 +20,7 @@ import Observation
         projects: [WorkspaceProject]? = nil,
         expandedProjects: Set<String>? = nil
     ) {
-        let initial = chats.first ?? Conversation("新聊天", .codex)
+        let initial = chats.first ?? Conversation("新聊天", .codex, project: nil)
         let resolvedChats = chats.isEmpty ? [initial] : chats
         self.chats = resolvedChats
         self.current = initial
@@ -29,14 +29,16 @@ import Observation
             self.workspaceProjects = projects
         } else {
             var seen = Set<String>()
-            let names = resolvedChats.map(\.project).filter { seen.insert($0).inserted }
+            let names = resolvedChats.compactMap(\.project).filter { seen.insert($0).inserted }
             self.workspaceProjects = names.map { WorkspaceProject(name: $0) }
         }
 
         if let expandedProjects {
             self.expandedProjects = expandedProjects
+        } else if let initialProject = initial.project {
+            self.expandedProjects = [initialProject]
         } else {
-            self.expandedProjects = [initial.project]
+            self.expandedProjects = []
         }
     }
 
@@ -46,8 +48,10 @@ import Observation
         for p in workspaceProjects where seen.insert(p.name).inserted {
             ordered.append(p.name)
         }
-        for chat in chats where seen.insert(chat.project).inserted {
-            ordered.append(chat.project)
+        for chat in chats {
+            if let proj = chat.project, seen.insert(proj).inserted {
+                ordered.append(proj)
+            }
         }
         return ordered
     }
@@ -70,7 +74,7 @@ import Observation
 
     var results: [Conversation] {
         chats.filter { chat in
-            query.isEmpty || [chat.title, chat.agent.rawValue, chat.model, chat.project].contains {
+            query.isEmpty || [chat.title, chat.agent.rawValue, chat.model, chat.project ?? ""].contains {
                 $0.localizedCaseInsensitiveContains(query)
             }
         }
@@ -78,6 +82,10 @@ import Observation
 
     var pinnedChats: [Conversation] {
         results.filter(\.isPinned)
+    }
+
+    var ungroupedChats: [Conversation] {
+        results.filter { $0.project == nil && !$0.isPinned }
     }
 
     func folderSessions(in project: String) -> [Conversation] {
@@ -200,7 +208,7 @@ import Observation
     func archiveAllChats(in project: String) {
         let remaining = chats.filter { $0.project != project }
         if remaining.isEmpty {
-            let fallback = Conversation("新聊天", current.agent, project: project)
+            let fallback = Conversation("新聊天", current.agent, project: nil)
             chats = [fallback]
             current = fallback
         } else {
@@ -216,14 +224,9 @@ import Observation
         expandedProjects.remove(name)
         let remainingChats = chats.filter { $0.project != name }
         if remainingChats.isEmpty {
-            let fallbackProject = workspaceProjects.first?.name ?? "Sololab"
-            if workspaceProjects.isEmpty {
-                workspaceProjects.append(WorkspaceProject(name: fallbackProject))
-            }
-            let fallbackChat = Conversation("新聊天", current.agent, project: fallbackProject)
+            let fallbackChat = Conversation("新聊天", current.agent, project: nil)
             chats = [fallbackChat]
             current = fallbackChat
-            expandedProjects.insert(fallbackProject)
         } else {
             chats = remainingChats
             if current.project == name {
@@ -245,7 +248,7 @@ import Observation
         workspaceProjects.append(
             WorkspaceProject(name: candidate, folderTint: tints[workspaceProjects.count % tints.count])
         )
-        newChat(in: candidate)
+        expandedProjects.insert(candidate)
     }
 
     func relocateProject(_ name: String) {
@@ -258,13 +261,28 @@ import Observation
         if current.blocks.isEmpty {
             current.agent = agent
             current.model = agent.defaultModel
+        } else if let project = current.project {
+            newChat(in: project, agent: agent)
         } else {
-            newChat(agent)
+            newUngroupedChat(agent: agent)
         }
     }
 
     func newChat(_ agent: Agent) {
-        newChat(in: current.project, agent: agent)
+        if let project = current.project {
+            newChat(in: project, agent: agent)
+        } else {
+            newUngroupedChat(agent: agent)
+        }
+    }
+
+    func newUngroupedChat(agent: Agent? = nil) {
+        let chosenAgent = agent ?? current.agent
+        let created = Conversation("新聊天", chosenAgent, project: nil)
+        current = created
+        let insertIndex = chats.firstIndex { $0.project == nil } ?? 0
+        chats.insert(created, at: insertIndex)
+        query = ""
     }
 
     func newChat(in project: String, agent: Agent? = nil) {

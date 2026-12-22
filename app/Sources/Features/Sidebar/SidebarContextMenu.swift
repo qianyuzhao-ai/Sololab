@@ -14,6 +14,19 @@ extension ProjectFolderTint {
         case .orange: DS.Color.folderOrange
         }
     }
+
+    var backgroundWash: Color {
+        switch self {
+        case .gray: DS.Color.folderBgGray
+        case .green: DS.Color.folderBgGreen
+        case .blue: DS.Color.folderBgBlue
+        case .purple: DS.Color.folderBgPurple
+        case .yellow: DS.Color.folderBgYellow
+        case .pink: DS.Color.folderBgPink
+        case .red: DS.Color.folderBgRed
+        case .orange: DS.Color.folderBgOrange
+        }
+    }
 }
 
 // MARK: - Folder Right-Click Menu Card
