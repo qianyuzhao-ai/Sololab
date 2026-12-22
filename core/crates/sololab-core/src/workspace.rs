@@ -31,6 +31,10 @@ pub struct WorkspaceLayout {
     pub folders: Vec<FolderRecord>,
     pub order: Vec<RowKey>,
     pub pinned: Vec<RowKey>,
+    // Missing in older snapshots. An empty list explicitly collapses every project.
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub expanded_projects: Option<Vec<String>>,
 }
 
 #[derive(uniffi::Error, thiserror::Error, Debug)]

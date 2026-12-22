@@ -151,6 +151,38 @@ import Testing
         #expect(fixture().sidebarItems.pinned.count == 1)
     }
 
+    @Test func projectDisclosureSurvivesRelaunchAndSearch() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("layout.db")
+        func reopen() -> WorkbenchStore { WorkbenchStore.openWorkspace(at: url, legacy: nil) }
+        let store = reopen()
+        store.newChat(in: "A")
+        store.current.draft = "draft"
+        store.persist(store.current)
+        store.addProject(root.appendingPathComponent("B"))
+        store.toggleProjectPin("B")
+        store.toggleProject("A")
+        store.query = "A"
+        #expect(store.isProjectExpanded("A"))
+        store.toggleProject("A")
+        store.query = ""
+        store.beginRenamingProject("B")
+        store.renamingProjectDraft = "Renamed"
+        store.commitRenamingProject()
+
+        let restored = reopen()
+        #expect(restored.current.project == "A")
+        #expect(!restored.isProjectExpanded("A"))
+        #expect(restored.expandedProjects == ["Renamed"])
+        restored.toggleProject("Renamed")
+        #expect(reopen().expandedProjects.isEmpty)
+        restored.newChat(in: "A")
+        #expect(reopen().expandedProjects == ["A"])
+        restored.removeProject("A")
+        #expect(reopen().expandedProjects.isEmpty)
+    }
+
     @Test func sidebarLayoutHandlesMissingAndRenamedRows() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

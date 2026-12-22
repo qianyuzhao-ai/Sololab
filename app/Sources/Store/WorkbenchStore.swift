@@ -33,7 +33,7 @@ import SololabCore
     var storageError: String?
     var onRemoveChat: ((UUID) -> Void)?
     private var sidebarOrder: [SidebarItem.ID] = []
-    var expandedProjects: Set<String>
+    private(set) var expandedProjects: Set<String>
 
     // Inline rename state for folders and chats
     var renamingProjectOriginalName: String?
@@ -265,6 +265,9 @@ import SololabCore
                 )
             }
             for chat in chats { chat.isPinned = pinned.contains(.chat(id: chat.id.uuidString)) }
+            if let saved = layout.expandedProjects {
+                expandedProjects = Set(saved).intersection(projects)
+            }
             // Ignore legacy manual chat positions, retaining the relative order of folders.
             var available = Set(allWorkspaceProjects.map { SidebarItem.ID.folder($0.name) })
             sidebarOrder = layout.order.compactMap(SidebarItem.ID.init).filter { available.remove($0) != nil }
@@ -282,7 +285,10 @@ import SololabCore
         let pinned = folders.filter(\.isPinned).map { RowKey.folder(name: $0.name) }
             + chats.filter(\.isPinned).map { RowKey.chat(id: $0.id.uuidString) }
         do {
-            try database.save(layout: WorkspaceLayout(folders: folders, order: sidebarOrder.map(\.key), pinned: pinned))
+            try database.save(layout: WorkspaceLayout(
+                folders: folders, order: sidebarOrder.map(\.key), pinned: pinned,
+                expandedProjects: expandedProjects.sorted()
+            ))
         } catch {
             storageError = "无法保存侧栏。\n\(error)"
         }
@@ -343,11 +349,13 @@ import SololabCore
     }
 
     func toggleProject(_ name: String) {
+        guard query.isEmpty else { return }
         if expandedProjects.contains(name) {
             expandedProjects.remove(name)
         } else {
             expandedProjects.insert(name)
         }
+        saveSidebarLayout()
     }
 
     func setProjectTint(_ name: String, tint: ProjectFolderTint) {
@@ -392,10 +400,10 @@ import SololabCore
             chat.project = trimmed
             persist(chat)
         }
-        saveSidebarLayout()
         if expandedProjects.remove(original) != nil {
             expandedProjects.insert(trimmed)
         }
+        saveSidebarLayout()
     }
 
     func cancelRenamingProject() {
@@ -473,8 +481,8 @@ import SololabCore
         for chat in chats where chat.project == name { forget(chat) }
         sidebarOrder.removeAll { $0 == .folder(name) }
         workspaceProjects.removeAll { $0.name == name }
-        saveSidebarLayout()
         expandedProjects.remove(name)
+        saveSidebarLayout()
         let remainingChats = chats.filter { $0.project != name }
         if remainingChats.isEmpty {
             let fallbackChat = Conversation("新聊天", current.agent, project: nil)
@@ -491,7 +499,7 @@ import SololabCore
     func addProject(_ directory: URL) {
         let url = directory.standardizedFileURL
         if let existing = workspaceProjects.first(where: { $0.path == url.path }) {
-            expandedProjects.insert(existing.name)
+            if expandedProjects.insert(existing.name).inserted { saveSidebarLayout() }
             return
         }
         let base = url.lastPathComponent
@@ -588,10 +596,9 @@ import SololabCore
 
     func newChat(in project: String, agent: Agent? = nil) {
         let chosenAgent = agent ?? preferredDefaultAgent?() ?? current.agent
-        expandedProjects.insert(project)
-        if !workspaceProjects.contains(where: { $0.name == project }) {
-            workspaceProjects.append(WorkspaceProject(name: project))
-        }
+        let isNewProject = !workspaceProjects.contains { $0.name == project }
+        if isNewProject { workspaceProjects.append(WorkspaceProject(name: project)) }
+        if expandedProjects.insert(project).inserted || isNewProject { saveSidebarLayout() }
         let created = Conversation("新聊天", chosenAgent, project: project)
         if let catalog = agentCatalogs[chosenAgent] {
             created.applyCatalogDefaults(
