@@ -33,14 +33,13 @@ private extension NSMenu {
 }
 
 struct AgentPicker: View {
-    @Environment(AppSettings.self) private var settings
     let chat: Conversation
     let selectAgent: (Agent) -> Void
     @State private var hovered = false
     @State private var anchorView: NSView?
     @Environment(\.isEnabled) private var isEnabled
 
-    private let orderedAgents: [Agent] = [.agy, .grok, .codex, .pi]
+    static let orderedAgents: [Agent] = [.agy, .codex, .grok, .pi]
 
     var body: some View {
         Button {
@@ -52,7 +51,7 @@ struct AgentPicker: View {
             .frame(width: DS.Size.controlSm, height: DS.Size.controlSm)
             .background(
                 hovered && isEnabled ? DS.Color.surfaceHover : Color.clear,
-                in: .rect(cornerRadius: DS.Radius.sm)
+                in: .rect(cornerRadius: DS.Radius.sm, style: .continuous)
             )
             .contentShape(Rectangle())
         }
@@ -65,37 +64,40 @@ struct AgentPicker: View {
         .accessibilityLabel("选择 CLI，当前为 \(chat.agent.rawValue)")
     }
 
-    private func presentMenu() {
-        guard isEnabled, let anchorView else { return }
+    static func buildMenu(
+        currentAgent: Agent,
+        orderedAgents: [Agent] = orderedAgents,
+        target: AgentMenuActionTarget
+    ) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
 
+        for agent in orderedAgents where agent.isACPIntegrated {
+            let item = NSMenuItem(
+                title: agent.rawValue,
+                action: #selector(AgentMenuActionTarget.selectItem(_:)),
+                keyEquivalent: ""
+            )
+            item.target = target
+            item.representedObject = agent
+            item.image = AgentLogo.menuImage(for: agent, size: DS.Size.iconLg)
+            item.preferredImageVisibility = .visible
+            item.state = agent == currentAgent ? .on : .off
+            item.isEnabled = true
+            menu.addItem(item)
+        }
+
+        return menu
+    }
+
+    private func presentMenu() {
+        guard isEnabled, let anchorView else { return }
         let target = AgentMenuActionTarget { agent in
             if agent != chat.agent {
                 selectAgent(agent)
             }
         }
-
-        menu.addItem(.sectionHeader(title: "切换 CLI"))
-        for agent in orderedAgents {
-            let isAvailable = agent.provider != nil
-            let item = NSMenuItem(
-                title: agent.menuTitle,
-                action: isAvailable ? #selector(AgentMenuActionTarget.selectItem(_:)) : nil,
-                keyEquivalent: ""
-            )
-            if !isAvailable {
-                item.annotate("暂未接入")
-            } else if agent == settings.defaultAgent {
-                item.annotate("默认")
-            }
-            item.target = target
-            item.representedObject = agent
-            item.image = AgentLogo.menuImage(for: agent, size: DS.Size.iconLg)
-            item.state = agent == chat.agent ? .on : .off
-            item.isEnabled = isAvailable
-            menu.addItem(item)
-        }
+        let menu = Self.buildMenu(currentAgent: chat.agent, target: target)
 
         // Keep action target alive for the duration of the modal menu tracking loop.
         withExtendedLifetime(target) {
@@ -105,7 +107,7 @@ struct AgentPicker: View {
 }
 
 @MainActor
-private final class AgentMenuActionTarget: NSObject {
+final class AgentMenuActionTarget: NSObject {
     private let onSelect: (Agent) -> Void
 
     init(onSelect: @escaping (Agent) -> Void) {
