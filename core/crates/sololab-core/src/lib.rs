@@ -93,6 +93,7 @@ pub struct TurnView {
     pub replay: Option<Vec<Output>>,
     pub running: bool,
     pub submitted: bool,
+    pub reply_completed_at: Option<f64>,
     pub model: Option<String>,
     pub model_id: Option<String>,
     pub thought_level: Option<String>,

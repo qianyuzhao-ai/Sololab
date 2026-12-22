@@ -43,6 +43,9 @@ pub struct ChatRecord {
     pub synced_at: Option<String>,
     #[serde(default)]
     pub source_title: Option<String>,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub last_reply_at: Option<f64>,
 }
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]

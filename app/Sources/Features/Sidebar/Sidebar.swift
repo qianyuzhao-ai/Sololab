@@ -69,14 +69,27 @@ struct Sidebar: View {
     }
 
     private func rows(_ items: [WorkbenchStore.SidebarItem]) -> some View {
-        VStack(alignment: .leading, spacing: DS.Space.xs) {
-            ForEach(items) { item in
-                switch item {
-                case .folder(let project):
-                    ProjectFolderGroup(project: project, store: store)
-                case .chat(let chat):
+        let folders = items.prefix(while: \.id.isFolder)
+        let chats = items.dropFirst(folders.count)
+        return VStack(alignment: .leading, spacing: DS.Space.xs) {
+            if !folders.isEmpty { projectRows(folders) }
+            if !folders.isEmpty && !chats.isEmpty {
+                sectionDivider.padding(.vertical, DS.Space.xs)
+            }
+            ForEach(chats) { item in
+                if case .chat(let chat) = item {
                     SidebarChatTabRow(chat: chat, store: store, standalone: true)
                         .id(chat.id)
+                }
+            }
+        }
+    }
+
+    private func projectRows(_ folders: ArraySlice<WorkbenchStore.SidebarItem>) -> some View {
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+            ForEach(folders) { item in
+                if case .folder(let project) = item {
+                    ProjectFolderGroup(project: project, store: store)
                 }
             }
             .reorderable()

@@ -43,6 +43,18 @@ fn finish(state: &Shared, message: Option<String>) {
         v.decision = None;
         if let Some(text) = message {
             v.blocks.push(Output::Note { text });
+        } else if v.submitted
+            && v.blocks.iter().any(|block| match block {
+                Output::Text { text } => !text.trim().is_empty(),
+                Output::Code { source, .. } => !source.trim().is_empty(),
+                _ => false,
+            })
+        {
+            // Only a successful ACP end_turn reaches finish without a message.
+            v.reply_completed_at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .map(|elapsed| elapsed.as_secs_f64());
         }
     });
 }

@@ -87,6 +87,7 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable, Codable {
     var blocks: [Block]
     var draft = ""
     var files: [String] = []
+    var lastReplyAt: TimeInterval?
     var running = false
     var native: NativeSession?
     var pendingInput: (text: String, files: [String])?

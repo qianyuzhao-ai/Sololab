@@ -31,7 +31,7 @@ import Testing
         #expect(store.chats.count == 1 && chat.agent == .agy)
     }
 
-    @Test func sidebarMixesFoldersAndStandaloneChats() {
+    @Test func sidebarSeparatesProjectsFromStandaloneChats() {
         let note = Conversation("速记", .codex, project: nil)
         let store = WorkbenchStore(chats: [
             Conversation("一", .agy, project: "A"), note,
@@ -39,22 +39,22 @@ import Testing
             Conversation("三", .agy, project: "B")
         ], projects: ["Empty", "A", "B"].map { WorkspaceProject(name: $0) })
 
-        let initial: [WorkbenchStore.SidebarItem.ID] = [.folder("A"), .chat(note.id), .folder("B"), .folder("Empty")]
+        let initial: [WorkbenchStore.SidebarItem.ID] = [.folder("Empty"), .folder("A"), .folder("B"), .chat(note.id)]
         #expect(store.sidebarItems.regular.map(\.id) == initial)
         store.togglePin(note)
         store.toggleProjectPin("B")
-        #expect(store.sidebarItems.pinned.map(\.id) == [.chat(note.id), .folder("B")])
-        #expect(store.sidebarItems.regular.map(\.id) == [.folder("A"), .folder("Empty")])
+        #expect(store.sidebarItems.pinned.map(\.id) == [.folder("B"), .chat(note.id)])
+        #expect(store.sidebarItems.regular.map(\.id) == [.folder("Empty"), .folder("A")])
         store.togglePin(note)
         store.toggleProjectPin("B")
         #expect(store.sidebarItems.regular.map(\.id) == initial)
 
         store.newUngroupedChat()
         let created = store.current
-        #expect(store.sidebarItems.regular.first?.id == .chat(created.id))
+        #expect(store.sidebarItems.regular[3].id == .chat(created.id))
         store.newChat(in: "B")
         #expect(store.sidebarItems.regular.map(\.id) == [
-            .folder("B"), .chat(created.id), .folder("A"), .chat(note.id), .folder("Empty")
+            .folder("Empty"), .folder("A"), .folder("B"), .chat(created.id), .chat(note.id)
         ])
     }
 
@@ -66,8 +66,8 @@ import Testing
         ])
         let chat = WorkbenchStore.SidebarItem.ID.chat(note.id)
         store.moveSidebarItems([chat], before: .folder("A"))
-        #expect(store.sidebarItems.regular.map(\.id) == [chat, .folder("A"), .folder("Empty")])
-        store.moveSidebarItems([.folder("Empty")], before: chat)
+        #expect(store.sidebarItems.regular.map(\.id) == [.folder("A"), .folder("Empty"), chat])
+        store.moveSidebarItems([.folder("Empty")], before: .folder("A"))
         store.moveSidebarItems([chat], before: nil)
         #expect(store.sidebarItems.regular.map(\.id) == [.folder("Empty"), .folder("A"), chat])
         #expect(store.current === child && note.project == nil && store.isProjectExpanded("A"))
@@ -80,9 +80,40 @@ import Testing
         #expect(store.sidebarItems.regular.map(\.id) == [.folder("Empty"), .folder("B"), chat])
         store.newUngroupedChat()
         let newest = WorkbenchStore.SidebarItem.ID.chat(store.current.id)
-        #expect(store.sidebarItems.regular.map(\.id) == [newest, .folder("Empty"), .folder("B"), chat])
+        #expect(store.sidebarItems.regular.map(\.id) == [.folder("Empty"), .folder("B"), newest, chat])
         store.archiveChat(note)
-        #expect(store.sidebarItems.regular.map(\.id) == [newest, .folder("Empty"), .folder("B")])
+        #expect(store.sidebarItems.regular.map(\.id) == [.folder("Empty"), .folder("B"), newest])
+    }
+
+    @Test func replyOrderIsScopedAndSurvivesDraftEditsAndRelaunch() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("test.db")
+        let db = try WorkspaceDb(path: url.path, legacyProjects: nil, legacySidebar: nil)
+        let first = Conversation("first", .agy, project: nil)
+        let second = Conversation("second", .codex, project: nil)
+        let child = Conversation("child", .agy, project: "A")
+        let sibling = Conversation("sibling", .codex, project: "A")
+        let store = WorkbenchStore(chats: [first, second, child, sibling], database: db)
+        first.lastReplyAt = 1
+        second.lastReplyAt = 2
+        sibling.lastReplyAt = 3
+        for chat in [second, first, sibling, child] {
+            chat.draft = "draft"
+            store.persist(chat)
+        }
+        store.moveSidebarItems([.chat(first.id)], before: .chat(second.id))
+        let expected: [WorkbenchStore.SidebarItem.ID] = [.folder("A"), .chat(second.id), .chat(first.id)]
+        #expect(store.sidebarItems.regular.map(\.id) == expected)
+        #expect(store.folderSessions(in: "A").map(\.id) == [sibling.id, child.id])
+        store.togglePin(first)
+        store.togglePin(second)
+        #expect(store.sidebarItems.pinned.map(\.id) == [.chat(second.id), .chat(first.id)])
+        store.togglePin(first)
+        store.togglePin(second)
+        let restored = WorkbenchStore.openWorkspace(at: url, legacy: nil)
+        #expect(restored.sidebarItems.regular.map(\.id) == expected)
+        #expect(restored.folderSessions(in: "A").map(\.id) == [sibling.id, child.id])
     }
 
     private let noteID = UUID()
@@ -109,6 +140,7 @@ import Testing
         let note = try #require(store.chats.first { $0.project == nil })
         let child = try #require(store.chats.first { $0.project == "Sololab-Swift" })
         store.moveSidebarItems([.chat(note.id)], before: .folder("Sololab-Swift"))
+        store.moveSidebarItems([.folder("Labs")], before: .folder("Sololab-Swift"))
         store.togglePin(child)
         store.moveSidebarItems([.chat(child.id)], before: .folder("Agent OS"))
         let expected = store.sidebarItems
@@ -167,7 +199,7 @@ import Testing
             WorkspaceProject(name: "A"), WorkspaceProject(name: "B")
         ])
         let chat = WorkbenchStore.SidebarItem.ID.chat(note.id)
-        store.moveSidebarItems([.folder("B")], before: chat)
+        store.moveSidebarItems([.folder("B")], before: .folder("A"))
         store.togglePin(note)
         store.toggleProjectPin("A")
         store.moveSidebarItems([.folder("A")], before: chat)
@@ -188,7 +220,7 @@ import Testing
         // 1. Top-right new chat creates an ungrouped conversation (project == nil)
         store.newUngroupedChat(agent: .pi)
         #expect(store.current.project == nil)
-        #expect(store.sidebarItems.regular.first?.id == .chat(store.current.id))
+        #expect(store.sidebarItems.regular.last?.id == .chat(store.current.id))
 
         // 2. Switch folder color across macOS system tints
         store.setProjectTint("Sololab-Swift", tint: .orange)

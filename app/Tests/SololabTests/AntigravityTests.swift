@@ -64,6 +64,7 @@ import Testing
         try await waitUntil { chat.waiting || !chat.running }
         try #require(chat.waiting && chat.running)
         #expect(chat.model == "example-model")
+        #expect(chat.lastReplyAt == nil)
         engine.answer("unknown", in: chat)
         #expect(chat.waiting)
         engine.answer("Once", in: chat)
@@ -71,11 +72,14 @@ import Testing
         try await waitUntil { !chat.running }
         #expect(chat.blocks == [.prompt("read", ["context.txt"]), .activity("wrench", "Read", "completed", ""),
                                 .note("Read · Once"), .prose("你好")])
+        let completedAt = try #require(chat.lastReplyAt)
         chat.draft = "next"
         engine.send(chat)
         try await waitUntil { chat.blocks.last == .prose("partial") }
+        #expect(chat.lastReplyAt == completedAt)
         engine.stop(chat)
         try await waitUntil { !chat.running }
+        #expect(chat.lastReplyAt == completedAt)
         #expect(chat.blocks.last == .note("已停止"))
         let log = try String(contentsOf: root.appendingPathComponent("frames"), encoding: .utf8)
         let frames = try log.split(separator: "\n").map {

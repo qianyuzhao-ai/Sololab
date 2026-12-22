@@ -114,7 +114,7 @@ import SololabCore
                 draft: chat.draft.isEmpty ? pending?.text ?? "" : chat.draft,
                 files: chat.files.isEmpty ? pending?.files ?? [] : chat.files,
                 blocks: transcript.compactMap(\.stored), interrupted: chat.running && pending == nil,
-                syncedAt: chat.syncedAt, sourceTitle: chat.sourceTitle
+                syncedAt: chat.syncedAt, sourceTitle: chat.sourceTitle, lastReplyAt: chat.lastReplyAt
             ))
         } catch { storageError = "无法保存聊天记录。\(error)" }
     }
@@ -127,6 +127,7 @@ import SololabCore
             project: record.project, model: record.model,
             origin: record.interrupted ? .interrupted : (metadataOnly ? .cliHistory : .active), id: id)
         chat.native = record.native
+        chat.lastReplyAt = record.lastReplyAt
         chat.syncedAt = record.syncedAt
         chat.sourceTitle = record.sourceTitle
         chat.draft = record.draft
@@ -217,6 +218,11 @@ import SololabCore
             case folder(String)
             case chat(UUID)
 
+            var isFolder: Bool {
+                if case .folder = self { return true }
+                return false
+            }
+
             var key: RowKey {
                 switch self {
                 case .folder(let name): .folder(name: name)
@@ -259,8 +265,8 @@ import SololabCore
                 )
             }
             for chat in chats { chat.isPinned = pinned.contains(.chat(id: chat.id.uuidString)) }
-            let items = sidebarItems
-            var available = Set((items.pinned + items.regular).map(\.id))
+            // Ignore legacy manual chat positions, retaining the relative order of folders.
+            var available = Set(allWorkspaceProjects.map { SidebarItem.ID.folder($0.name) })
             sidebarOrder = layout.order.compactMap(SidebarItem.ID.init).filter { available.remove($0) != nil }
         } catch {
             database = nil
@@ -283,48 +289,38 @@ import SololabCore
     }
 
     var sidebarItems: (pinned: [SidebarItem], regular: [SidebarItem]) {
-        let folders = allWorkspaceProjects
-        var remaining = Dictionary(uniqueKeysWithValues: folders.map { ($0.name, $0) })
-        var pinned: [SidebarItem] = []
-        var regular: [SidebarItem] = []
-
-        func appendFolder(_ name: String) {
-            guard let folder = remaining.removeValue(forKey: name) else { return }
-            if folder.isPinned {
-                pinned.append(.folder(folder))
-            } else {
-                regular.append(.folder(folder))
-            }
+        let matches = results
+        let matchingProjects = Set(matches.filter { !$0.isPinned }.compactMap(\.project))
+        let ranks = Dictionary(uniqueKeysWithValues: sidebarOrder.enumerated().map { ($1, $0) })
+        let folders = allWorkspaceProjects.filter {
+            query.isEmpty || matchingProjects.contains($0.name) || $0.name.localizedCaseInsensitiveContains(query)
+        }.sorted {
+            ranks[.folder($0.name), default: .max] < ranks[.folder($1.name), default: .max]
         }
-
-        // A folder takes the position of its first conversation in the shared order.
-        for chat in results {
+        var pinned = folders.filter(\.isPinned).map(SidebarItem.folder)
+        var regular = folders.filter { !$0.isPinned }.map(SidebarItem.folder)
+        for chat in recentFirst(matches.filter { $0.isPinned || $0.project == nil }) {
             if chat.isPinned {
                 pinned.append(.chat(chat))
-            } else if let project = chat.project {
-                appendFolder(project)
             } else {
                 regular.append(.chat(chat))
             }
         }
-        for folder in folders where query.isEmpty || folder.name.localizedCaseInsensitiveContains(query) {
-            appendFolder(folder.name)
-        }
-        guard !sidebarOrder.isEmpty else { return (pinned, regular) }
-        let ranks = Dictionary(uniqueKeysWithValues: sidebarOrder.enumerated().map { ($1, $0) })
-        func ordered(_ items: [SidebarItem]) -> [SidebarItem] {
-            items.sorted { ranks[$0.id, default: -1] < ranks[$1.id, default: -1] }
-        }
-        return (ordered(pinned), ordered(regular))
+        return (pinned, regular)
+    }
+
+    private func recentFirst(_ conversations: [Conversation]) -> [Conversation] {
+        // Stable sorting preserves the original order for chats without a recorded reply.
+        conversations.sorted { ($0.lastReplyAt ?? 0) > ($1.lastReplyAt ?? 0) }
     }
 
     func moveSidebarItems(_ sources: [SidebarItem.ID], before target: SidebarItem.ID?) {
-        guard query.isEmpty else { return }
+        guard query.isEmpty, sources.allSatisfy(\.isFolder), target?.isFolder != false else { return }
         let items = sidebarItems
         let updated = reorderSidebar(
             order: sidebarOrder.map(\.key),
-            pinned: items.pinned.map(\.id.key),
-            regular: items.regular.map(\.id.key),
+            pinned: items.pinned.filter(\.id.isFolder).map(\.id.key),
+            regular: items.regular.filter(\.id.isFolder).map(\.id.key),
             sources: sources.map(\.key),
             before: target?.key
         ).compactMap(SidebarItem.ID.init)
@@ -334,7 +330,7 @@ import SololabCore
     }
 
     func folderSessions(in project: String) -> [Conversation] {
-        results.filter { $0.project == project && !$0.isPinned }
+        recentFirst(results.filter { $0.project == project && !$0.isPinned })
     }
 
     func allSessionsCount(in project: String) -> Int {
@@ -510,7 +506,6 @@ import SololabCore
         for chat in chats where chat.project == nil {
             guard let native = chat.native, canonicalPath(native.cwd) == path else { continue }
             chat.project = name
-            if !chat.isPinned { sidebarOrder.removeAll { $0 == .chat(chat.id) } }
             persist(chat)
         }
         if !sidebarOrder.isEmpty { sidebarOrder.append(.folder(name)) }

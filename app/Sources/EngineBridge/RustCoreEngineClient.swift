@@ -174,6 +174,7 @@ import SololabCore
                     }
                     chat.blocks.replaceSubrange(start..., with: blocks)
                     chat.running = view.running
+                    if let completedAt = view.replyCompletedAt { chat.lastReplyAt = completedAt }
                     if changed || !view.running || Date().timeIntervalSince(checkpoint) >= 1 {
                         store?.persist(chat)
                         checkpoint = Date()
