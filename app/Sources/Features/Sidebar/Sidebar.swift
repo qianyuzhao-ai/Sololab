@@ -12,6 +12,7 @@ import SwiftUI
 struct Sidebar: View {
     @Environment(\.colorScheme) private var currentAppearance
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var recentExpanded = true
     @Bindable var store: WorkbenchStore
     @Binding var theme: ColorScheme?
     var onOpenDesignLab: (() -> Void)?
@@ -35,12 +36,12 @@ struct Sidebar: View {
                             .padding(.bottom, DS.Space.xs)
                             .help(error)
                     }
-                    if !items.pinned.isEmpty { rows(items.pinned) }
-                    if !items.pinned.isEmpty && !items.regular.isEmpty {
+                    if !items.pinned.isEmpty { rows(items.pinned, pinned: true) }
+                    if !items.pinned.isEmpty && items.regular.first?.id.isFolder == true {
                         sectionDivider
                             .padding(.vertical, DS.Space.xs)
                     }
-                    if !items.regular.isEmpty { rows(items.regular) }
+                    if !items.regular.isEmpty { rows(items.regular, pinned: false) }
 
                     if items.pinned.isEmpty && items.regular.isEmpty {
                         if store.query.isEmpty {
@@ -57,7 +58,13 @@ struct Sidebar: View {
                 .padding(.bottom, DS.Space.lg)
             }
             .scrollEdgeEffectStyle(.soft, for: .all)
+            .onChange(of: store.query.isEmpty) { _, empty in
+                if !empty { recentExpanded = true }
+            }
             .onChange(of: store.current.id) {
+                if store.current.project == nil && !store.current.isPinned {
+                    recentExpanded = true
+                }
                 withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
                     proxy.scrollTo(store.current.id)
                 }
@@ -68,21 +75,43 @@ struct Sidebar: View {
         }
     }
 
-    private func rows(_ items: [WorkbenchStore.SidebarItem]) -> some View {
+    private func rows(_ items: [WorkbenchStore.SidebarItem], pinned: Bool) -> some View {
         let folders = items.prefix(while: \.id.isFolder)
         let chats = items.dropFirst(folders.count)
         return VStack(alignment: .leading, spacing: DS.Space.xs) {
             if !folders.isEmpty { projectRows(folders) }
-            if !folders.isEmpty && !chats.isEmpty {
-                sectionDivider.padding(.vertical, DS.Space.xs)
-            }
-            ForEach(chats) { item in
-                if case .chat(let chat) = item {
-                    SidebarChatTabRow(chat: chat, store: store, standalone: true)
-                        .id(chat.id)
+            if !chats.isEmpty {
+                if !pinned {
+                    recentHeader
+                } else if !folders.isEmpty {
+                    sectionDivider.padding(.vertical, DS.Space.xs)
+                }
+                if pinned || recentExpanded {
+                    ForEach(chats) { item in
+                        if case .chat(let chat) = item {
+                            SidebarChatTabRow(chat: chat, store: store, standalone: true)
+                                .id(chat.id)
+                        }
+                    }
                 }
             }
         }
+    }
+
+    private var recentHeader: some View {
+        SidebarRow("最近", density: .compact, action: {
+            withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                recentExpanded.toggle()
+            }
+        }, leading: {
+            Image(systemName: "chevron.right")
+                .font(DS.Typography.captionMedium)
+                .foregroundStyle(DS.Color.contentSecondary)
+                .frame(width: DS.Size.iconLg)
+                .rotationEffect(.degrees(recentExpanded ? 90 : 0))
+                .accessibilityHidden(true)
+        })
+        .accessibilityLabel(recentExpanded ? "折叠最近聊天" : "展开最近聊天")
     }
 
     private func projectRows(_ folders: ArraySlice<WorkbenchStore.SidebarItem>) -> some View {
