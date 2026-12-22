@@ -20,7 +20,7 @@ struct DesignLab: View {
                         .font(DS.Typography.title)
                         .tracking(DS.Typography.titleTracking)
                         .foregroundStyle(DS.Color.contentPrimary)
-                    Text("实时读取 DESIGN.md 生成角色与全部 6 个基础组件极限态")
+                    Text("实时读取 DESIGN.md 生成角色与全部 7 个基础组件极限态")
                         .font(DS.Typography.caption)
                         .foregroundStyle(DS.Color.contentSecondary)
                 }

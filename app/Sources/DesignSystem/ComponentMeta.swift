@@ -56,7 +56,8 @@ struct ComponentMeta: Sendable, Codable, Equatable {
         .agentBadge,
         .searchField,
         .contextPill,
-        .settingRow
+        .settingRow,
+        .sidebarRow
     ]
 }
 

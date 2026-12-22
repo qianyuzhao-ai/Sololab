@@ -49,14 +49,13 @@ struct ActionButton: View {
     }
 
     private var background: Color {
-        guard isEnabled else { return DS.Color.surfaceSunken }
         switch variant {
         case .primary:
-            return DS.Color.accent
+            return isEnabled ? DS.Color.accent : DS.Color.surfaceRaised
         case .destructive:
-            return DS.Color.statusDanger
+            return isEnabled ? DS.Color.statusDanger : DS.Color.surfaceRaised
         case .secondary:
-            return hovered ? DS.Color.surfaceSelected : DS.Color.surfaceSunken
+            return DS.Color.surfaceRaised
         }
     }
 
@@ -76,7 +75,13 @@ struct ActionButton: View {
             .frame(height: height)
             .background(background, in: .rect(cornerRadius: DS.Radius.sm, style: .continuous))
             .overlay {
-                if variant == .secondary {
+                if variant == .secondary && hovered && isEnabled {
+                    RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
+                        .fill(DS.Color.surfaceHover)
+                }
+            }
+            .overlay {
+                if variant == .secondary || !isEnabled {
                     RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
                         .strokeBorder(DS.Color.borderSubtle, lineWidth: 0.5)
                 }

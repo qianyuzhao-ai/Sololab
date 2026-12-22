@@ -18,6 +18,7 @@ primitives:
     appkit.orange: nsColor:systemOrange
     appkit.red: nsColor:systemRed
     neutral.white: "#FFFFFF"
+    neutral.shellDark: "#141416"
     neutral.raisedDark: "#282828"
     rim.light: "#00000012"
     rim.dark: "#FFFFFF1A"
@@ -33,7 +34,7 @@ roles:
   color:
     surface-shell:
       light: appkit.underPageBackground
-      dark: appkit.underPageBackground
+      dark: neutral.shellDark
     surface-canvas:
       light: appkit.textBackground
       dark: appkit.textBackground
@@ -197,7 +198,7 @@ Native macOS design tokens built on AppKit dynamic semantic colors, SwiftUI mate
 
 ## Color Roles (`DS.Color`)
 
-- **surface-shell**: Window under-page shell and translucent sidebar base (`NSColor.underPageBackgroundColor`).
+- **surface-shell**: Window under-page shell and translucent sidebar base (Light `NSColor.underPageBackgroundColor`, Dark calibrated `#141416` recessed behind `#1E1E1E` canvas).
   - Use: Root window shell behind the framed canvas and sidebar region.
 - **surface-canvas**: Primary conversation reading stage (`NSColor.textBackgroundColor`).
   - Use: Main focus conversation canvas and standalone inspector sheets.
@@ -260,5 +261,5 @@ Native macOS design tokens built on AppKit dynamic semantic colors, SwiftUI mate
 
 ## Components
 
-Reusable system components live exclusively in `app/Sources/DesignSystem/Components` (`IconButton`, `ActionButton`, `AgentBadge`, `SearchField`, `ContextPill`, `SettingRow`). Every component in this folder pairs `<Name>.swift` with `<Name>.meta.swift` conforming to `ComponentMeta`.
+Reusable system components live exclusively in `app/Sources/DesignSystem/Components` (`IconButton`, `ActionButton`, `AgentBadge`, `SearchField`, `ContextPill`, `SettingRow`, `SidebarRow`). Every component in this folder pairs `<Name>.swift` with `<Name>.meta.swift` conforming to `ComponentMeta`.
 

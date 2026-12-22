@@ -44,6 +44,7 @@ struct ConversationView: View {
                             proxy.scrollTo("bottom", anchor: .bottom)
                         }
                     }
+                    .dsShadow(DS.Shadow.floating)
                     .padding(DS.Space.sm)
                 }
             }

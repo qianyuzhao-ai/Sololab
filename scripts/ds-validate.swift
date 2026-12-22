@@ -786,6 +786,13 @@ func validateFile(
                     message: "SessionSearchField was replaced by \(meta.component). Use `\(meta.example)`."
                 ))
             }
+            if let meta = replacementMap["ChatRow"],
+               !regexMatches(#"\bChatRow\s*\("#, in: clean).isEmpty {
+                findings.append(Finding(
+                    file: normalized, line: lineNo, rule: "prefer-component", source: src,
+                    message: "ChatRow was replaced by \(meta.component). Use `\(meta.example)`."
+                ))
+            }
             if let meta = replacementMap["Capsule chip"],
                !regexMatches(#"in\s*:\s*Capsule\b"#, in: clean).isEmpty {
                 findings.append(Finding(

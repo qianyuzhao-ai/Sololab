@@ -10,7 +10,7 @@ extension ComponentMeta {
             WhenNotToUse(
                 when: "用于侧边栏文件或会话整行选中，或思考链与工具调用整行展开收起",
                 why: "ActionButton 是离散圆角控件，不能充当占满栏宽的列表行或内联折叠行。",
-                instead: "ChatRow"
+                instead: "SidebarRow"
             )
         ],
         limits: ComponentLimits(

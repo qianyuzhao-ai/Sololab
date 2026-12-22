@@ -8,7 +8,7 @@ struct KitchenSinkComponentsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.xl) {
-            sectionHeader("6. Components · 6 个可复用基础组件与真实状态矩阵", subtitle: "直接导入真实组件渲染：包含常规变体、禁用对比、最长字数上限（maxLabelChars）及并排对齐校验")
+            sectionHeader("6. Components · 7 个可复用基础组件与真实状态矩阵", subtitle: "直接导入真实组件渲染：包含常规变体、禁用对比、最长字数上限（maxLabelChars）及并排对齐校验")
 
             VStack(spacing: 0) {
                 HStack(alignment: .top, spacing: 0) {
@@ -105,6 +105,59 @@ struct KitchenSinkComponentsSection: View {
                             }
                             .disabled(!autoFollow)
                         }
+                    }
+                }
+
+                horizontalHairline
+
+                HStack(alignment: .top, spacing: 0) {
+                    componentCell("SidebarRow · 文件树紧凑行（中间截断 + Diff 角标）") {
+                        VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                            SidebarRow("Sources", systemImage: "folder", selected: false, density: .compact) {}
+                            SidebarRow(
+                                "DesignTokens.generated.swift",
+                                systemImage: "swift",
+                                selected: true,
+                                density: .compact,
+                                indentation: 1,
+                                badge: "+42 −8"
+                            ) {}
+                            SidebarRow(
+                                "ArchivedConversationHistory.swift",
+                                systemImage: "doc.text",
+                                selected: false,
+                                density: .compact,
+                                indentation: 1,
+                                badge: "只读"
+                            ) {}
+                            .disabled(true)
+                        }
+                        .frame(maxWidth: DS.Size.sidebarWidth)
+                    }
+
+                    verticalHairline
+
+                    componentCell("SidebarRow · 对话会话行（选中 / 待审批 / 运行中）") {
+                        VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                            SidebarRow(
+                                "优化流式消息渲染与局部重排",
+                                selected: true,
+                                action: {},
+                                leading: { AgentBadge(agent: .codex, isRunning: false) }
+                            )
+                            SidebarRow(
+                                "检查启动流程并运行单元测试",
+                                selected: false,
+                                action: {},
+                                leading: { AgentBadge(agent: .agy, isRunning: false) },
+                                trailing: {
+                                    Image(systemName: "hand.raised.fill")
+                                        .font(DS.Typography.caption)
+                                        .foregroundStyle(DS.Color.statusWarning)
+                                }
+                            )
+                        }
+                        .frame(maxWidth: DS.Size.sidebarWidth)
                     }
                 }
             }

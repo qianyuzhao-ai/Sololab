@@ -54,10 +54,31 @@ struct Sidebar<Controls: View>: View {
                             .padding(.bottom, DS.Space.xs)
 
                             ForEach(sessions) { chat in
-                                ChatRow(chat: chat, selected: store.current.id == chat.id) {
-                                    store.current = chat
-                                    searchFocus.wrappedValue = false
-                                }
+                                SidebarRow(
+                                    chat.title,
+                                    selected: store.current.id == chat.id,
+                                    action: {
+                                        store.current = chat
+                                        searchFocus.wrappedValue = false
+                                    },
+                                    leading: {
+                                        AgentBadge(agent: chat.agent, isRunning: chat.running)
+                                    },
+                                    trailing: {
+                                        HStack(spacing: DS.Space.xs) {
+                                            if chat.waiting {
+                                                Image(systemName: "hand.raised.fill")
+                                                    .font(DS.Typography.caption)
+                                                    .foregroundStyle(DS.Color.statusWarning)
+                                                    .help("等待审批")
+                                            }
+                                            if chat.running {
+                                                ProgressView().controlSize(.mini)
+                                            }
+                                        }
+                                    }
+                                )
+                                .help(chat.agent.rawValue)
                             }
                         }
                     }

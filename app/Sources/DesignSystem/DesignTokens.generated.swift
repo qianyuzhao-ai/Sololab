@@ -11,7 +11,7 @@ enum DS {
             })
         }
 
-        static let surfaceShell = SwiftUI.Color(nsColor: NSColor.underPageBackgroundColor)
+        static let surfaceShell = dynamic(light: { NSColor.underPageBackgroundColor }, dark: { NSColor(srgbRed: 0.0784, green: 0.0784, blue: 0.0863, alpha: 1.0000) })
         static let surfaceCanvas = SwiftUI.Color(nsColor: NSColor.textBackgroundColor)
         static let surfaceSunken = SwiftUI.Color(nsColor: NSColor.tertiarySystemFill)
         static let surfaceRaised = dynamic(light: { NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 1.0000) }, dark: { NSColor(srgbRed: 0.1569, green: 0.1569, blue: 0.1569, alpha: 1.0000) })

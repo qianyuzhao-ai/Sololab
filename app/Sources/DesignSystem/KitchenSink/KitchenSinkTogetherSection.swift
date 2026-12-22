@@ -51,14 +51,39 @@ struct KitchenSinkTogetherSection: View {
                         VStack(alignment: .leading, spacing: DS.Space.xxs) {
                             groupHeader("项目文件")
                             ForEach(projectFiles, id: \.name) { file in
-                                fileTreeRow(file.name, icon: file.icon, diff: file.changed)
+                                SidebarRow(
+                                    file.name,
+                                    systemImage: file.icon,
+                                    selected: selectedFile == file.name,
+                                    density: .compact,
+                                    badge: file.changed
+                                ) {
+                                    selectedFile = file.name
+                                }
                             }
 
                             groupHeader("对话会话")
                             ForEach(Array(previewChats.prefix(3).enumerated()), id: \.element.id) { idx, chat in
-                                ChatRow(chat: chat, selected: idx == activeChatIndex) {
-                                    activeChatIndex = idx
-                                }
+                                SidebarRow(
+                                    chat.title,
+                                    selected: idx == activeChatIndex,
+                                    action: { activeChatIndex = idx },
+                                    leading: {
+                                        AgentBadge(agent: chat.agent, isRunning: chat.running)
+                                    },
+                                    trailing: {
+                                        HStack(spacing: DS.Space.xs) {
+                                            if chat.waiting {
+                                                Image(systemName: "hand.raised.fill")
+                                                    .font(DS.Typography.caption)
+                                                    .foregroundStyle(DS.Color.statusWarning)
+                                            }
+                                            if chat.running {
+                                                ProgressView().controlSize(.mini)
+                                            }
+                                        }
+                                    }
+                                )
                             }
                         }
                         .padding(.horizontal, DS.Space.md)
@@ -117,38 +142,5 @@ struct KitchenSinkTogetherSection: View {
             .padding(.horizontal, DS.Space.md)
             .padding(.top, DS.Space.lg)
             .padding(.bottom, DS.Space.xs)
-    }
-
-    private func fileTreeRow(_ name: String, icon: String, diff: String?) -> some View {
-        let isSelected = selectedFile == name
-        return Button {
-            selectedFile = name
-        } label: {
-            HStack(spacing: DS.Space.md) {
-                Image(systemName: icon)
-                    .font(DS.Typography.caption)
-                    .foregroundStyle(DS.Color.contentSecondary)
-                    .frame(width: DS.Size.iconMd)
-                Text(name)
-                    .font(DS.Typography.control)
-                    .foregroundStyle(DS.Color.contentPrimary)
-                    .lineLimit(1)
-                Spacer()
-                if let diff {
-                    Text(diff)
-                        .font(DS.Typography.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(DS.Color.contentTertiary)
-                }
-            }
-            .padding(.horizontal, DS.Space.lg)
-            .frame(height: DS.Size.controlSm)
-            .background(
-                isSelected ? DS.Color.surfaceSelected : Color.clear,
-                in: .rect(cornerRadius: DS.Radius.sm, style: .continuous)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 }
