@@ -1,7 +1,13 @@
 import SwiftUI
 
 struct DesignLab: View {
+    private enum LabSection: Int, CaseIterable {
+        case sidebar = 0
+        case kitchenSink = 1
+    }
+
     @Environment(\.dismiss) private var dismiss
+    @State private var activeSection: LabSection = .sidebar
     @State private var appearanceMode = 0
 
     private var preferredScheme: ColorScheme? {
@@ -12,18 +18,35 @@ struct DesignLab: View {
         }
     }
 
+    private var themeBinding: Binding<ColorScheme?> {
+        Binding(
+            get: { preferredScheme },
+            set: { next in
+                switch next {
+                case .light: appearanceMode = 1
+                case .dark: appearanceMode = 2
+                case nil: appearanceMode = 0
+                @unknown default: appearanceMode = 0
+                }
+            }
+        )
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: DS.Space.md) {
-                VStack(alignment: .leading, spacing: DS.Space.xxs) {
-                    Text("Sololab Kitchen Sink · Design Lab")
-                        .font(DS.Typography.title)
-                        .tracking(DS.Typography.titleTracking)
-                        .foregroundStyle(DS.Color.contentPrimary)
-                    Text("实时读取 DESIGN.md 生成角色与全部 7 个基础组件极限态")
-                        .font(DS.Typography.caption)
-                        .foregroundStyle(DS.Color.contentSecondary)
+            HStack(spacing: DS.Space.lg) {
+                Text("Design Lab")
+                    .font(DS.Typography.title)
+                    .tracking(DS.Typography.titleTracking)
+                    .foregroundStyle(DS.Color.contentPrimary)
+
+                Picker("调试视图", selection: $activeSection) {
+                    Text("Sidebar 预览").tag(LabSection.sidebar)
+                    Text("规范总览").tag(LabSection.kitchenSink)
                 }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .fixedSize()
 
                 Spacer()
 
@@ -41,20 +64,25 @@ struct DesignLab: View {
                 }
                 .keyboardShortcut(.cancelAction)
             }
-            .padding(.horizontal, DS.Space.xxl)
-            .padding(.vertical, DS.Space.lg)
+            .padding(.horizontal, DS.Space.xl)
+            .padding(.vertical, DS.Space.md)
             .background(DS.Color.surfaceCanvas)
 
             Rectangle()
                 .fill(DS.Color.borderSubtle)
                 .frame(height: 0.5)
 
-            ScrollView {
-                KitchenSinkDocument()
+            switch activeSection {
+            case .sidebar:
+                SidebarLabView(theme: themeBinding)
+            case .kitchenSink:
+                ScrollView {
+                    KitchenSinkDocument()
+                }
             }
         }
         .background(DS.Color.surfaceCanvas)
-        .frame(minWidth: 960, idealWidth: 1120, maxWidth: .infinity, minHeight: 680, idealHeight: 820, maxHeight: .infinity)
+        .frame(minWidth: 1040, idealWidth: 1180, maxWidth: .infinity, minHeight: 720, idealHeight: 820, maxHeight: .infinity)
         .preferredColorScheme(preferredScheme)
     }
 }

@@ -121,6 +121,7 @@ roles:
       lineSpacing: 2
       tracking: 0
   radius:
+    radius-xs: 6
     radius-sm: 8
     radius-md: 12
     radius-lg: 14
@@ -249,7 +250,8 @@ Native macOS design tokens built on AppKit dynamic semantic colors, SwiftUI mate
 
 ## Shape, Spacing, Layout, Elevation & Motion
 
-- **radius-sm** (`8pt`): Use for icon buttons, sidebar rows, search field, and inner composer controls.
+- **radius-xs** (`6pt`): Use for concentric inner pills inside `radius-sm` tracks (`8pt` outer − `2pt` inset = `6pt`).
+- **radius-sm** (`8pt`): Use for icon buttons, sidebar rows, search field, segmented tracks, and inner composer controls.
 - **radius-md** (`12pt`): Use for prompt blocks, code blocks, and approval cards.
 - **radius-lg** (`14pt`): Use for the framed main conversation canvas.
 - **radius-xl** (`16pt`): Use for the floating composer (`16pt` outer − `8pt` padding = `8pt` concentric `radius-sm`).

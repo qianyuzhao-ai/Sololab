@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main struct SololabApp: App {
-    @State private var store = WorkbenchStore(chats: Samples.chats())
+    @State private var store = Samples.store()
     private let engine = PreviewMockEngine()
 
     var body: some Scene {

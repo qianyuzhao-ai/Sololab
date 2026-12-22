@@ -3,6 +3,7 @@ import SwiftUI
 struct KitchenSinkShapeSection: View {
     private var radii: [(name: String, job: String, value: CGFloat)] {
         [
+            ("radius-xs", "分段导航内胶囊 (8−2=6)", DS.Radius.xs),
             ("radius-sm", "按钮 / 侧栏行 / 搜索框", DS.Radius.sm),
             ("radius-md", "提问块 / 代码块 / 审批卡", DS.Radius.md),
             ("radius-lg", "内嵌主对话画布", DS.Radius.lg),

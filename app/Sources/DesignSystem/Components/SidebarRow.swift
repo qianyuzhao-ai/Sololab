@@ -10,6 +10,7 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
     let selected: Bool
     let density: Density
     let indentation: Int
+    let truncation: Text.TruncationMode
     let action: () -> Void
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let trailing: () -> Trailing
@@ -21,6 +22,7 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
         selected: Bool = false,
         density: Density = .regular,
         indentation: Int = 0,
+        truncation: Text.TruncationMode = .tail,
         action: @escaping () -> Void,
         @ViewBuilder leading: @escaping () -> Leading,
         @ViewBuilder trailing: @escaping () -> Trailing
@@ -29,6 +31,7 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
         self.selected = selected
         self.density = density
         self.indentation = max(0, indentation)
+        self.truncation = truncation
         self.action = action
         self.leading = leading
         self.trailing = trailing
@@ -39,6 +42,7 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
         selected: Bool = false,
         density: Density = .regular,
         indentation: Int = 0,
+        truncation: Text.TruncationMode = .tail,
         action: @escaping () -> Void,
         @ViewBuilder leading: @escaping () -> Leading
     ) where Trailing == EmptyView {
@@ -47,6 +51,7 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
             selected: selected,
             density: density,
             indentation: indentation,
+            truncation: truncation,
             action: action,
             leading: leading,
             trailing: { EmptyView() }
@@ -55,6 +60,18 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
 
     private var rowHeight: CGFloat {
         density == .compact ? DS.Size.controlSm : DS.Size.rowSidebar
+    }
+
+    private var horizontalPadding: CGFloat {
+        density == .compact ? DS.Space.md : DS.Space.lg
+    }
+
+    private var itemSpacing: CGFloat {
+        density == .compact ? DS.Space.sm : DS.Space.md
+    }
+
+    private var indentOffset: CGFloat {
+        CGFloat(min(indentation, 5)) * DS.Space.md
     }
 
     private var backgroundFill: Color {
@@ -66,23 +83,20 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: DS.Space.md) {
-                if indentation > 0 {
-                    Spacer()
-                        .frame(width: CGFloat(indentation) * DS.Space.lg)
-                }
+            HStack(spacing: itemSpacing) {
                 leading()
                     .fixedSize()
+                    .padding(.leading, indentOffset)
                 Text(title)
                     .font(DS.Typography.control)
                     .foregroundStyle(isEnabled ? DS.Color.contentPrimary : DS.Color.contentTertiary)
                     .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: DS.Space.xs)
+                    .truncationMode(truncation)
+                Spacer(minLength: DS.Space.xxs)
                 trailing()
                     .fixedSize()
             }
-            .padding(.horizontal, DS.Space.lg)
+            .padding(.horizontal, horizontalPadding)
             .frame(height: rowHeight)
             .background(backgroundFill, in: .rect(cornerRadius: DS.Radius.sm, style: .continuous))
             .contentShape(Rectangle())
@@ -107,6 +121,7 @@ extension SidebarRow where Leading == AnyView, Trailing == AnyView {
             selected: selected,
             density: density,
             indentation: indentation,
+            truncation: .middle,
             action: action,
             leading: {
                 AnyView(

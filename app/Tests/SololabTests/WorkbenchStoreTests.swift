@@ -27,4 +27,33 @@ import Testing
         store.selectAgent(.codex)
         #expect(store.chats.count == 1 && chat.agent == .agy)
     }
+
+    @Test func multiProjectFilesAndCollapseState() {
+        let project = WorkspaceProject(
+            name: "Alpha",
+            branch: "main",
+            directoryMissing: true,
+            files: [
+                .folder("Alpha/Sources", "Sources", children: [
+                    .file("Alpha/Sources/Sidebar.swift", "Sidebar.swift", gitBadge: "M"),
+                    .file("Alpha/Sources/Editor.swift", "Editor.swift")
+                ])
+            ]
+        )
+        let store = WorkbenchStore(chats: [Conversation("初始", .codex, project: "Alpha")], projects: [project])
+        #expect(store.expandedFolders.contains("Alpha/Sources"))
+
+        store.query = "sidebar"
+        let filtered = store.filteredFiles(in: store.allWorkspaceProjects[0])
+        #expect(filtered.count == 1 && filtered[0].children?.count == 1)
+
+        store.toggleProject("Alpha")
+        #expect(store.isProjectCollapsed("Alpha"))
+
+        store.newChat(in: "Alpha", agent: .pi)
+        #expect(!store.isProjectCollapsed("Alpha") && store.current.agent == .pi)
+
+        store.relocateProject("Alpha")
+        #expect(store.allWorkspaceProjects[0].directoryMissing == false)
+    }
 }
