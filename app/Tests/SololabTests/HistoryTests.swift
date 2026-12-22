@@ -40,6 +40,7 @@ import Testing
         let executable = root.appendingPathComponent("agy")
         let script = #"""
         #!/bin/sh
+        [ "$#" -eq 1 ] && [ "$1" = "acp" ] || exit 64
         cd "$(dirname "$0")"
         while IFS= read -r line; do
             echo "$line" >> requests

@@ -2,6 +2,15 @@
 
 首批只接 Google Antigravity（反重力）、Codex、Grok Build 和 Pi。Sololab 是 ACP 客户端，使用本地 stdio。CLI 的沙箱、组织策略、扩展和用户规则仍然生效。界面只展示 Agent 实际交给客户端的决策，不能保证每次执行前都会弹窗。
 
+## 连接规则
+
+**Sololab 与所有 CLI 之间唯一允许的通信协议是 ACP（Agent Client Protocol）。** 这条规则适用于所有版本、开发调试、自动化测试和正式发布。目标是减少绕过服务方规定的接入方式带来的账号风险。使用 ACP 不能保证账号不会被封禁，仍需遵守各服务的条款、授权范围和使用限额。
+
+- Rust 只启动已配置的原生 ACP 入口或经项目确认的 ACP 适配器，通过本地 stdio 发送 `initialize` 并按协商结果调用能力。可在本机查找可执行文件。版本和能力信息以 ACP 返回为准，缺失时显示未知。
+- 新建会话、消息与附件、流式输出、工具审批、取消、历史发现、回放、同步和续接均走 ACP。适配器的内部实现与 Sololab 隔离。禁止 Sololab 直接连接底层 App Server、模型 API 或私有服务，禁止用普通命令行收发消息、模拟终端或抓取屏幕。
+- 登录由用户在对应 CLI 支持的流程中完成。Sololab 不提取或复用 CLI 的令牌、Cookie 或密钥，不绕过权限确认。不得直接读写 CLI 自有历史文件、数据库或日志来同步会话。可离线读取 Sololab 自己保存的快照。
+- 无可用 ACP 入口、握手失败、认证失效或能力不足时，停止受影响的操作，给出原因并保留本地记录和草稿。禁止自动切换到其他协议或新建替代会话。
+
 ## 接入基线
 
 2026-12-21 在本机临时目录使用空 clientCapabilities 发送 ACP v1 `initialize`。下表四组均返回版本 1、`loadSession: true` 和图片能力。未创建会话，未发送模型请求。登录、审批效果、续接和历史回放仍需按[验收清单](acceptance-criteria.md)实测。版本用于复现，升级后重新协商。
@@ -21,7 +30,7 @@
 
 - 按 [ACP Session List](https://agentclientprotocol.com/protocol/v1/session-list) 协商列表能力。以项目绝对路径作为 cwd，按 nextCursor 分页。按 [Session Setup](https://agentclientprotocol.com/protocol/v1/session-setup) 使用原 sessionId 和 cwd 调用 session/load，接收回放。禁止用“最近一次会话”替代用户选中的 ID。
 - 对 Antigravity、Grok Build 验证原生入口与终端共享历史范围。对 Codex、Pi 额外核对适配器与底层 CLI 使用同一配置和历史目录，验证原生 ID 与 ACP ID 的对应关系。
-- 列表缺失或覆盖不全时，优先使用该 CLI 支持的历史查询或导出接口，必要时按版本实现只读本地解析。只访问对应配置的会话目录。无法可靠映射 ID 时仅预览。若四家中任何一家无法读取或续接正常保存的终端会话，记录为该家验收阻塞。
+- 列表缺失或覆盖不全时，只展示 ACP 可见的记录和已有本地快照，并标注能力限制。禁止调用额外的查询、导出命令或解析 CLI 存储。无法可靠映射 ID 时仅预览。若四家中任何一家无法读取或续接正常保存的终端会话，记录为该家验收阻塞。
 
 ## 四种权限路径
 

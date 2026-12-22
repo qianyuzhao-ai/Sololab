@@ -1,5 +1,7 @@
 # Sololab Rust 内核
 
+所有 CLI 连接只允许使用 ACP。新增适配器和调试工具必须遵循[连接规则](../docs/V1/acp-compatibility.md#连接规则)，不得实现非 ACP 回退。
+
 [macOS 应用](../app/README.md)直接链接本目录编译的静态库。Rust 是唯一 CLI 引擎。SwiftUI 负责原生显示、编辑与拖拽交互。
 
 | 入口 | 职责 |

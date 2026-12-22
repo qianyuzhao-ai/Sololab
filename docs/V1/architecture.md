@@ -2,6 +2,8 @@
 
 ## 1. 运行边界
 
+**CLI 连接只走 ACP。** 无论是原生入口还是适配器，Rust 都通过本地 stdio 协商 ACP。历史导入、同步和续接与实时聊天遵循同一[连接规则](acp-compatibility.md#连接规则)。Swift 不启动 CLI，Rust 不提供非 ACP 备用通道。
+
 **Rust 是唯一业务引擎。** 主应用、Xcode 调试和集成测试链接同一套 Rust 实现。SwiftUI 与 AppKit 负责原生窗口、表单、输入法、拖拽、选区和渲染。Rust 负责 CLI 探测、附件读取、ACP、会话、进程、权限、工具更新、取消、排序及持久化。缺少 Rust 产物时构建失败，应用不提供引擎切换开关。
 
 ```mermaid

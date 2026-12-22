@@ -26,8 +26,8 @@ import Testing
         let executable = root.appendingPathComponent("agy")
         let script = #"""
         #!/bin/sh
+        [ "$#" -eq 1 ] && [ "$1" = "acp" ] || exit 64
         set -eu
-        test "$1" = "acp"
         receive() { IFS= read -r line; printf '%s\n' "$line" >> frames; }
         receive
         echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"promptCapabilities":{"embeddedContext":true}}}}'
@@ -100,6 +100,7 @@ import Testing
         let executable = root.appendingPathComponent("agy")
         let script = """
         #!/bin/sh
+        [ "$#" -eq 1 ] && [ "$1" = "acp" ] || exit 64
         read -r hello
         touch handshake
         if read -r unexpected; then touch unexpected; fi

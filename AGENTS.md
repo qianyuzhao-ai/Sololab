@@ -11,6 +11,10 @@
    - After editing any `.swift` UI file, always run:
      `swift scripts/ds-validate.swift && swift build --package-path app`
 
+## CLI 接入约束
+
+Sololab 与任何 CLI 的连接只能通过 ACP（Agent Client Protocol）。新增功能、调试脚本和自动化测试都必须遵循[连接规则](docs/V1/acp-compatibility.md#连接规则)。禁止绕过 ACP 调用普通 CLI 命令、直接请求模型服务或读取 CLI 的私有历史与凭据。能力不足时明确报错，保留本地数据，禁止非 ACP 回退。
+
 ## 开发习惯
 
 1. 每次完成一个功能板块，需要commit相关的改动，commit 内容用中文写。如果遇到了冲突的文件，则暂停通知并询问用户下一步操作。
