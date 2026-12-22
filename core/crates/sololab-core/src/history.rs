@@ -411,6 +411,38 @@ impl Engine {
     }
 }
 
+// Codex replays resource_link blocks as text chunks following the prompt.
+// Match only links reconstructed from saved attachments in send order. Inline
+// images may be interleaved and do not contribute any text.
+fn prompt_matches(saved: &Output, replay: &str) -> bool {
+    let Output::Prompt {
+        text,
+        files,
+        local_paths,
+    } = saved
+    else {
+        return false;
+    };
+    let Some(mut suffix) = replay.strip_prefix(text.trim()) else {
+        return false;
+    };
+    if suffix.is_empty() {
+        return true;
+    }
+    for (name, path) in files.iter().zip(local_paths) {
+        let Ok(uri) = url::Url::from_file_path(path) else {
+            continue;
+        };
+        if let Some(rest) = suffix.strip_prefix(&format!("[@{name}]({uri})")) {
+            suffix = rest;
+            if suffix.is_empty() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 // Replay is a complete transcript. Preserve local-only details on matching turns
 // and append only new CLI turns. Never truncate the cache on an incomplete replay.
 // Local slash-command turns that CLIs execute transiently without persisting to
@@ -481,7 +513,7 @@ pub fn reconcile_history(
     let mut matched_old: Vec<Option<usize>> = vec![None; new.len()];
     let mut ni = 0;
     for (oi, old_turn) in old.iter().enumerate() {
-        if ni < new.len() && old_turn.text == new[ni].text {
+        if ni < new.len() && prompt_matches(&local[old_turn.start], new[ni].text) {
             matched_old[ni] = Some(oi);
             ni += 1;
         } else if old_turn.ephemeral_slash {
@@ -540,6 +572,37 @@ mod tests {
         let legacy = r#"{"Prompt":{"text":"hi","files":["/tmp/picture.png"]}}"#;
         let prompt: Output = serde_json::from_str(legacy).unwrap();
         assert!(matches!(prompt, Output::Prompt { local_paths, .. } if local_paths.is_empty()));
+    }
+
+    #[test]
+    fn codex_resource_links_match_only_saved_attachments() {
+        let saved = Output::Prompt {
+            text: "看录屏".into(),
+            files: vec!["image.png".into(), "录屏 1.mov".into(), "b.pdf".into()],
+            local_paths: vec![
+                "/tmp/image.png".into(),
+                "/tmp/录屏 1.mov".into(),
+                "/tmp/b.pdf".into(),
+            ],
+        };
+        let link = "[@录屏 1.mov](file:///tmp/%E5%BD%95%E5%B1%8F%201.mov)";
+        let replay = format!("看录屏{link}[@b.pdf](file:///tmp/b.pdf)");
+        let merged = reconcile_history(
+            vec![saved.clone(), reply("ok")],
+            vec![prompt(&replay), reply("ok"), prompt("next")],
+        )
+        .unwrap();
+        assert_eq!(merged, vec![saved.clone(), reply("ok"), prompt("next")]);
+        for changed in [
+            replay.replace("看录屏", "看"),
+            replay.replace("/tmp/", "/other/"),
+            replay.replace("@录屏", "@视频"),
+            format!("{replay} extra"),
+            format!("{replay}{link}"),
+        ] {
+            assert!(reconcile_history(vec![saved.clone()], vec![prompt(&changed)]).is_err());
+        }
+        assert!(reconcile_history(vec![prompt("看录屏")], vec![prompt(&replay)]).is_err());
     }
 
     #[test]
