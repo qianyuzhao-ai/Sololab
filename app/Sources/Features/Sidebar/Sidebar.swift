@@ -38,7 +38,10 @@ struct Sidebar: View {
                             .help(error)
                     }
                     if !items.pinned.isEmpty { rows(items.pinned, pinned: true) }
-                    if !items.regular.isEmpty { rows(items.regular, pinned: false, followsPinned: !items.pinned.isEmpty) }
+                    if !items.regular.isEmpty {
+                        rows(items.regular, pinned: false)
+                            .padding(.top, items.pinned.isEmpty ? 0 : DS.Space.lg)
+                    }
 
                     if items.pinned.isEmpty && items.regular.isEmpty {
                         if store.query.isEmpty {
@@ -72,7 +75,7 @@ struct Sidebar: View {
         }
     }
 
-    private func rows(_ items: [WorkbenchStore.SidebarItem], pinned: Bool, followsPinned: Bool = false) -> some View {
+    private func rows(_ items: [WorkbenchStore.SidebarItem], pinned: Bool) -> some View {
         let folders = items.prefix(while: \.id.isFolder)
         let chats = items.dropFirst(folders.count)
         return VStack(alignment: .leading, spacing: DS.Space.xs) {
@@ -80,7 +83,7 @@ struct Sidebar: View {
             if !chats.isEmpty {
                 if !pinned {
                     recentHeader
-                        .padding(.top, !folders.isEmpty || followsPinned ? DS.Space.lg : 0)
+                        .padding(.top, folders.isEmpty ? 0 : DS.Space.lg)
                 } else if !folders.isEmpty {
                     sectionDivider.padding(.vertical, DS.Space.xs)
                 }
