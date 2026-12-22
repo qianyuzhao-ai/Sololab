@@ -30,6 +30,17 @@ import SololabCore
     }
 
     func send(_ chat: Conversation) { clients[chat.agent]?.send(chat) }
+    func enqueue(_ chat: Conversation) { clients[chat.agent]?.enqueue(chat) }
+    func interject(_ chat: Conversation) { clients[chat.agent]?.interject(chat) }
+    func interjectQueued(_ promptID: UUID, in chat: Conversation) {
+        clients[chat.agent]?.interjectQueued(promptID, in: chat)
+    }
+    func sendQueuedNow(_ promptID: UUID, in chat: Conversation) {
+        clients[chat.agent]?.sendQueuedNow(promptID, in: chat)
+    }
+    func sendNextQueued(in chat: Conversation) {
+        clients[chat.agent]?.sendNextQueued(in: chat)
+    }
     func stop(_ chat: Conversation) { clients[chat.agent]?.stop(chat) }
     func answer(_ choice: String, in chat: Conversation) { clients[chat.agent]?.answer(choice, in: chat) }
     func sync(_ chat: Conversation, checkAccess: Bool = false) async {
@@ -84,6 +95,7 @@ import SololabCore
     private var synchronizing = false
     private var closed = false
     private var decisions: [UUID: UInt64] = [:]
+    private var stoppedByUser: Set<UUID> = []
 
     init(store: WorkbenchStore, agent: Agent, core: Engine) {
         self.store = store
@@ -94,24 +106,119 @@ import SololabCore
     func close(_ id: UUID) {
         observers.removeValue(forKey: id)?.cancel()
         decisions[id] = nil
+        stoppedByUser.remove(id)
         core.close(id: id.uuidString)
     }
 
     func send(_ chat: Conversation) {
+        guard !chat.syncing, !chat.isExternallyLocked, chat.agent == agent else { return }
+        if chat.running || chat.waiting {
+            enqueue(chat)
+            return
+        }
+        let rawDraft = chat.draft
+        let text = rawDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let files = chat.files
+        guard !text.isEmpty || !files.isEmpty else { return }
+        if submit(text: text, rawDraft: rawDraft, files: files, in: chat, clearsDraft: true) {
+            stoppedByUser.remove(chat.id)
+        }
+    }
+
+    func enqueue(_ chat: Conversation) {
+        guard !chat.syncing, !chat.isExternallyLocked, chat.agent == agent, chat.hasDraftInput else { return }
+        if !chat.running && !chat.waiting && chat.pendingInterjection == nil {
+            send(chat)
+            return
+        }
+        if chat.enqueueDraft() != nil {
+            chat.bumpRevision()
+            store?.persist(chat)
+        }
+    }
+
+    func interject(_ chat: Conversation) {
+        guard !chat.syncing, !chat.isExternallyLocked, chat.agent == agent, chat.hasDraftInput else { return }
+        if !chat.running && !chat.waiting {
+            send(chat)
+            return
+        }
         let text = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || !chat.files.isEmpty, !chat.running, !chat.syncing, !chat.isExternallyLocked,
-              !chat.waiting, chat.agent == agent else { return }
+        let files = chat.files
+        guard !text.isEmpty || !files.isEmpty else { return }
+        chat.draft = ""
+        chat.files = []
+        scheduleInterjection(QueuedPrompt(text: text, files: files), in: chat)
+    }
+
+    func interjectQueued(_ promptID: UUID, in chat: Conversation) {
+        guard !chat.syncing, !chat.isExternallyLocked, chat.agent == agent,
+              let index = chat.queuedPrompts.firstIndex(where: { $0.id == promptID }) else { return }
+        let item = chat.queuedPrompts.remove(at: index)
+        if !chat.running && !chat.waiting {
+            if !submit(text: item.text, rawDraft: item.text, files: item.files, in: chat, clearsDraft: false) {
+                chat.queuedPrompts.insert(item, at: 0)
+            }
+            return
+        }
+        scheduleInterjection(item, in: chat)
+    }
+
+    func sendQueuedNow(_ promptID: UUID, in chat: Conversation) {
+        if chat.running || chat.waiting {
+            interjectQueued(promptID, in: chat)
+            return
+        }
+        guard !chat.syncing, !chat.isExternallyLocked, chat.agent == agent,
+              let index = chat.queuedPrompts.firstIndex(where: { $0.id == promptID }) else { return }
+        let item = chat.queuedPrompts.remove(at: index)
+        if !submit(text: item.text, rawDraft: item.text, files: item.files, in: chat, clearsDraft: false) {
+            chat.queuedPrompts.insert(item, at: 0)
+        }
+    }
+
+    func sendNextQueued(in chat: Conversation) {
+        guard !chat.running, !chat.waiting, !chat.syncing, !chat.isExternallyLocked,
+              chat.agent == agent, !chat.queuedPrompts.isEmpty else { return }
+        let item = chat.queuedPrompts.removeFirst()
+        if !submit(text: item.text, rawDraft: item.text, files: item.files, in: chat, clearsDraft: false) {
+            chat.queuedPrompts.insert(item, at: 0)
+        }
+    }
+
+    private func scheduleInterjection(_ item: QueuedPrompt, in chat: Conversation) {
+        if let existing = chat.pendingInterjection {
+            chat.queuedPrompts.insert(existing, at: 0)
+        }
+        chat.pendingInterjection = item
+        stoppedByUser.remove(chat.id)
+        chat.bumpRevision()
+        store?.persist(chat)
+        if chat.running {
+            core.cancel(id: chat.id.uuidString)
+        }
+    }
+
+    @discardableResult
+    private func submit(
+        text: String,
+        rawDraft: String,
+        files: [String],
+        in chat: Conversation,
+        clearsDraft: Bool
+    ) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || !files.isEmpty, !chat.running, !chat.syncing, !chat.isExternallyLocked,
+              !chat.waiting, chat.agent == agent else { return false }
         var directory: String?
         if let project = chat.project {
             guard let folder = store?.workspaceProjects.first(where: { $0.name == project }) else {
                 chat.blocks.append(.note("找不到项目目录，请重新选择。"))
-                return
+                return false
             }
             directory = (folder.path as NSString).expandingTildeInPath
         }
         let id = chat.id
-        let draft = chat.draft
-        let files = chat.files
         let submittedModel = chat.modelId ?? chat.model
         let activeCatalog = store?.agentCatalogs[agent]
         let level = chat.thoughtLevel.flatMap { value in
@@ -128,23 +235,25 @@ import SololabCore
                 modeId: chat.modeId
             )
             : nil
-        if let error = core.submit(id: id.uuidString, directory: directory, text: text, files: files,
+        if let error = core.submit(id: id.uuidString, directory: directory, text: trimmed, files: files,
             native: chat.native, cached: chat.native == nil ? [] : chat.blocks.compactMap(\.stored),
             config: turnConfig) {
             chat.blocks.append(.note(error))
-            return
+            return false
         }
         var start = chat.blocks.count
         let names = files.map { URL(fileURLWithPath: $0).lastPathComponent }
-        let prompt = Block.prompt(text, names, localPaths: files)
-        let suggestedTitle = String((text.isEmpty ? names.first ?? "新聊天" : text).prefix(32))
+        let prompt = Block.prompt(trimmed, names, localPaths: files)
+        let suggestedTitle = String((trimmed.isEmpty ? names.first ?? "新聊天" : trimmed).prefix(32))
         chat.origin = .active
         chat.syncedAt = nil
         if let native = chat.native { versions[native.sessionId] = nil }
-        chat.pendingInput = (text, files)
+        chat.pendingInput = (trimmed, files)
         chat.blocks.append(prompt)
-        chat.draft = ""
-        chat.files = []
+        if clearsDraft {
+            chat.draft = ""
+            chat.files = []
+        }
         chat.running = true
         chat.syncError = nil
         chat.lastDiagnostic = nil
@@ -206,10 +315,7 @@ import SololabCore
                         blocks.insert(prompt, at: 0)
                     } else {
                         // A failed preflight must preserve both the original input and any new edits.
-                        if !draft.isEmpty {
-                            chat.draft = chat.draft.isEmpty ? draft : draft + "\n" + chat.draft
-                        }
-                        chat.files = files + chat.files.filter { !files.contains($0) }
+                        chat.restoreInputToDraft(text: rawDraft, files: files)
                     }
                     if view.submitted && chat.title == "新聊天" { chat.title = suggestedTitle }
                     decisions[id] = view.decision?.token
@@ -234,16 +340,51 @@ import SololabCore
                     }
                     if !view.running {
                         observers[id] = nil
+                        let wasStoppedByUser = stoppedByUser.remove(id) != nil
+                        let endedWithNote: Bool = {
+                            if case .note = blocks.last { return true }
+                            return false
+                        }()
+                        let completedNormally = view.submitted
+                            && !view.sessionInUse
+                            && !chat.isExternallyLocked
+                            && view.diagnostic == nil
+                            && !endedWithNote
+
+                        if let interjection = chat.pendingInterjection {
+                            chat.pendingInterjection = nil
+                            if !closed && !chat.isExternallyLocked && !view.sessionInUse {
+                                if !submit(text: interjection.text, rawDraft: interjection.text, files: interjection.files, in: chat, clearsDraft: false) {
+                                    chat.queuedPrompts.insert(interjection, at: 0)
+                                }
+                            } else {
+                                chat.queuedPrompts.insert(interjection, at: 0)
+                            }
+                        } else if !wasStoppedByUser && completedNormally && !closed && !chat.queuedPrompts.isEmpty {
+                            let next = chat.queuedPrompts.removeFirst()
+                            if !submit(text: next.text, rawDraft: next.text, files: next.files, in: chat, clearsDraft: false) {
+                                chat.queuedPrompts.insert(next, at: 0)
+                            }
+                        }
                         return
                     }
                 }
                 do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
             }
         }
+        return true
     }
 
     func stop(_ chat: Conversation) {
-        if chat.running { core.cancel(id: chat.id.uuidString) }
+        if let interjection = chat.pendingInterjection {
+            chat.pendingInterjection = nil
+            chat.queuedPrompts.insert(interjection, at: 0)
+            chat.bumpRevision()
+        }
+        if chat.running {
+            stoppedByUser.insert(chat.id)
+            core.cancel(id: chat.id.uuidString)
+        }
     }
 
     func answer(_ choice: String, in chat: Conversation) {

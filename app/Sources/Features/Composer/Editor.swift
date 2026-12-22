@@ -8,6 +8,7 @@ struct Editor: NSViewRepresentable {
     var onFileTargetChange: ((Bool) -> Void)?
     var onFocusChange: ((Bool) -> Void)?
     var onSlashKeyCommand: ((SlashKeyAction) -> Bool)?
+    var onInterject: (() -> Void)?
     let submit: () -> Void
 
     final class Delegate: NSObject, NSTextViewDelegate {
@@ -106,6 +107,7 @@ struct Editor: NSViewRepresentable {
         }
 
         var onCommandReturn: (() -> Void)?
+        var onOptionCommandReturn: (() -> Void)?
         var onFocusStateChanged: ((Bool) -> Void)?
 
         override func becomeFirstResponder() -> Bool {
@@ -123,9 +125,15 @@ struct Editor: NSViewRepresentable {
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
             let isReturn = event.keyCode == 36 || event.keyCode == 76
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            if isEditable, isReturn, flags == .command, !hasMarkedText(), window?.firstResponder === self, let onCommandReturn {
-                onCommandReturn()
-                return true
+            if isEditable, isReturn, !hasMarkedText(), window?.firstResponder === self {
+                if flags == .command, let onCommandReturn {
+                    onCommandReturn()
+                    return true
+                }
+                if flags == [.command, .option], let onOptionCommandReturn {
+                    onOptionCommandReturn()
+                    return true
+                }
             }
             return super.performKeyEquivalent(with: event)
         }
@@ -164,9 +172,27 @@ struct Editor: NSViewRepresentable {
         view.textContainer?.widthTracksTextView = true
         view.delegate = context.coordinator
         view.onCommandReturn = { [weak coordinator = context.coordinator] in
+            guard let coordinator else { return }
+            if coordinator.owner.onSlashKeyCommand?(.confirm) == true { return }
+            switch coordinator.owner.sendShortcut {
+            case .commandReturn:
+                coordinator.owner.submit()
+            case .returnKey:
+                if let onInterject = coordinator.owner.onInterject {
+                    onInterject()
+                } else {
+                    coordinator.owner.submit()
+                }
+            }
+        }
+        view.onOptionCommandReturn = { [weak coordinator = context.coordinator] in
             guard let coordinator, coordinator.owner.sendShortcut == .commandReturn else { return }
             if coordinator.owner.onSlashKeyCommand?(.confirm) == true { return }
-            coordinator.owner.submit()
+            if let onInterject = coordinator.owner.onInterject {
+                onInterject()
+            } else {
+                coordinator.owner.submit()
+            }
         }
         view.onFocusStateChanged = { [weak coordinator = context.coordinator] focused in
             coordinator?.owner.onFocusChange?(focused)
@@ -183,9 +209,27 @@ struct Editor: NSViewRepresentable {
         view.onFileDrop = onFileDrop
         view.onFileTargetChange = onFileTargetChange
         view.onCommandReturn = { [weak coordinator = context.coordinator] in
+            guard let coordinator else { return }
+            if coordinator.owner.onSlashKeyCommand?(.confirm) == true { return }
+            switch coordinator.owner.sendShortcut {
+            case .commandReturn:
+                coordinator.owner.submit()
+            case .returnKey:
+                if let onInterject = coordinator.owner.onInterject {
+                    onInterject()
+                } else {
+                    coordinator.owner.submit()
+                }
+            }
+        }
+        view.onOptionCommandReturn = { [weak coordinator = context.coordinator] in
             guard let coordinator, coordinator.owner.sendShortcut == .commandReturn else { return }
             if coordinator.owner.onSlashKeyCommand?(.confirm) == true { return }
-            coordinator.owner.submit()
+            if let onInterject = coordinator.owner.onInterject {
+                onInterject()
+            } else {
+                coordinator.owner.submit()
+            }
         }
         view.onFocusStateChanged = { [weak coordinator = context.coordinator] focused in
             coordinator?.owner.onFocusChange?(focused)

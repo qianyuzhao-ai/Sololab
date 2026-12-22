@@ -19,18 +19,32 @@ struct Composer: View {
     @State private var dismissedSlashDraft: String?
 
     private var busy: Bool { chat.running || chat.waiting }
+    private var hasInput: Bool { chat.hasDraftInput }
     private var canAttach: Bool { isEnabled && chat.canAttachFiles }
+    private var hasQueueTray: Bool { chat.pendingInterjection != nil || !chat.queuedPrompts.isEmpty }
     private var disabled: Bool {
-        chat.syncing || (!busy && chat.files.isEmpty && chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        chat.syncing || (!busy && !hasInput)
+    }
+
+    private var queueShortcutHint: String {
+        sendShortcut == .commandReturn ? "⌘⏎" : "⏎"
+    }
+
+    private var interjectShortcutHint: String {
+        sendShortcut == .commandReturn ? "⌥⌘⏎" : "⌘⏎"
     }
 
     private var submitTooltip: String {
-        if busy { return "停止生成" }
+        if busy { return "停止当前回复" }
         return sendShortcut == .commandReturn ? "发送  ⌘⏎" : "发送  ⏎"
     }
 
+    private var idleOrStopVariant: ActionButton.Variant {
+        busy ? .destructive : .primary
+    }
+
     private var activeSlashQuery: String? {
-        guard !busy, !chat.isExternallyLocked, dismissedSlashDraft != chat.draft else { return nil }
+        guard !chat.isExternallyLocked, dismissedSlashDraft != chat.draft else { return nil }
         return SkillCatalog.activeSlashQuery(in: chat.draft)
     }
 
@@ -59,6 +73,42 @@ struct Composer: View {
                     selectedIndex: clampedSelection,
                     onHoverIndex: { idx in selectedSkillIndex = idx },
                     onSelect: { skill in applySkill(skill) }
+                )
+                .transition(.opacity)
+            }
+
+            if hasQueueTray {
+                ComposerQueueTray(
+                    pendingInterjection: chat.pendingInterjection,
+                    queuedPrompts: chat.queuedPrompts,
+                    isBusy: busy,
+                    isSyncing: chat.syncing,
+                    onCancelInterjection: {
+                        withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                            chat.cancelPendingInterjection(restoreToDraft: true)
+                        }
+                    },
+                    onSendNext: {
+                        engine.sendNextQueued(in: chat)
+                    },
+                    onClearQueue: {
+                        withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                            chat.clearQueuedPrompts()
+                        }
+                    },
+                    onInterjectItem: { id in
+                        engine.sendQueuedNow(id, in: chat)
+                    },
+                    onEditItem: { id in
+                        withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                            chat.loadQueuedPromptForEditing(id: id)
+                        }
+                    },
+                    onRemoveItem: { id in
+                        withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                            chat.removeQueuedPrompt(id: id)
+                        }
+                    }
                 )
                 .transition(.opacity)
             }
@@ -103,16 +153,43 @@ struct Composer: View {
                     ContextUsageRingView(usage: ctx, percent: pct)
                 }
 
-                ActionButton(
-                    systemImage: busy ? "stop.fill" : "arrow.up",
-                    accessibilityLabel: busy ? "停止" : "发送",
-                    variant: busy ? .destructive : .primary,
-                    size: .regular
-                ) {
-                    if busy { engine.stop(chat) } else { engine.send(chat) }
+                if busy && hasInput {
+                    ActionButton("插话", systemImage: "bolt.fill", variant: .secondary, size: .compact) {
+                        engine.interject(chat)
+                    }
+                    .fixedSize()
+                    .disabled(chat.syncing)
+                    .help("停止当前回复并立即发送  \(interjectShortcutHint)")
+
+                    ActionButton("排队", systemImage: "text.append", variant: .primary, size: .compact) {
+                        engine.enqueue(chat)
+                    }
+                    .fixedSize()
+                    .disabled(chat.syncing)
+                    .help("加入排队，当前回复完成后自动发送  \(queueShortcutHint)")
+
+                    ActionButton(
+                        systemImage: "stop.fill",
+                        accessibilityLabel: "停止",
+                        variant: .destructive,
+                        size: .regular
+                    ) {
+                        engine.stop(chat)
+                    }
+                    .disabled(chat.syncing)
+                    .help("停止当前回复")
+                } else {
+                    ActionButton(
+                        systemImage: busy ? "stop.fill" : "arrow.up",
+                        accessibilityLabel: busy ? "停止" : "发送",
+                        variant: idleOrStopVariant,
+                        size: .regular
+                    ) {
+                        if busy { engine.stop(chat) } else { engine.send(chat) }
+                    }
+                    .disabled(disabled)
+                    .help(submitTooltip)
                 }
-                .disabled(disabled)
-                .help(submitTooltip)
             }
         }
         .padding(.horizontal, DS.Space.lg)
@@ -156,7 +233,11 @@ struct Composer: View {
     private func editor(skills: [SlashCommandItem], selection: Int) -> some View {
         ZStack(alignment: .topLeading) {
             if chat.draft.isEmpty {
-                Text("向 \(chat.agent.rawValue) 提问，输入 / 选择技能，或拖入图片、视频和文件…")
+                Text(
+                    busy
+                        ? "输入下一条消息：\(queueShortcutHint) 排队，\(interjectShortcutHint) 插话…"
+                        : "向 \(chat.agent.rawValue) 提问，输入 / 选择技能，或拖入图片、视频和文件…"
+                )
                     .font(DS.Typography.bodyReading)
                     .lineSpacing(DS.Typography.bodyReadingLineSpacing)
                     .foregroundStyle(DS.Color.contentTertiary)
@@ -176,6 +257,13 @@ struct Composer: View {
                 },
                 onSlashKeyCommand: { action in
                     handleSlashKey(action, skills: skills, currentIndex: selection)
+                },
+                onInterject: {
+                    if busy {
+                        engine.interject(chat)
+                    } else {
+                        engine.send(chat)
+                    }
                 }
             ) {
                 engine.send(chat)

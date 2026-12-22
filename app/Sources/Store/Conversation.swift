@@ -423,6 +423,32 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable, Codable {
     }
 }
 
+struct QueuedPrompt: Identifiable, Equatable, Sendable {
+    let id: UUID
+    var text: String
+    var files: [String]
+
+    init(id: UUID = UUID(), text: String, files: [String] = []) {
+        self.id = id
+        self.text = text
+        self.files = files
+    }
+
+    var summary: String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return trimmed
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let first = files.first {
+            let name = URL(fileURLWithPath: first).lastPathComponent
+            return files.count > 1 ? "\(name) 等 \(files.count) 个附件" : name
+        }
+        return ""
+    }
+}
+
 @Observable @MainActor final class Conversation: Identifiable {
     let id: UUID
     var project: String?
@@ -439,6 +465,8 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable, Codable {
     var blocks: [Block]
     var draft = ""
     var files: [String] = []
+    var queuedPrompts: [QueuedPrompt] = []
+    var pendingInterjection: QueuedPrompt?
     var lastReplyAt: TimeInterval?
     var running = false
     var native: NativeSession?
@@ -459,10 +487,56 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable, Codable {
         return Int(min(100, round(Double(ctx.used) * 100.0 / Double(ctx.size))))
     }
 
+    var hasDraftInput: Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty
+    }
+
     var waiting: Bool {
         blocks.contains {
             if case .pendingDecision = $0 { return true }
             return false
+        }
+    }
+
+    @discardableResult
+    func enqueueDraft() -> QueuedPrompt? {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty || !files.isEmpty else { return nil }
+        let item = QueuedPrompt(text: text, files: files)
+        queuedPrompts.append(item)
+        draft = ""
+        files = []
+        return item
+    }
+
+    func removeQueuedPrompt(id: UUID) {
+        queuedPrompts.removeAll { $0.id == id }
+    }
+
+    func loadQueuedPromptForEditing(id: UUID) {
+        guard let index = queuedPrompts.firstIndex(where: { $0.id == id }) else { return }
+        let item = queuedPrompts.remove(at: index)
+        restoreInputToDraft(text: item.text, files: item.files)
+    }
+
+    func clearQueuedPrompts() {
+        queuedPrompts.removeAll()
+    }
+
+    func cancelPendingInterjection(restoreToDraft: Bool = true) {
+        guard let item = pendingInterjection else { return }
+        pendingInterjection = nil
+        if restoreToDraft {
+            restoreInputToDraft(text: item.text, files: item.files)
+        }
+    }
+
+    func restoreInputToDraft(text: String, files: [String]) {
+        if !text.isEmpty {
+            draft = draft.isEmpty ? text : text + "\n" + draft
+        }
+        if !files.isEmpty {
+            self.files = files + self.files.filter { !files.contains($0) }
         }
     }
 
