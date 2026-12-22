@@ -14,7 +14,8 @@ import SololabCore
         }
     }
     var query = ""
-    var launchStatus: String? = "正在连接本地 CLI"
+    var launch: LaunchProgress? = LaunchProgress()
+    var launchStatus: LaunchStage? { launch?.stage }
     var historyErrors: [Agent: String] = [:]
     var catalogErrors: [Agent: String] = [:]
     var agentCatalogs: [Agent: SessionCatalog] = [:]

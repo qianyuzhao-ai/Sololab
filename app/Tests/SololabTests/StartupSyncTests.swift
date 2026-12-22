@@ -3,6 +3,23 @@ import Testing
 @testable import Sololab
 
 @MainActor struct StartupSyncTests {
+    @Test func launchAnimationTracksConcurrentProvidersAndKeepsLastPose() {
+        var progress = LaunchProgress(agents: [.agy, .codex], autoSync: true)
+        progress.finish(.connecting, for: .agy)
+        #expect(progress.stage == .connecting)
+        progress.finishAll(for: .codex)
+        #expect(progress.stage == .models)
+        progress.finish(.models, for: .agy)
+        #expect(progress.stage == .history)
+        progress.finishAll(for: .agy)
+        #expect(progress.stage == .history)
+
+        var offline = LaunchProgress(agents: [.agy], autoSync: false)
+        offline.finish(.connecting, for: .agy)
+        offline.finish(.models, for: .agy)
+        #expect(offline.stage == .models)
+    }
+
     @Test(arguments: [Agent.agy, .codex])
     func onlyChangedRecentSessionsReplayAcrossActivationsAndRestarts(agent: Agent) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -152,7 +169,7 @@ import Testing
             try await Task.sleep(for: .milliseconds(20))
         }
         #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent(blocked).path))
-        #expect(store.launchStatus != nil)
+        #expect(store.launchStatus == (blocked == "catalog" ? .models : .history))
         #expect((store.agentCatalogs[.agy] == nil) == (blocked == "catalog"))
         #expect(store.chats.contains { $0.syncedAt == "1" } == (blocked == "catalog"))
         try FileManager.default.removeItem(at: gate)

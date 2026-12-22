@@ -29,18 +29,8 @@ struct Workbench: View {
     var body: some View {
         Group {
             if let status = store.launchStatus {
-                VStack(spacing: DS.Space.lg) {
-                    ProgressView().controlSize(.large)
-                    Text("Sololab").font(DS.Typography.title)
-                    Text(status)
-                        .font(DS.Typography.control)
-                        .foregroundStyle(DS.Color.contentSecondary)
-                        .contentTransition(.opacity)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(DS.Color.surfaceCanvas)
-                .accessibilityElement(children: .combine)
-                .transition(.opacity)
+                LaunchView(stage: status)
+                    .transition(reduced ? .opacity : .scale(scale: 0.94).combined(with: .opacity))
             } else {
                 workspace
             }
@@ -68,6 +58,9 @@ struct Workbench: View {
                 chat: current,
                 engine: engine,
                 catalog: store.agentCatalogs[current.agent],
+                projectInfo: current.project.flatMap { name in
+                    store.workspaceProjects.first { $0.name == name }
+                },
                 selectAgent: store.selectAgent,
                 autoFollowOutput: settings.autoFollowOutput,
                 sendShortcut: settings.sendShortcut

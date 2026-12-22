@@ -11,6 +11,10 @@ enum DS {
             })
         }
 
+        static let ghostInk = SwiftUI.Color(nsColor: NSColor(srgbRed: 0.0353, green: 0.0431, blue: 0.0980, alpha: 1.0000))
+        static let ghostEdge = dynamic(light: { NSColor(srgbRed: 0.2510, green: 0.3333, blue: 0.8706, alpha: 1.0000) }, dark: { NSColor(srgbRed: 0.3961, green: 0.4824, blue: 1.0000, alpha: 1.0000) })
+        static let ghostHighlight = SwiftUI.Color(nsColor: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 1.0000))
+        static let ghostBase = SwiftUI.Color(nsColor: NSColor(srgbRed: 0.8745, green: 0.8941, blue: 0.9843, alpha: 1.0000))
         static let surfaceShell = dynamic(light: { NSColor.underPageBackgroundColor }, dark: { NSColor(srgbRed: 0.0784, green: 0.0784, blue: 0.0863, alpha: 1.0000) })
         static let surfaceCanvas = SwiftUI.Color(nsColor: NSColor.textBackgroundColor)
         static let surfaceSunken = SwiftUI.Color(nsColor: NSColor.tertiarySystemFill)
@@ -168,6 +172,8 @@ enum DS {
         static let swatchDot: CGFloat = 18
         static let swatchRing: CGFloat = 24
         static let menuWidth: CGFloat = 244
+        static let launchArtWidth: CGFloat = 200
+        static let launchArtHeight: CGFloat = 144
     }
 
     struct ShadowSpec: Sendable {

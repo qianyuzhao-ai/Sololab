@@ -37,9 +37,10 @@ import SololabCore
     func start(autoSync: Bool) async {
         guard let store, store.launchStatus != nil, !starting else { return }
         starting = true
+        store.launch = LaunchProgress(agents: Set(clients.keys), autoSync: autoSync)
         defer {
             starting = false
-            store.launchStatus = nil
+            store.launch = nil
         }
         let tasks = clients.values.map { client in
             Task { await client.start(autoSync: autoSync) }
@@ -278,6 +279,7 @@ import SololabCore
 
     func start(autoSync: Bool) async {
         guard let store, !closed else { return }
+        defer { store.launch?.finishAll(for: agent) }
         do {
             try await Task.detached { [core] in try core.prepareCli() }.value
             guard !closed else { return }
@@ -285,7 +287,7 @@ import SololabCore
             store.historyErrors[agent] = String(describing: error)
             return
         }
-        store.launchStatus = autoSync ? "正在读取模型并同步最近会话" : "正在读取可用模型"
+        store.launch?.finish(.connecting, for: agent)
         // Listing and probing share the warm ACP link. History replay uses
         // independent links, so it can overlap discovery after listing.
         let entries = autoSync ? await refreshSidebar() : []
@@ -294,11 +296,13 @@ import SololabCore
         if autoSync && store.historyErrors[agent] == nil {
             await replayRecent(entries, in: store)
         }
+        store.launch?.finish(.history, for: agent)
         await discovery
     }
 
     private func discoverModels() async {
         guard let store, !closed else { return }
+        defer { store.launch?.finish(.models, for: agent) }
         do {
             let catalog = try await Task.detached { [core] in try core.discoverCatalog() }.value
             guard !closed else { return }

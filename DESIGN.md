@@ -24,6 +24,10 @@ primitives:
     rose.dark: "#ED7E9C"
     appkit.orange: nsColor:systemOrange
     appkit.red: nsColor:systemRed
+    ghost.ink: "#090B19"
+    ghost.edge: "#4055DE"
+    ghost.edgeDark: "#657BFF"
+    ghost.base: "#DFE4FB"
     neutral.white: "#FFFFFF"
     neutral.shellDark: "#141416"
     neutral.raisedDark: "#282828"
@@ -57,6 +61,18 @@ primitives:
     diff.removedDark: "#FF4F4F22"
 roles:
   color:
+    ghost-ink:
+      light: ghost.ink
+      dark: ghost.ink
+    ghost-edge:
+      light: ghost.edge
+      dark: ghost.edgeDark
+    ghost-highlight:
+      light: neutral.white
+      dark: neutral.white
+    ghost-base:
+      light: ghost.base
+      dark: ghost.base
     surface-shell:
       light: appkit.underPageBackground
       dark: neutral.shellDark
@@ -243,6 +259,8 @@ roles:
     swatch-dot: 18
     swatch-ring: 24
     menu-width: 244
+    launch-art-width: 200
+    launch-art-height: 144
   shadow:
     shadow-canvas:
       lightOpacity1: 0.06
@@ -327,6 +345,7 @@ Follow Apple's macOS 27 Liquid Glass layering hierarchy strictly — never stack
 
 ## Color Roles (`DS.Color`)
 
+- **ghost-ink**, **ghost-edge**, **ghost-highlight**, **ghost-base**: Terminal ghost artwork on the launch screen.
 - **surface-shell**: Window under-page shell and translucent sidebar base (Light `NSColor.underPageBackgroundColor`, Dark calibrated `#141416` recessed behind `#1E1E1E` canvas).
   - Use: Root window shell behind the framed canvas and sidebar region.
 - **surface-canvas**: Primary conversation reading stage (`NSColor.textBackgroundColor`).
