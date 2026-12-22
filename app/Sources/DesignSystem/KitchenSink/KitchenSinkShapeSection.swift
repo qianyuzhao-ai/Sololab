@@ -7,8 +7,9 @@ struct KitchenSinkShapeSection: View {
             ("radius-sm", "按钮 / 侧栏行 / 搜索框", DS.Radius.sm),
             ("radius-md", "提问块 / 代码块 / 审批卡", DS.Radius.md),
             ("radius-lg", "内嵌主对话画布", DS.Radius.lg),
-            ("radius-xl", "底部悬浮输入框", DS.Radius.xl),
-            ("radius-full", "文件胶囊 / 状态圆点", DS.Radius.full)
+            ("radius-xl", "右键浮层 / 面板顶栏", DS.Radius.xl),
+            ("radius-xxl", "底部悬浮输入框", DS.Radius.xxl),
+            ("radius-full", "胶囊 / 圆形动作按钮", DS.Radius.full)
         ]
     }
 
@@ -53,23 +54,24 @@ struct KitchenSinkShapeSection: View {
 
             // B. Concentric nesting & Elevation side-by-side
             HStack(alignment: .top, spacing: DS.Space.xl) {
-                // Concentric Composer nesting: outer xl (16) - padding md (8) = inner sm (8)
+                // Concentric Composer nesting: outer xxl (20) with circular 32pt control
                 VStack(alignment: .leading, spacing: DS.Space.sm) {
-                    Text("同心嵌套校验：外圆角 \(Int(DS.Radius.xl))pt − 内边距 \(Int(DS.Space.md))pt = 内控件 \(Int(DS.Radius.sm))pt")
+                    Text("同心嵌套校验：外圆角 \(Int(DS.Radius.xxl))pt · 内边距 \(Int(DS.Space.lg))/\(Int(DS.Space.md))pt · 圆形主按钮 \(Int(DS.Size.controlMd))pt")
                         .font(DS.Typography.captionMedium)
                         .monospacedDigit()
                         .foregroundStyle(DS.Color.contentSecondary)
 
                     HStack(spacing: DS.Space.md) {
-                        Text("悬浮液态玻璃输入框与内嵌胶囊按钮同心贴合")
+                        Text("悬浮液态玻璃输入框与圆形发送按钮同心贴合")
                             .font(DS.Typography.control)
                             .foregroundStyle(DS.Color.contentSecondary)
-                            .padding(.leading, DS.Space.sm)
+                            .padding(.leading, DS.Space.xs)
                         Spacer()
-                        ActionButton("发送", systemImage: "arrow.up", variant: .secondary) {}
+                        ActionButton(systemImage: "arrow.up", accessibilityLabel: "发送", variant: .primary, size: .regular) {}
                     }
-                    .padding(DS.Space.md)
-                    .dsGlass(DS.Glass.floating, in: .rect(cornerRadius: DS.Radius.xl, style: .continuous))
+                    .padding(.horizontal, DS.Space.lg)
+                    .padding(.vertical, DS.Space.md)
+                    .dsGlass(DS.Glass.floating, in: .rect(cornerRadius: DS.Radius.xxl, style: .continuous))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 

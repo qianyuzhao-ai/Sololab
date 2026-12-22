@@ -4,15 +4,26 @@ struct Editor: NSViewRepresentable {
     @Binding var text: String
     @Binding var height: CGFloat
     var sendShortcut: SendShortcut = .returnKey
+    var onFocusChange: ((Bool) -> Void)?
     let submit: () -> Void
 
     final class Delegate: NSObject, NSTextViewDelegate {
         var owner: Editor
         init(_ owner: Editor) { self.owner = owner }
+
+        func textDidBeginEditing(_ notification: Notification) {
+            owner.onFocusChange?(true)
+        }
+
+        func textDidEndEditing(_ notification: Notification) {
+            owner.onFocusChange?(false)
+        }
+
         func textDidChange(_ notification: Notification) {
             guard let view = notification.object as? NSTextView else { return }
             owner.text = view.string
         }
+
         func textView(_ view: NSTextView, doCommandBy selector: Selector) -> Bool {
             guard selector == #selector(NSResponder.insertNewline(_:)), !view.hasMarkedText() else { return false }
             let modifiers = NSApp.currentEvent?.modifierFlags ?? []
@@ -36,6 +47,19 @@ struct Editor: NSViewRepresentable {
 
     final class ComposerTextView: NSTextView {
         var onCommandReturn: (() -> Void)?
+        var onFocusStateChanged: ((Bool) -> Void)?
+
+        override func becomeFirstResponder() -> Bool {
+            let result = super.becomeFirstResponder()
+            if result { onFocusStateChanged?(true) }
+            return result
+        }
+
+        override func resignFirstResponder() -> Bool {
+            let result = super.resignFirstResponder()
+            if result { onFocusStateChanged?(false) }
+            return result
+        }
 
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
             let isReturn = event.keyCode == 36 || event.keyCode == 76
@@ -53,14 +77,29 @@ struct Editor: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
         scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = DS.Typography.bodyReadingLineSpacing
+
         let view = ComposerTextView()
         view.isRichText = false
         view.isAutomaticQuoteSubstitutionEnabled = false
         view.isAutomaticDashSubstitutionEnabled = false
         view.drawsBackground = false
+        view.textContainerInset = .zero
         view.textContainer?.lineFragmentPadding = 0
         view.font = DS.Typography.editorNSFont
         view.textColor = DS.Color.editorNSTextColor
+        view.insertionPointColor = DS.Color.editorNSTextColor
+        view.defaultParagraphStyle = paragraph
+        view.typingAttributes = [
+            .font: DS.Typography.editorNSFont,
+            .foregroundColor: DS.Color.editorNSTextColor,
+            .paragraphStyle: paragraph
+        ]
         view.isVerticallyResizable = true
         view.autoresizingMask = [.width]
         view.textContainer?.widthTracksTextView = true
@@ -68,6 +107,9 @@ struct Editor: NSViewRepresentable {
         view.onCommandReturn = { [weak coordinator = context.coordinator] in
             guard let coordinator, coordinator.owner.sendShortcut == .commandReturn else { return }
             coordinator.owner.submit()
+        }
+        view.onFocusStateChanged = { [weak coordinator = context.coordinator] focused in
+            coordinator?.owner.onFocusChange?(focused)
         }
         scroll.documentView = view
         DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
@@ -81,7 +123,12 @@ struct Editor: NSViewRepresentable {
             guard let coordinator, coordinator.owner.sendShortcut == .commandReturn else { return }
             coordinator.owner.submit()
         }
-        if view.string != text && !view.hasMarkedText() { view.string = text }
+        view.onFocusStateChanged = { [weak coordinator = context.coordinator] focused in
+            coordinator?.owner.onFocusChange?(focused)
+        }
+        if view.string != text && !view.hasMarkedText() {
+            view.string = text
+        }
         DispatchQueue.main.async {
             guard let container = view.textContainer, let layout = view.layoutManager else { return }
             layout.ensureLayout(for: container)

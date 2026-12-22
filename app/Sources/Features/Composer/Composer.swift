@@ -1,46 +1,69 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct Composer: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var chat: Conversation
     let engine: any CoreEngineClient
     let selectAgent: (Agent) -> Void
     var sendShortcut: SendShortcut = .returnKey
     @State private var height: CGFloat = DS.Size.editorMinHeight
+    @State private var isFocused = false
+    @State private var isDropTargeted = false
 
     private var busy: Bool { chat.running || chat.waiting }
     private var disabled: Bool {
-        chat.syncing || !busy && chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        chat.syncing || (!busy && chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
+    private var submitTooltip: String {
+        if busy { return "停止生成" }
+        return sendShortcut == .commandReturn ? "发送  ⌘⏎" : "发送  ⏎"
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.md) {
             if !chat.files.isEmpty {
-                HStack(spacing: DS.Space.sm) {
-                    ForEach(chat.files, id: \.self) { file in
-                        ContextPill(URL(fileURLWithPath: file).lastPathComponent, systemImage: "doc.text") {
-                            chat.files.removeAll { $0 == file }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: DS.Space.sm) {
+                        ForEach(chat.files, id: \.self) { file in
+                            ContextPill(URL(fileURLWithPath: file).lastPathComponent, systemImage: "doc.text") {
+                                withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                                    chat.files.removeAll { $0 == file }
+                                }
+                            }
                         }
                     }
+                    .padding(.horizontal, DS.Space.xs)
                 }
-                .padding(.horizontal, DS.Space.xs)
-                .padding(.top, DS.Space.xs)
             }
 
             ZStack(alignment: .topLeading) {
                 if chat.draft.isEmpty {
                     Text("向 \(chat.agent.rawValue) 提问…")
                         .font(DS.Typography.bodyReading)
+                        .lineSpacing(DS.Typography.bodyReadingLineSpacing)
                         .foregroundStyle(DS.Color.contentTertiary)
                         .allowsHitTesting(false)
                 }
-                Editor(text: $chat.draft, height: $height, sendShortcut: sendShortcut) { engine.send(chat) }
-                    .frame(height: height)
+                Editor(
+                    text: $chat.draft,
+                    height: $height,
+                    sendShortcut: sendShortcut,
+                    onFocusChange: { focused in
+                        withAnimation(DS.Motion.resolved(DS.Motion.press, reduceMotion: reduceMotion)) {
+                            isFocused = focused
+                        }
+                    }
+                ) {
+                    engine.send(chat)
+                }
+                .frame(height: height)
             }
             .padding(.horizontal, DS.Space.xs)
-            .padding(.top, chat.files.isEmpty ? DS.Space.xs : 0)
 
-            HStack(spacing: DS.Space.md) {
-                IconButton("at", label: "附加 UTF-8 文本文件（共 256 KB 以内）") {
+            HStack(spacing: DS.Space.xs) {
+                IconButton("paperclip", label: "附加 UTF-8 文本文件（共 256 KB 以内）") {
                     let panel = NSOpenPanel()
                     panel.allowsMultipleSelection = true
                     guard panel.runModal() == .OK else { return }
@@ -53,19 +76,49 @@ struct Composer: View {
                 AgentPicker(chat: chat, selectAgent: selectAgent)
                     .disabled(busy)
 
-                Spacer()
+                Spacer(minLength: DS.Space.md)
 
                 ActionButton(
-                    busy ? "停止" : "发送",
                     systemImage: busy ? "stop.fill" : "arrow.up",
-                    variant: busy ? .destructive : .primary
+                    accessibilityLabel: busy ? "停止" : "发送",
+                    variant: busy ? .destructive : .primary,
+                    size: .regular
                 ) {
                     if busy { engine.stop(chat) } else { engine.send(chat) }
                 }
                 .disabled(disabled)
+                .help(submitTooltip)
             }
         }
-        .padding(DS.Space.md)
-        .dsGlass(DS.Glass.floating, in: .rect(cornerRadius: DS.Radius.xl, style: .continuous))
+        .padding(.horizontal, DS.Space.lg)
+        .padding(.top, DS.Space.lg)
+        .padding(.bottom, DS.Space.md)
+        .dsGlass(DS.Glass.floating, in: .rect(cornerRadius: DS.Radius.xxl, style: .continuous))
+        .overlay {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: DS.Radius.xxl, style: .continuous)
+                    .strokeBorder(DS.Color.accent, lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            } else if isFocused {
+                RoundedRectangle(cornerRadius: DS.Radius.xxl, style: .continuous)
+                    .strokeBorder(DS.Color.borderElevated, lineWidth: 0.5)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+            guard !busy else { return false }
+            for provider in providers {
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url, url.isFileURL else { return }
+                    let path = url.path
+                    Task { @MainActor in
+                        if !chat.files.contains(path) {
+                            chat.files.append(path)
+                        }
+                    }
+                }
+            }
+            return true
+        }
     }
 }

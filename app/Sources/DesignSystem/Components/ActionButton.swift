@@ -12,7 +12,8 @@ struct ActionButton: View {
         case regular
     }
 
-    let title: String
+    let title: String?
+    let accessibilityTitle: String
     let systemImage: String?
     let variant: Variant
     let size: Size
@@ -28,6 +29,22 @@ struct ActionButton: View {
         action: @escaping () -> Void
     ) {
         self.title = title
+        self.accessibilityTitle = title
+        self.systemImage = systemImage
+        self.variant = variant
+        self.size = size
+        self.action = action
+    }
+
+    init(
+        systemImage: String,
+        accessibilityLabel: String,
+        variant: Variant = .primary,
+        size: Size = .regular,
+        action: @escaping () -> Void
+    ) {
+        self.title = nil
+        self.accessibilityTitle = accessibilityLabel
         self.systemImage = systemImage
         self.variant = variant
         self.size = size
@@ -36,6 +53,10 @@ struct ActionButton: View {
 
     private var height: CGFloat {
         size == .compact ? DS.Size.controlSm : DS.Size.controlMd
+    }
+
+    private var isIconOnly: Bool {
+        title == nil
     }
 
     private var foreground: Color {
@@ -65,35 +86,64 @@ struct ActionButton: View {
         }
         .buttonStyle(DSPressButtonStyle())
         .onHover { hovered = $0 }
+        .accessibilityLabel(accessibilityTitle)
     }
 
     @ViewBuilder
     private var labelBody: some View {
-        let base = HStack(spacing: DS.Space.sm) {
-            if let systemImage {
-                Image(systemName: systemImage)
-                    .font(DS.Typography.captionMedium)
+        if isIconOnly {
+            let iconBase = Group {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(DS.Typography.controlSemibold)
+                        .contentTransition(.symbolEffect(.replace))
+                }
             }
-            Text(title)
-                .font(DS.Typography.controlMedium)
-                .lineLimit(1)
-        }
-        .foregroundStyle(foreground)
-        .padding(.horizontal, DS.Space.lg)
-        .frame(height: height)
-        .contentShape(Capsule(style: .continuous))
+            .foregroundStyle(foreground)
+            .frame(width: height, height: height)
+            .contentShape(Circle())
 
-        if isEnabled {
-            base
-                .dsGlass(glassSpec)
-                .opacity(hovered && variant != .secondary ? 0.94 : 1.0)
+            if isEnabled {
+                iconBase
+                    .dsGlass(glassSpec, in: Circle())
+                    .opacity(hovered && variant != .secondary ? 0.94 : 1.0)
+            } else {
+                iconBase
+                    .background(DS.Color.surfaceSunken, in: Circle())
+                    .overlay(
+                        Circle()
+                            .strokeBorder(DS.Color.borderSubtle, lineWidth: 0.5)
+                    )
+            }
         } else {
-            base
-                .background(DS.Color.surfaceSunken, in: Capsule(style: .continuous))
-                .overlay(
-                    Capsule(style: .continuous)
-                        .strokeBorder(DS.Color.borderSubtle, lineWidth: 0.5)
-                )
+            let base = HStack(spacing: DS.Space.sm) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(DS.Typography.captionMedium)
+                }
+                if let title {
+                    Text(title)
+                        .font(DS.Typography.controlMedium)
+                        .lineLimit(1)
+                }
+            }
+            .foregroundStyle(foreground)
+            .padding(.horizontal, DS.Space.lg)
+            .frame(height: height)
+            .contentShape(Capsule(style: .continuous))
+
+            if isEnabled {
+                base
+                    .dsGlass(glassSpec)
+                    .opacity(hovered && variant != .secondary ? 0.94 : 1.0)
+            } else {
+                base
+                    .background(DS.Color.surfaceSunken, in: Capsule(style: .continuous))
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(DS.Color.borderSubtle, lineWidth: 0.5)
+                    )
+            }
         }
     }
 }

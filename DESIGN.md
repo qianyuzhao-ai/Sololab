@@ -195,6 +195,7 @@ roles:
     radius-md: 12
     radius-lg: 14
     radius-xl: 16
+    radius-xxl: 20
     radius-full: 999
   space:
     space-xxs: 2
@@ -369,7 +370,8 @@ Follow Apple's macOS 27 Liquid Glass layering hierarchy strictly — never stack
 - **radius-sm** (`8pt`): Use for icon buttons, sidebar rows, search field, segmented tracks, and inner composer controls.
 - **radius-md** (`12pt`): Use for prompt blocks, code blocks, and approval cards.
 - **radius-lg** (`14pt`): Use for the framed main conversation canvas.
-- **radius-xl** (`16pt`): Use for the floating composer (`16pt` outer − `8pt` padding = `8pt` concentric `radius-sm`).
+- **radius-xl** (`16pt`): Use for floating context menu cards and modal glass headers.
+- **radius-xxl** (`20pt`): Use for the sculpted floating `Composer` (`20pt` outer − `12pt` padding aligns concentrically with inner `32pt` circular/capsule controls).
 - **radius-full** (`999pt`): Use for pills (`Capsule`) and circular action buttons (`Circle`).
 - **space-xxs..space-xxxl** (`2, 4, 6, 8, 12, 16, 24, 32pt`): Use the 4pt macOS spacing grid for all stacks and paddings.
 - **size** (`DS.Size`): `control-sm` (`28pt`), `control-md` (`32pt`), `row-sidebar` (`34pt`), `bar-top` (`44pt`), `sidebar-width` (`240pt`), `reading-max-width` (`720pt`), `traffic-light-inset` (`76pt`), `agent-dot` (`7pt`), `icon-sm/md/lg` (`11/14/16pt`), `editor-min/max-height` (`24/112pt`), `accent-bar-width` (`3pt`).
