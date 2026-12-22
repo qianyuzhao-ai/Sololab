@@ -17,7 +17,7 @@ extension ComponentMeta {
         aliases: ["ChatRow", "FileTreeRow", "NavRow"],
         replaces: ["ChatRow"],
         allowedModifiers: [
-            "contextMenu",
+            "contextMenu", "nativeContextMenu",
             "keyboardShortcut", "disabled", "help", "focused", "id", "tag",
             "layoutPriority", "fixedSize", "transition",
             "accessibilityLabel", "accessibilityHint", "accessibilityIdentifier", "accessibilityHidden"

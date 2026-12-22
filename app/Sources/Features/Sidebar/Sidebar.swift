@@ -242,8 +242,8 @@ private struct ProjectFolderGroup: View {
             }
         )
         .help("\(project.path)（右键可切换文件夹颜色与操作）")
-        .contextMenu {
-            FolderContextMenuContent(project: project, store: store)
+        .nativeContextMenu(isEnabled: !isRenaming) {
+            SidebarNativeMenus.folderMenu(for: project, store: store)
         }
     }
 
@@ -342,8 +342,8 @@ private struct SidebarChatTabRow: View {
             .help(tooltipText)
         }
         .padding(.horizontal, standalone ? DS.Space.xs : 0)
-        .contextMenu {
-            ChatContextMenuContent(chat: chat, store: store)
+        .nativeContextMenu(isEnabled: !isRenaming) {
+            SidebarNativeMenus.chatMenu(for: chat, store: store)
         }
     }
 
