@@ -1,3 +1,4 @@
+use super::history::HistoryError;
 use super::{
     Command, ConfigOptionChoice, ContextUsage, Decision, DecisionCategory, DecisionChoice,
     DecisionOutcomeState, FileDiff, HistoryEntry, MediaKind, MediaPayload, ModeOption, ModelOption,
@@ -139,7 +140,7 @@ pub async fn run(
                     cwd: cwd.to_string_lossy().into_owned(),
                 };
                 let merged = if native.is_some() {
-                    Some(history::reconcile_history(cached, replay).map_err(|e| e.to_string())?)
+                    Some(history::reconcile_history(cached, replay)?)
                 } else {
                     None
                 };
@@ -148,7 +149,7 @@ pub async fn run(
                     view.replay = merged;
                 });
             }
-            Ok::<_, String>(blocks)
+            Ok::<_, HistoryError>(blocks)
         };
         let result = tokio::select! {
             biased;
@@ -173,7 +174,13 @@ pub async fn run(
                 {
                     link.take().unwrap().io.close().await;
                 }
-                finish(&state, Some(message), diag);
+                match message {
+                    HistoryError::InUse => update(&state, |view| {
+                        view.running = false;
+                        view.session_in_use = true;
+                    }),
+                    HistoryError::Unavailable { message } => finish(&state, Some(message), diag),
+                }
                 continue;
             }
         };
@@ -263,9 +270,12 @@ impl Link {
     }
 
     async fn response(&mut self) -> Result<Value> {
-        self.receive_result(None).await
+        self.receive_result(None).await.map_err(|e| e.to_string())
     }
-    async fn receive_result(&mut self, replay: Option<(&str, &Shared)>) -> Result<Value> {
+    async fn receive_result(
+        &mut self,
+        replay: Option<(&str, &Shared)>,
+    ) -> std::result::Result<Value, HistoryError> {
         let mut turn = Turn::new_with_mode(0, true);
         loop {
             let mut frame = self.io.receive().await?;
@@ -291,7 +301,11 @@ impl Link {
                 }
             } else if frame["id"] == self.request {
                 if !frame["error"].is_null() {
-                    return Err(error_text(&frame["error"]));
+                    let error = &frame["error"];
+                    if replay.is_some() && error["data"]["reason"] == "thread_active_writer" {
+                        return Err(HistoryError::InUse);
+                    }
+                    return Err(error_text(error).into());
                 }
                 if !frame["result"].is_object() {
                     return Err("ACP 响应缺少结果。".into());
@@ -364,7 +378,7 @@ impl Link {
         state: &Shared,
         native: Option<&NativeSession>,
         config: Option<&TurnConfig>,
-    ) -> Result<Vec<Output>> {
+    ) -> std::result::Result<Vec<Output>, HistoryError> {
         self.handshake().await?;
         let replay = Shared::default();
         let session = if let Some(target) = native {
@@ -2248,7 +2262,10 @@ impl Catalog {
     }
 }
 
-pub async fn read(program: &Program, native: &NativeSession) -> Result<history::HistoryReplay> {
+pub async fn read(
+    program: &Program,
+    native: &NativeSession,
+) -> std::result::Result<history::HistoryReplay, HistoryError> {
     let cwd = Path::new(&native.cwd);
     if !cwd.is_absolute() || !cwd.is_dir() {
         return Err("原工作目录不可访问。".into());

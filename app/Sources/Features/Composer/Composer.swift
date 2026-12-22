@@ -27,7 +27,7 @@ struct Composer: View {
     }
 
     private var activeSlashQuery: String? {
-        guard !busy, dismissedSlashDraft != chat.draft else { return nil }
+        guard !busy, !chat.isExternallyLocked, dismissedSlashDraft != chat.draft else { return nil }
         return SkillCatalog.activeSlashQuery(in: chat.draft)
     }
 
@@ -77,7 +77,7 @@ struct Composer: View {
 
             ZStack(alignment: .topLeading) {
                 if chat.draft.isEmpty {
-                    Text("向 \(chat.agent.rawValue) 提问，输入 / 选择技能…")
+                    Text(chat.isExternallyLocked ? "会话只读" : "向 \(chat.agent.rawValue) 提问，输入 / 选择技能…")
                         .font(DS.Typography.bodyReading)
                         .lineSpacing(DS.Typography.bodyReadingLineSpacing)
                         .foregroundStyle(DS.Color.contentTertiary)
@@ -167,13 +167,13 @@ struct Composer: View {
             }
         }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-            guard !busy else { return false }
+            guard !busy, !chat.isExternallyLocked else { return false }
             for provider in providers {
                 _ = provider.loadObject(ofClass: URL.self) { url, _ in
                     guard let url, url.isFileURL else { return }
                     let path = url.path
                     Task { @MainActor in
-                        if !chat.files.contains(path) {
+                        if !chat.isExternallyLocked, !chat.files.contains(path) {
                             chat.files.append(path)
                         }
                     }

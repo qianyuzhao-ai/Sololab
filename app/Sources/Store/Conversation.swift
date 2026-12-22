@@ -447,6 +447,7 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable, Codable {
     var sourceTitle: String?
     var syncing = false
     var syncError: String?
+    var isExternallyLocked = false
     var contextUsage: ContextUsage?
     var availableCommands: [SlashCommandItem] = []
     var lastDiagnostic: String?

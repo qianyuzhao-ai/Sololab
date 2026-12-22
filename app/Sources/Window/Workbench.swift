@@ -137,7 +137,7 @@ struct Workbench: View {
             .accessibilityHidden(true)
         )
         .onChange(of: current.id) {
-            Task { [current] in await engine.sync(current) }
+            Task { [current] in await engine.sync(current, checkAccess: true) }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if settings.autoRefreshHistory && store.launchStatus == nil {

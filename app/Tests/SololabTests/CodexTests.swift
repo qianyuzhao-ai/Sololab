@@ -72,6 +72,67 @@ import Testing
         #expect(store.current !== chat && store.current.native == nil && chat.agent == .codex)
     }
 
+    @Test func activeWriterLocksOnlyThatChatUntilReplaySucceeds() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = root.appendingPathComponent("codex-acp")
+        let script = #"""
+        #!/bin/sh
+        cd "$(dirname "$0")"
+        while IFS= read -r line; do
+            id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+            case "$line" in
+            *initialize*) result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}}}' ;;
+            *session/list*) result='{"sessions":[{"sessionId":"cx","cwd":"'"$PWD"'","updatedAt":"1"}]}' ;;
+            *session/load*)
+                if test -f locked; then
+                    echo '{"jsonrpc":"2.0","id":'"$id"',"error":{"code":-32600,"message":"Invalid request","data":{"reason":"thread_active_writer"}}}'
+                    continue
+                fi
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx","update":{"sessionUpdate":"user_message_chunk","content":{"text":"saved"}}}}'
+                result='{"sessionId":"cx"}' ;;
+            *) touch unexpected; exit 1 ;;
+            esac
+            echo '{"jsonrpc":"2.0","id":'"$id"',"result":'"$result"'}'
+        done
+        """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let chat = Conversation("添加用量统计面板", .codex, project: nil)
+        chat.native = NativeSession(sessionId: "cx", cwd: root.path)
+        let store = WorkbenchStore(chats: [chat])
+        let engine = RustCoreEngineClient(store: store, endpoints: [.codex: executable])
+        defer { engine.shutdown() }
+        await engine.refreshSidebar(for: .codex)
+        await engine.sync(chat)
+        let saved = [Block.prompt("saved", [])]
+        #expect(chat.blocks == saved && chat.syncedAt == "1")
+
+        let locked = root.appendingPathComponent("locked")
+        try Data().write(to: locked)
+        chat.draft = " draft "
+        chat.files = [locked.path]
+        await engine.sync(chat, checkAccess: true)
+        #expect(chat.isExternallyLocked && !chat.syncing && chat.syncError == nil)
+        engine.send(chat)
+        #expect(!chat.running && chat.draft == " draft " && chat.files == [locked.path])
+        #expect(chat.blocks == saved)
+
+        try FileManager.default.removeItem(at: locked)
+        await engine.sync(chat)
+        #expect(!chat.isExternallyLocked && chat.blocks == saved)
+
+        // Another client acquired the writer after we opened the conversation.
+        try Data().write(to: locked)
+        engine.send(chat)
+        for _ in 0..<400 where chat.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!chat.running && chat.isExternallyLocked && chat.pendingInput == nil)
+        #expect(chat.draft == " draft " && chat.files == [locked.path])
+        #expect(chat.blocks == saved)
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("unexpected").path))
+    }
+
     // Use a disposable external ACP session. Only load the supplied ID.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SOLOLAB_CODEX_TEST_ID"] != nil))
     func liveCodexHistory() async throws {

@@ -32,7 +32,9 @@ import SololabCore
     func send(_ chat: Conversation) { clients[chat.agent]?.send(chat) }
     func stop(_ chat: Conversation) { clients[chat.agent]?.stop(chat) }
     func answer(_ choice: String, in chat: Conversation) { clients[chat.agent]?.answer(choice, in: chat) }
-    func sync(_ chat: Conversation) async { await clients[chat.agent]?.sync(chat) }
+    func sync(_ chat: Conversation, checkAccess: Bool = false) async {
+        await clients[chat.agent]?.sync(chat, checkAccess: checkAccess)
+    }
 
     func start(autoSync: Bool) async {
         guard let store, store.launchStatus != nil, !starting else { return }
@@ -97,7 +99,8 @@ import SololabCore
 
     func send(_ chat: Conversation) {
         let text = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !chat.running, !chat.syncing, !chat.waiting, chat.agent == agent else { return }
+        guard !text.isEmpty, !chat.running, !chat.syncing, !chat.isExternallyLocked,
+              !chat.waiting, chat.agent == agent else { return }
         var directory: String?
         if let project = chat.project {
             guard let folder = store?.workspaceProjects.first(where: { $0.name == project }) else {
@@ -107,6 +110,7 @@ import SololabCore
             directory = (folder.path as NSString).expandingTildeInPath
         }
         let id = chat.id
+        let draft = chat.draft
         let files = chat.files
         let submittedModel = chat.modelId ?? chat.model
         let activeCatalog = store?.agentCatalogs[agent]
@@ -196,7 +200,12 @@ import SololabCore
                         chat.usage.append(usage)
                     }
                     var blocks = view.blocks.map(Block.init)
-                    if view.running || view.submitted || !chat.draft.isEmpty || !chat.files.isEmpty {
+                    if view.sessionInUse {
+                        // The writer may have changed since the last successful replay.
+                        chat.isExternallyLocked = true
+                        chat.draft = chat.draft.isEmpty ? draft : draft + "\n" + chat.draft
+                        chat.files = files + chat.files.filter { !files.contains($0) }
+                    } else if view.running || view.submitted || !chat.draft.isEmpty || !chat.files.isEmpty {
                         blocks.insert(prompt, at: 0)
                     } else {
                         chat.draft = text
@@ -256,11 +265,13 @@ import SololabCore
         return (replay.0.map(Block.init), replay.1, replay.2, replay.3, replay.4, replay.5)
     }
 
-    func sync(_ chat: Conversation) async {
+    func sync(_ chat: Conversation, checkAccess: Bool = false) async {
         guard !closed, chat.agent == agent, let native = chat.native, !chat.running, !chat.syncing else { return }
         let item = versions[native.sessionId]
         let version = item?.native == native ? item?.updatedAt : nil
-        if let version, !version.isEmpty, version == chat.syncedAt,
+        // Codex can acquire a writer without changing the transcript timestamp.
+        if !(checkAccess && agent == .codex), !chat.isExternallyLocked,
+           let version, !version.isEmpty, version == chat.syncedAt,
            chat.origin != .interrupted, chat.syncError == nil { return }
 
         chat.syncing = true
@@ -292,9 +303,14 @@ import SololabCore
             let shouldSave = changed || modelChanged || chat.syncedAt != checkpoint || chat.origin == .interrupted
             chat.syncedAt = checkpoint
             chat.origin = .active
+            chat.isExternallyLocked = false
             chat.syncError = nil
             if shouldSave { store?.persist(chat) }
         } catch is CancellationError {
+        } catch HistoryError.InUse {
+            guard !closed, chat.native == native, !chat.running else { return }
+            chat.isExternallyLocked = true
+            chat.syncError = nil
         } catch {
             chat.syncError = "同步失败，已保留本地记录。\(error)"
         }

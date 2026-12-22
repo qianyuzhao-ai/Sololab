@@ -55,9 +55,23 @@ pub struct ChatRecord {
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum HistoryError {
+    #[error("已在另一个应用中打开，请先在那边关闭会话，才能在这里继续。")]
+    InUse,
     #[error("{message}")]
     Unavailable { message: String },
 }
+impl From<String> for HistoryError {
+    fn from(message: String) -> Self {
+        Self::Unavailable { message }
+    }
+}
+
+impl From<&str> for HistoryError {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+
 fn failure(e: impl std::fmt::Display) -> HistoryError {
     HistoryError::Unavailable {
         message: e.to_string(),
@@ -208,7 +222,6 @@ impl Engine {
             timeout(Duration::from_secs(45), session::read(exe, &native))
                 .await
                 .map_err(|_| failure("读取 CLI 历史超时"))?
-                .map_err(failure)
         })
     }
 }

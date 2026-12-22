@@ -46,7 +46,7 @@ struct ConversationView: View {
                             message: "项目原目录不可访问，历史记录保持只读。请在侧边栏右键重新定位目录。",
                             isWarning: true
                         )
-                    } else if chat.origin == .interrupted && !chat.running {
+                    } else if chat.origin == .interrupted && !chat.running && !chat.isExternallyLocked {
                         SessionStatusBanner(
                             icon: "exclamationmark.arrow.trianglehead.2.clockwise.rotate.90",
                             message: "上一轮对话在完成前中断，已保留最后保存的本地记录。发送新消息将继续会话。"
@@ -99,6 +99,25 @@ struct ConversationView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 GlassEffectContainer(spacing: DS.Space.md) {
                     VStack(spacing: DS.Space.sm) {
+                        if chat.isExternallyLocked {
+                            HStack(spacing: DS.Space.md) {
+                                Image(systemName: "lock.fill")
+                                    .foregroundStyle(DS.Color.contentSecondary)
+                                Text("\(Text("已在另一个应用中打开，").font(DS.Typography.controlSemibold))请先在那边关闭会话，才能在这里继续。")
+                                    .font(DS.Typography.control)
+                                    .foregroundStyle(DS.Color.contentPrimary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 0)
+                                ActionButton(chat.syncing ? "检查中…" : "重试", systemImage: "arrow.clockwise") {
+                                    Task { await engine.sync(chat, checkAccess: true) }
+                                }
+                                .fixedSize()
+                                .disabled(chat.syncing)
+                            }
+                            .padding(.horizontal, DS.Space.lg)
+                            .padding(.vertical, DS.Space.md)
+                            .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.md))
+                        }
                         if let error = chat.syncError {
                             SessionStatusBanner(
                                 icon: "exclamationmark.circle",
@@ -115,7 +134,8 @@ struct ConversationView: View {
                             selectAgent: selectAgent,
                             sendShortcut: sendShortcut
                         )
-                        .disabled((chat.syncing && chat.blocks.isEmpty) || projectInfo?.directoryMissing == true)
+                        .disabled(chat.isExternallyLocked || (chat.syncing && chat.blocks.isEmpty) || projectInfo?.directoryMissing == true)
+                        .allowsHitTesting(!chat.isExternallyLocked)
                     }
                     .frame(maxWidth: DS.Size.readingMaxWidth)
                     .padding(.horizontal, DS.Space.xxxl)

@@ -26,7 +26,7 @@ struct Editor: NSViewRepresentable {
         }
 
         func textView(_ view: NSTextView, doCommandBy selector: Selector) -> Bool {
-            guard !view.hasMarkedText() else { return false }
+            guard view.isEditable, !view.hasMarkedText() else { return false }
 
             if let slashHandler = owner.onSlashKeyCommand {
                 switch selector {
@@ -87,7 +87,7 @@ struct Editor: NSViewRepresentable {
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
             let isReturn = event.keyCode == 36 || event.keyCode == 76
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            if isReturn, flags == .command, !hasMarkedText(), window?.firstResponder === self, let onCommandReturn {
+            if isEditable, isReturn, flags == .command, !hasMarkedText(), window?.firstResponder === self, let onCommandReturn {
                 onCommandReturn()
                 return true
             }
@@ -136,13 +136,14 @@ struct Editor: NSViewRepresentable {
             coordinator?.owner.onFocusChange?(focused)
         }
         scroll.documentView = view
-        DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
+        DispatchQueue.main.async { if view.isEditable { view.window?.makeFirstResponder(view) } }
         return scroll
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.owner = self
         guard let view = scroll.documentView as? ComposerTextView else { return }
+        view.isEditable = context.environment.isEnabled
         view.onCommandReturn = { [weak coordinator = context.coordinator] in
             guard let coordinator, coordinator.owner.sendShortcut == .commandReturn else { return }
             if coordinator.owner.onSlashKeyCommand?(.confirm) == true { return }

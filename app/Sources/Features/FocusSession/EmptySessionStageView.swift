@@ -35,7 +35,7 @@ struct EmptySessionStageView: View {
                         .tracking(DS.Typography.titleTracking)
                         .foregroundStyle(DS.Color.contentPrimary)
 
-                    Text("原会话暂无可显示的正文记录，发送消息将继续该 ACP 会话。")
+                    Text(chat.isExternallyLocked ? "本地暂无可显示的会话记录。" : "原会话暂无可显示的正文记录，发送消息将继续该 ACP 会话。")
                         .font(DS.Typography.control)
                         .foregroundStyle(DS.Color.contentSecondary)
                 }
