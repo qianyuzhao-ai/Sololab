@@ -38,10 +38,14 @@ xcrun actool "$PWD/Resources/Sololab.icon" --compile "$bundle/Contents/Resources
     --app-icon Sololab --platform macosx --target-device mac --minimum-deployment-target 27.0 \
     --output-partial-info-plist "$icon_plist" --output-format human-readable-text
 cp "$bin/Sololab" "$bundle/Contents/MacOS/Sololab"
+rm -rf "$bundle/Contents/Resources/zh-Hans.lproj"
+cp -R "$PWD/Resources/zh-Hans.lproj" "$bundle/Contents/Resources/zh-Hans.lproj"
 # Keep the existing Swift app identifier so local installs inherit its preferences.
 cat > "$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
+<key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
+<key>CFBundleLocalizations</key><array><string>zh-Hans</string></array>
 <key>CFBundleIdentifier</key><string>dev.sololab.swift.preview</string>
 <key>CFBundleName</key><string>$name</string>
 <key>CFBundleDisplayName</key><string>$name</string>
