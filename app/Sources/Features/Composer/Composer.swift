@@ -73,6 +73,11 @@ struct Composer: View {
                 }
                 .disabled(busy)
 
+                Rectangle()
+                    .fill(DS.Color.borderSubtle)
+                    .frame(width: 0.5, height: DS.Size.iconLg)
+                    .padding(.horizontal, DS.Space.xs)
+
                 AgentPicker(chat: chat, selectAgent: selectAgent)
                     .disabled(busy)
 
