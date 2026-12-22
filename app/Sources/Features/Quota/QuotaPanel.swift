@@ -72,7 +72,9 @@ struct QuotaPanel: View {
         .frame(width: DS.Size.quotaWidth, height: DS.Size.quotaHeight)
         .font(DS.Typography.control.monospacedDigit())
         .foregroundStyle(DS.Color.contentPrimary)
-        .onChange(of: store.usageSamples, initial: true) { summarize() }
+        .onChange(of: store.snapshotSamples, initial: true) { summarize() }
+        .onChange(of: store.scanningUsage) { if !store.scanningUsage { summarize() } }
+        .task(id: store.snapshotSamples) { await store.refreshUsage() }
         .onChange(of: model.updated) { summarize() }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in summarize() }
         .task { await model.refresh() }
@@ -95,13 +97,14 @@ struct QuotaPanel: View {
                     .foregroundStyle(DS.Color.contentSecondary)
                     .help("上次刷新时间")
             }
-            if model.refreshing {
+            if model.refreshing || store.scanningUsage {
                 ProgressView().controlSize(.small)
                     .frame(width: DS.Size.controlSm)
                     .accessibilityLabel("正在查询额度")
             } else {
                 IconButton("arrow.triangle.2.circlepath", label: model.refreshHelp) {
                     Task { await model.refresh() }
+                    Task { await store.refreshUsage() }
                 }
             }
             IconButton("gearshape", label: "打开用量统计", action: openSettings)

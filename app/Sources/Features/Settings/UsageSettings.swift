@@ -13,17 +13,24 @@ struct UsageSettings: View {
             filters
             UsageOverview(report: report, period: period, agents: Self.agents.filter(selected.contains), now: updated)
             UsageDetails(report: report)
-            Text("仅统计本机保存的 ACP 轮次，每轮计一次调用，历史回放不计入。费用按模型公开 API 标准短上下文价估算（美元），未上报缓存时按普通输入计价。悬停模型名可查看单价。— 表示数据不足，* 表示仅含部分轮次。")
+            if !store.usageHistory.incomplete.isEmpty {
+                let names = store.usageHistory.incomplete.map(\.rawValue).sorted().joined(separator: "、")
+                Text("\(names) 部分日志无法读取，统计可能不完整。")
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Color.contentSecondary)
+            }
+            Text("扫描 Codex、Antigravity 和 Pi 从 280 天前至今的本机日志，按模型调用计数。同一 CLI 当天没有日志用量时按本机 ACP 轮次计数。Grok 仅含本机 ACP 记录。费用优先使用上报美元金额，其余按内置单价估算。— 表示数据不足，* 表示仅含部分记录。")
                 .font(DS.Typography.caption)
                 .foregroundStyle(DS.Color.contentSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .onChange(of: store.usageSamples, initial: true) { refresh() }
+        .task(id: store.snapshotSamples) { await store.refreshUsage(); updated = .now }
+        .onChange(of: store.scanningUsage) { updated = .now }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in refresh() }
     }
 
     private func refresh() {
-        updated = .now
+        Task { await store.refreshUsage() }
     }
 
     private var filters: some View {
@@ -38,6 +45,7 @@ struct UsageSettings: View {
                 .pickerStyle(.segmented)
                 .fixedSize()
                 Spacer(minLength: 0)
+                if store.scanningUsage { ProgressView().controlSize(.small) }
                 ViewThatFits(in: .horizontal) {
                     Text("更新于 \(updated.formatted(date: .omitted, time: .standard))")
                     Text(updated.formatted(date: .omitted, time: .shortened))
@@ -50,7 +58,8 @@ struct UsageSettings: View {
                         .fixedSize()
                     IconButton("arrow.clockwise", label: "刷新用量") { refresh() }
                 }
-                .help("重新汇总本地用量")
+                .disabled(store.scanningUsage)
+                .help("重新扫描并汇总本地用量")
             }
             HStack(spacing: DS.Space.md) {
                 ForEach(Self.agents, id: \.self) { agent in
@@ -105,13 +114,13 @@ enum UsageFormat {
     }
 
     static func detail(_ row: UsageRow) -> String {
-        let summary = "\(row.title)\n估算费用 \(cost(row.totals)) · 已计入 \(row.totals.pricedCalls)/\(row.totals.calls) 轮"
+        let summary = "\(row.title)\n用量费用 \(cost(row.totals)) · 已计入 \(row.totals.pricedCalls)/\(row.totals.calls) 次"
         guard case .model(_, let model) = row.id else { return summary }
-        guard let price = ModelPrice.lookup(model) else { return "\(row.title)\n未收录该模型单价，未计入估算费用" }
+        guard let price = ModelPrice.lookup(model) else { return summary }
         return """
         \(summary)
         每百万 Token（美元）
-        输入 \(price.input) · 缓存读取 \(price.cached) · 输出 \(price.output)
+        输入 \(price.input) · 缓存读取 \(price.cached) · 缓存写入 \(price.cacheWrite) · 输出 \(price.output)
         """
     }
 
@@ -168,9 +177,9 @@ private struct UsageOverview: View {
                     .font(DS.Typography.metric.monospacedDigit())
                     .foregroundStyle(DS.Color.contentPrimary)
                     .help(totals[.total]?.formatted() ?? "暂无总量")
-                Text("\(totals.calls) 轮 · 平均 \(UsageFormat.tokens(totals.average))")
+                Text("\(totals.calls) 次 · 平均 \(UsageFormat.tokens(totals.average))")
                     .lineLimit(1)
-                    .help("仅对上报总量的 \(totals.reported) 轮取平均值")
+                    .help("仅对上报总量的 \(totals.reported) 次取平均值")
             }
             if totals.reported == 0 {
                 Text(totals.calls == 0 ? "所选范围内暂无用量记录" : "CLI 未上报 Token 用量")
@@ -261,10 +270,10 @@ private struct UsageOverview: View {
 
     private var cost: some View {
         let coverage = totals.pricedCalls < totals.calls
-            ? "已计入 \(totals.pricedCalls)/\(totals.calls) 轮"
+            ? "已计入 \(totals.pricedCalls)/\(totals.calls) 次"
             : "\(totals.calls) 次调用"
-        return metric("估算费用", UsageFormat.cost(totals), coverage)
-            .help("按内置模型单价估算，不含缓存写入附加费、工具费或订阅优惠。未收录单价或缺少输入、输出的轮次不计入。")
+        return metric("用量费用", UsageFormat.cost(totals), coverage)
+            .help("上报金额 \(totals.billedCalls) 次，估算 \(totals.pricedCalls - totals.billedCalls) 次。估算未计工具费或订阅优惠。")
     }
 
     private func metric(_ title: String, _ value: String, _ detail: String) -> some View {

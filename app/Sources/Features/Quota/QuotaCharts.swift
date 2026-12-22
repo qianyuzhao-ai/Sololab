@@ -18,7 +18,7 @@ struct QuotaCharts: View {
                 if let hover {
                     Text(description(hover)).lineLimit(1)
                 } else if activity.month.partial(.total) {
-                    Text("* 仅含已上报的轮次")
+                    Text("* 仅含已上报的调用")
                 }
             }
             .padding(.top, DS.Space.sm)
@@ -88,6 +88,6 @@ struct QuotaCharts: View {
     private func description(_ day: QuotaActivity.Day) -> String {
         let date = day.id.formatted(.dateTime.month(.twoDigits).day(.twoDigits))
         let tokens = UsageFormat.value(day.totals, .total)
-        return "\(date) · \(day.totals.calls) 轮 · \(tokens) Token"
+        return "\(date) · \(day.totals.calls) 次 · \(tokens) Token"
     }
 }
