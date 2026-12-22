@@ -1,0 +1,18 @@
+name: Design System & Swift Build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  validate:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Design System (Tokens, Metadata, Contracts & Baseline)
+        run: swift scripts/ds-validate.swift --ci
+      - name: Build Sololab
+        run: swift build --package-path app
+      - name: Run Unit Tests
+        run: swift test --package-path app
