@@ -77,6 +77,9 @@ impl WorkspaceDb {
                 id TEXT PRIMARY KEY, native_id TEXT UNIQUE, record BLOB NOT NULL
             );
             CREATE TABLE IF NOT EXISTS archived_sessions (native_id TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS archived_chats (
+                id TEXT PRIMARY KEY, native_id TEXT UNIQUE, archived_at REAL NOT NULL, record BLOB NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS chat_selection (slot INTEGER PRIMARY KEY, id TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS workspace_layout (
                 id INTEGER PRIMARY KEY CHECK(id=1), snapshot BLOB NOT NULL

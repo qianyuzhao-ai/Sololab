@@ -31,8 +31,12 @@ import SololabCore
     }
     private var hiddenSessions: [Agent: Set<String>] = [:]
     private var database: WorkspaceDb?
+    private(set) var archivedLocalChats: [ArchivedChatRecord] = []
+    private(set) var archivingChatIDs: Set<UUID> = []
     var storageError: String?
     var onRemoveChat: ((UUID) -> Void)?
+    var onArchiveNative: ((Agent, UUID, NativeSession) async throws -> Void)?
+    var onUnarchiveNative: ((Agent, NativeSession) async throws -> Void)?
     private var sidebarOrder: [SidebarItem.ID] = []
     private(set) var expandedProjects: Set<String>
 
@@ -97,27 +101,49 @@ import SololabCore
             self.expandedProjects = []
         }
         restoreSidebarLayout()
+        reloadArchivedLocalChats()
+    }
+
+    func reloadArchivedLocalChats() {
+        guard let database else { return }
+        do {
+            archivedLocalChats = try database.loadArchivedChats()
+        } catch {
+            storageError = "无法读取已归档聊天。\(error)"
+        }
+    }
+
+    private func chatRecord(for chat: Conversation) -> ChatRecord? {
+        guard let provider = chat.agent.provider else { return nil }
+        // Until ACP accepts the prompt, restore it as editable input after a crash.
+        let pending = chat.pendingInput
+        let transcript = chat.blocks.dropLast(pending == nil ? 0 : 1)
+        return ChatRecord(
+            provider: provider,
+            id: chat.id.uuidString,
+            title: chat.title,
+            project: chat.project,
+            model: chat.model,
+            native: chat.native,
+            draft: chat.draft.isEmpty ? pending?.text ?? "" : chat.draft,
+            files: chat.files.isEmpty ? pending?.files ?? [] : chat.files,
+            blocks: transcript.compactMap(\.stored),
+            interrupted: chat.running && pending == nil,
+            syncedAt: chat.syncedAt,
+            sourceTitle: chat.sourceTitle,
+            lastReplyAt: chat.lastReplyAt,
+            usage: chat.usage
+        )
     }
 
     func persist(_ chat: Conversation) {
-        guard let database, chats.contains(where: { $0 === chat }), let provider = chat.agent.provider else { return }
+        guard let database, chats.contains(where: { $0 === chat }), let record = chatRecord(for: chat) else { return }
         do {
             if chat.native == nil && chat.blocks.isEmpty && chat.draft.isEmpty && chat.files.isEmpty {
                 try database.removeChat(id: chat.id.uuidString)
                 return
             }
-            // Until ACP accepts the prompt, restore it as editable input after a crash.
-            let pending = chat.pendingInput
-            let transcript = chat.blocks.dropLast(pending == nil ? 0 : 1)
-            try database.saveChat(chat: ChatRecord(
-                provider: provider, id: chat.id.uuidString, title: chat.title, project: chat.project, model: chat.model,
-                native: chat.native,
-                draft: chat.draft.isEmpty ? pending?.text ?? "" : chat.draft,
-                files: chat.files.isEmpty ? pending?.files ?? [] : chat.files,
-                blocks: transcript.compactMap(\.stored), interrupted: chat.running && pending == nil,
-                syncedAt: chat.syncedAt, sourceTitle: chat.sourceTitle, lastReplyAt: chat.lastReplyAt,
-                usage: chat.usage
-            ))
+            try database.saveChat(chat: record)
         } catch { storageError = "无法保存聊天记录。\(error)" }
     }
 
@@ -172,6 +198,7 @@ import SololabCore
         }
         guard !rows.isEmpty else { return }
         let added = try database?.cacheHistory(rows: rows) ?? rows
+        reloadArchivedLocalChats()
         guard !added.isEmpty else { return }
         // Keep the selected conversation, its draft and all manually sorted rows intact.
         let index = chats.firstIndex { $0.native != nil } ?? chats.endIndex
@@ -181,8 +208,42 @@ import SololabCore
     private func forget(_ chat: Conversation) {
         if let native = chat.native { hiddenSessions[chat.agent, default: []].insert(native.sessionId) }
         onRemoveChat?(chat.id)
-        do { try database?.removeChat(id: chat.id.uuidString) }
-        catch { storageError = "无法移除聊天记录。\(error)" }
+        let now = Date().timeIntervalSince1970
+        if let record = chatRecord(for: chat) {
+            let hasContent = record.native != nil
+                || !record.blocks.isEmpty
+                || !record.draft.isEmpty
+                || !record.files.isEmpty
+            if let database {
+                do {
+                    try database.archiveChat(chat: record, archivedAt: now)
+                    reloadArchivedLocalChats()
+                } catch {
+                    storageError = "无法归档聊天记录。\(error)"
+                }
+            } else if hasContent {
+                archivedLocalChats.removeAll { $0.chat.id == record.id }
+                archivedLocalChats.insert(ArchivedChatRecord(chat: record, archivedAt: now), at: 0)
+            }
+        } else {
+            do { try database?.removeChat(id: chat.id.uuidString) }
+            catch { storageError = "无法移除聊天记录。\(error)" }
+        }
+    }
+
+    private func removeChatFromMemory(_ chat: Conversation) {
+        guard chats.contains(where: { $0.id == chat.id }) else { return }
+        guard chats.count > 1 else {
+            chats = [Conversation("新聊天", chat.agent, project: chat.project)]
+            current = chats[0]
+            return
+        }
+        let wasCurrent = current.id == chat.id
+        let project = chat.project
+        chats.removeAll { $0.id == chat.id }
+        if wasCurrent {
+            current = chats.first { $0.project == project } ?? chats[0]
+        }
     }
 
     var projects: [String] {
@@ -451,33 +512,144 @@ import SololabCore
     }
 
     func archiveChat(_ chat: Conversation) {
-        forget(chat)
-        guard chats.count > 1 else {
-            chats = [Conversation("新聊天", chat.agent, project: chat.project)]
-            current = chats[0]
+        if chat.agent == .codex, let native = chat.native, let onArchiveNative {
+            guard !archivingChatIDs.contains(chat.id) else { return }
+            Task { [weak self] in
+                await self?.archiveNativeChat(chat, native: native, handler: onArchiveNative)
+            }
             return
         }
-        let wasCurrent = current.id == chat.id
-        let project = chat.project
-        chats.removeAll { $0.id == chat.id }
-        if wasCurrent {
-            current = chats.first { $0.project == project } ?? chats[0]
+        forget(chat)
+        removeChatFromMemory(chat)
+    }
+
+    func archiveChatAsync(_ chat: Conversation) async {
+        if chat.agent == .codex, let native = chat.native, let onArchiveNative {
+            await archiveNativeChat(chat, native: native, handler: onArchiveNative)
+            return
         }
+        forget(chat)
+        removeChatFromMemory(chat)
+    }
+
+    private func archiveNativeChat(
+        _ chat: Conversation,
+        native: NativeSession,
+        handler: (Agent, UUID, NativeSession) async throws -> Void
+    ) async {
+        guard !archivingChatIDs.contains(chat.id) else { return }
+        archivingChatIDs.insert(chat.id)
+        defer { archivingChatIDs.remove(chat.id) }
+        do {
+            try await handler(chat.agent, chat.id, native)
+        } catch {
+            storageError = "无法原生归档 \(chat.agent.rawValue) 会话「\(chat.title)」：\(error)"
+            return
+        }
+        hiddenSessions[chat.agent]?.remove(native.sessionId)
+        onRemoveChat?(chat.id)
+        if let provider = chat.agent.provider {
+            do {
+                try database?.deleteChatWithoutArchive(
+                    id: chat.id.uuidString,
+                    provider: provider,
+                    nativeSessionId: native.sessionId
+                )
+                reloadArchivedLocalChats()
+            } catch {
+                storageError = "无法更新本地会话记录。\(error)"
+            }
+        }
+        removeChatFromMemory(chat)
     }
 
     func archiveAllChats(in project: String) {
-        for chat in chats where chat.project == project { forget(chat) }
-        let remaining = chats.filter { $0.project != project }
-        if remaining.isEmpty {
-            let fallback = Conversation("新聊天", current.agent, project: nil)
-            chats = [fallback]
-            current = fallback
-        } else {
-            chats = remaining
-            if current.project == project {
-                current = remaining[0]
+        let targets = chats.filter { $0.project == project }
+        let nativeTargets: [(Conversation, NativeSession)] = targets.compactMap { chat in
+            guard chat.agent == .codex, let native = chat.native, onArchiveNative != nil else { return nil }
+            return (chat, native)
+        }
+        let nativeIDs = Set(nativeTargets.map { $0.0.id })
+        let localTargets = targets.filter { !nativeIDs.contains($0.id) }
+
+        for chat in localTargets { forget(chat) }
+        if !localTargets.isEmpty {
+            let localIDs = Set(localTargets.map(\.id))
+            let remaining = chats.filter { !localIDs.contains($0.id) }
+            if remaining.isEmpty {
+                let fallback = Conversation("新聊天", current.agent, project: nil)
+                chats = [fallback]
+                current = fallback
+            } else {
+                chats = remaining
+                if localIDs.contains(current.id) {
+                    current = remaining[0]
+                }
             }
         }
+
+        if !nativeTargets.isEmpty, let onArchiveNative {
+            Task { [weak self] in
+                guard let self else { return }
+                for (chat, native) in nativeTargets {
+                    await self.archiveNativeChat(chat, native: native, handler: onArchiveNative)
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    func unarchiveLocalChat(id: String) -> Conversation? {
+        let restoredRecord: ChatRecord?
+        if let database {
+            do {
+                restoredRecord = try database.unarchiveChat(id: id)
+                reloadArchivedLocalChats()
+            } catch {
+                storageError = "无法取消归档聊天。\(error)"
+                return nil
+            }
+        } else if let idx = archivedLocalChats.firstIndex(where: { $0.chat.id == id }) {
+            restoredRecord = archivedLocalChats.remove(at: idx).chat
+        } else {
+            restoredRecord = nil
+        }
+        guard let record = restoredRecord, let chat = Self.restore(record) else { return nil }
+        if let native = chat.native {
+            hiddenSessions[chat.agent]?.remove(native.sessionId)
+            if chat.project == nil {
+                let canonical = canonicalPath(native.cwd)
+                if let matched = workspaceProjects.first(where: { canonicalPath($0.path) == canonical }) {
+                    chat.project = matched.name
+                    persist(chat)
+                }
+            }
+        }
+        chats.removeAll { existing in
+            existing.id == chat.id || (
+                existing.agent == chat.agent
+                && chat.native != nil
+                && existing.native?.sessionId == chat.native?.sessionId
+            )
+        }
+        let insertIndex = chats.firstIndex { $0.native != nil } ?? chats.endIndex
+        chats.insert(chat, at: insertIndex)
+        return chat
+    }
+
+    @discardableResult
+    func unarchiveNativeChat(_ entry: HistoryEntry, for agent: Agent) async throws -> Conversation? {
+        guard let onUnarchiveNative else {
+            throw HistoryError.Unavailable(message: "未连接到 \(agent.rawValue) ACP 引擎。")
+        }
+        try await onUnarchiveNative(agent, entry.native)
+        hiddenSessions[agent]?.remove(entry.native.sessionId)
+        if let provider = agent.provider {
+            try? database?.unarchiveNativeId(provider: provider, sessionId: entry.native.sessionId)
+            reloadArchivedLocalChats()
+        }
+        try mergeHistory([entry], for: agent)
+        return chats.first { $0.agent == agent && $0.native?.sessionId == entry.native.sessionId }
     }
 
     func removeProject(_ name: String) {

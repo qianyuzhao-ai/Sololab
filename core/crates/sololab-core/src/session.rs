@@ -22,6 +22,13 @@ type Result<T> = std::result::Result<T, String>;
 
 const AGY_FULL_ACCESS_MODE_ID: &str = "dangerously-skip-permissions";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ArchiveProtocol {
+    None,
+    Standard,
+    SessionIndex,
+}
+
 struct Link {
     io: Connection,
     provider: Provider,
@@ -32,6 +39,8 @@ struct Link {
     can_load: bool,
     can_list: bool,
     can_query_quota: bool,
+    can_read_session: bool,
+    archive_protocol: ArchiveProtocol,
     skip_permissions: bool,
     new_session: bool,
     previous_cost: Option<super::UsageCost>,
@@ -241,6 +250,8 @@ impl Link {
             can_load: false,
             can_list: false,
             can_query_quota: false,
+            can_read_session: false,
+            archive_protocol: ArchiveProtocol::None,
             new_session: false,
             previous_cost: None,
             commands_session: None,
@@ -300,7 +311,7 @@ impl Link {
             } else if frame["id"] == self.request {
                 if !frame["error"].is_null() {
                     let error = &frame["error"];
-                    if replay.is_some() && error["data"]["reason"] == "thread_active_writer" {
+                    if error["data"]["reason"] == "thread_active_writer" {
                         return Err(HistoryError::InUse);
                     }
                     return Err(error_text(error).into());
@@ -374,9 +385,32 @@ impl Link {
     }
 
     async fn handshake(&mut self) -> Result<()> {
+        self.handshake_inner(false).await
+    }
+
+    async fn handshake_for_archive(&mut self) -> Result<()> {
+        self.handshake_inner(self.provider == Provider::Codex).await
+    }
+
+    async fn handshake_inner(&mut self, enable_session_index: bool) -> Result<()> {
+        let client_capabilities = if enable_session_index {
+            json!({
+                "plan": {},
+                "_meta": {
+                    "jetbrains": {
+                        "air": {
+                            "version": 1,
+                            "capabilities": ["sessionIndex"]
+                        }
+                    }
+                }
+            })
+        } else {
+            json!({"plan": {}})
+        };
         self.send(
             "initialize",
-            json!({"protocolVersion":1,"clientCapabilities":{"plan":{}}}),
+            json!({"protocolVersion":1,"clientCapabilities":client_capabilities}),
         )?;
         let init = self.response().await?;
         if init["protocolVersion"] != 1 {
@@ -388,6 +422,84 @@ impl Link {
         self.can_load = init["agentCapabilities"]["loadSession"] == true;
         self.can_query_quota = init["agentCapabilities"]["quota"].is_object();
         self.can_list = init["agentCapabilities"]["sessionCapabilities"]["list"].is_object();
+        self.can_read_session = init["_meta"]["sessionRead"]["supported"] == true;
+        self.archive_protocol = parse_archive_protocol(&init);
+        Ok(())
+    }
+
+    async fn archived_entries(&mut self) -> std::result::Result<Vec<HistoryEntry>, HistoryError> {
+        if !self.can_list || self.archive_protocol == ArchiveProtocol::None {
+            return Err("当前 CLI 的 ACP 入口不支持查看原生归档会话。".into());
+        }
+        let mut seen = HashSet::new();
+        let mut cursors = HashSet::new();
+        let mut params = match self.archive_protocol {
+            ArchiveProtocol::Standard => json!({"archived": "only"}),
+            ArchiveProtocol::SessionIndex => json!({
+                "_meta": {
+                    "jetbrains": {
+                        "air": {
+                            "list": {
+                                "archived": "archived",
+                                "limit": 100
+                            }
+                        }
+                    }
+                }
+            }),
+            ArchiveProtocol::None => unreachable!(),
+        };
+        let mut entries = Vec::new();
+        loop {
+            self.send("session/list", params.clone())?;
+            let page = self.receive_result(None).await?;
+            for row in page["sessions"]
+                .as_array()
+                .ok_or("CLI 已归档历史列表格式异常")?
+            {
+                let (Some(id), Some(dir)) = (row["sessionId"].as_str(), row["cwd"].as_str()) else {
+                    continue;
+                };
+                if id.is_empty() || !Path::new(dir).is_absolute() || !seen.insert(id.to_string()) {
+                    continue;
+                }
+                entries.push(HistoryEntry {
+                    native: NativeSession {
+                        session_id: id.into(),
+                        cwd: dir.into(),
+                    },
+                    title: row["title"].as_str().unwrap_or("未命名会话").to_string(),
+                    updated_at: row["updatedAt"].as_str().unwrap_or("").into(),
+                });
+            }
+            let Some(cursor) = page["nextCursor"].as_str().filter(|s| !s.is_empty()) else {
+                break;
+            };
+            if !cursors.insert(cursor.to_owned()) {
+                return Err("CLI 已归档历史分页重复。".into());
+            }
+            params["cursor"] = cursor.into();
+        }
+        entries.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        Ok(entries)
+    }
+
+    async fn set_archived(
+        &mut self,
+        session_id: &str,
+        archived: bool,
+    ) -> std::result::Result<(), HistoryError> {
+        let method = match (self.archive_protocol, archived) {
+            (ArchiveProtocol::Standard, true) => "session/archive",
+            (ArchiveProtocol::Standard, false) => "session/unarchive",
+            (ArchiveProtocol::SessionIndex, true) => "_session/archive",
+            (ArchiveProtocol::SessionIndex, false) => "_session/unarchive",
+            (ArchiveProtocol::None, _) => {
+                return Err("当前 CLI 的 ACP 入口不支持原生归档。".into());
+            }
+        };
+        self.send(method, json!({"sessionId": session_id}))?;
+        let _ = self.receive_result(None).await?;
         Ok(())
     }
 
@@ -2222,6 +2334,7 @@ pub(super) fn replay_frames(session_id: &str, lines: &[String], as_history: bool
 #[derive(Default)]
 pub(super) struct Catalog {
     link: tokio::sync::Mutex<Option<Link>>,
+    archive_link: tokio::sync::Mutex<Option<Link>>,
     stopped: tokio::sync::watch::Sender<bool>,
 }
 
@@ -2235,6 +2348,80 @@ impl Catalog {
             }
         })
         .await
+    }
+
+    pub async fn archive_session(
+        &self,
+        program: &Program,
+        session_id: &str,
+    ) -> std::result::Result<(), HistoryError> {
+        self.with_archive_link(program, async |client| {
+            client.set_archived(session_id, true).await
+        })
+        .await
+    }
+
+    pub async fn unarchive_session(
+        &self,
+        program: &Program,
+        session_id: &str,
+    ) -> std::result::Result<(), HistoryError> {
+        self.with_archive_link(program, async |client| {
+            client.set_archived(session_id, false).await
+        })
+        .await
+    }
+
+    pub async fn list_archived(
+        &self,
+        program: &Program,
+    ) -> std::result::Result<Vec<HistoryEntry>, HistoryError> {
+        self.with_archive_link(program, async |client| client.archived_entries().await)
+            .await
+    }
+
+    async fn with_archive_link<T>(
+        &self,
+        program: &Program,
+        op: impl AsyncFn(&mut Link) -> std::result::Result<T, HistoryError>,
+    ) -> std::result::Result<T, HistoryError> {
+        let mut stopped = self.stopped.subscribe();
+        let mut slot = self.archive_link.lock().await;
+        if *stopped.borrow() {
+            return Err("引擎已关闭".into());
+        }
+        let reuse = slot.is_some();
+        for attempt in 0..=1 {
+            let fresh = slot.is_none();
+            let mut client = match slot.take() {
+                Some(link) => link,
+                None => Link::spawn(program, &std::env::temp_dir())?,
+            };
+            let request = async {
+                if fresh {
+                    client.handshake_for_archive().await?;
+                }
+                op(&mut client).await
+            };
+            let result = tokio::select! {
+                _ = stopped.changed() => Err("引擎已关闭".into()),
+                reply = timeout(Duration::from_secs(20), request) =>
+                    reply.unwrap_or_else(|_| Err("ACP 归档请求超时".into())),
+            };
+            if result.is_ok() {
+                *slot = Some(client);
+                return result;
+            }
+            if matches!(result, Err(HistoryError::InUse)) {
+                *slot = Some(client);
+                return result;
+            }
+            client.io.close().await;
+            if !reuse || attempt != 0 || *stopped.borrow() {
+                return result;
+            }
+        }
+        unreachable!()
     }
 
     pub async fn quota(&self, program: &Program) -> Result<Vec<super::QuotaPool>> {
@@ -2378,7 +2565,70 @@ impl Catalog {
         if let Some(link) = self.link.lock().await.take() {
             link.io.close().await;
         }
+        if let Some(link) = self.archive_link.lock().await.take() {
+            link.io.close().await;
+        }
     }
+}
+
+fn parse_archive_protocol(init: &Value) -> ArchiveProtocol {
+    if init["agentCapabilities"]["sessionCapabilities"]["archive"].is_object() {
+        return ArchiveProtocol::Standard;
+    }
+    if init["_meta"]["jetbrains"]["air"]["capabilities"]
+        .as_array()
+        .is_some_and(|caps| caps.iter().any(|v| v.as_str() == Some("sessionArchive")))
+    {
+        return ArchiveProtocol::SessionIndex;
+    }
+    ArchiveProtocol::None
+}
+
+pub async fn read_archived(
+    program: &Program,
+    native: &NativeSession,
+) -> std::result::Result<history::HistoryReplay, HistoryError> {
+    let cwd_path = Path::new(&native.cwd);
+    let resolved_cwd = if cwd_path.is_absolute() && cwd_path.is_dir() {
+        program.cwd(cwd_path).ok()
+    } else {
+        None
+    };
+    let spawn_dir = resolved_cwd.clone().unwrap_or_else(std::env::temp_dir);
+    let mut link = Link::spawn(program, &spawn_dir)?;
+    let handshake = link.handshake().await;
+    if let Err(err) = handshake {
+        link.io.close().await;
+        return Err(err.into());
+    }
+    if link.can_read_session {
+        let state = Shared::default();
+        let mut params = json!({"sessionId": native.session_id});
+        if let Some(dir) = &resolved_cwd {
+            params["cwd"] = json!(dir.to_string_lossy());
+        }
+        let send_res = link.send("_session/read", params);
+        let result = match send_res {
+            Ok(()) => link
+                .receive_result(Some((&native.session_id, &state)))
+                .await
+                .map(|_| ()),
+            Err(err) => Err(err.into()),
+        };
+        link.io.close().await;
+        result?;
+        let mut guard = state.lock().unwrap();
+        return Ok(history::HistoryReplay {
+            blocks: std::mem::take(&mut guard.view.blocks),
+            model: guard.view.model.take(),
+            model_id: guard.view.model_id.take(),
+            thought_level: guard.view.thought_level.take(),
+            mode_id: guard.view.mode_id.take(),
+            catalog: guard.view.catalog.take(),
+        });
+    }
+    link.io.close().await;
+    read(program, native).await
 }
 
 pub async fn read(
@@ -2925,5 +3175,27 @@ mod tests {
         );
         assert_eq!(agy_catalog.modes.len(), 2);
         assert_eq!(agy_catalog.modes[1].id, AGY_FULL_ACCESS_MODE_ID);
+    }
+
+    #[test]
+    fn detects_archive_protocol_from_initialize() {
+        assert_eq!(
+            parse_archive_protocol(&json!({
+                "agentCapabilities": {"sessionCapabilities": {"archive": {}, "list": {}}}
+            })),
+            ArchiveProtocol::Standard
+        );
+        assert_eq!(
+            parse_archive_protocol(&json!({
+                "_meta": {"jetbrains": {"air": {"capabilities": ["sessionIndex", "sessionArchive"]}}}
+            })),
+            ArchiveProtocol::SessionIndex
+        );
+        assert_eq!(
+            parse_archive_protocol(&json!({
+                "agentCapabilities": {"sessionCapabilities": {"list": {}}}
+            })),
+            ArchiveProtocol::None
+        );
     }
 }

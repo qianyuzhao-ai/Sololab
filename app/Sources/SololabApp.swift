@@ -52,7 +52,7 @@ import SwiftUI
         .windowToolbarStyle(.unified)
 
         Settings {
-            SettingsView(settings: settings, store: store, databaseURL: databaseURL, selection: $settingsSection)
+            SettingsView(settings: settings, store: store, engine: engine, databaseURL: databaseURL, selection: $settingsSection)
                 .preferredColorScheme(settings.colorScheme)
         }
         .defaultSize(width: 780, height: 560)

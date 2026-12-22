@@ -395,7 +395,11 @@ private struct SidebarChatTabRow: View {
 
     @ViewBuilder
     private var trailingContent: some View {
-        if rowHovered {
+        if store.archivingChatIDs.contains(chat.id) {
+            ProgressView()
+                .controlSize(.mini)
+                .help("正在归档会话")
+        } else if rowHovered {
             HStack(spacing: DS.Space.xxs) {
                 IconButton("archivebox", label: "归档会话", size: .mini) {
                     withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {

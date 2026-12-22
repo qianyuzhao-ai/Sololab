@@ -53,6 +53,12 @@ pub struct ChatRecord {
     pub usage: Vec<super::TurnUsage>,
 }
 
+#[derive(Clone, uniffi::Record, Serialize, Deserialize)]
+pub struct ArchivedChatRecord {
+    pub chat: ChatRecord,
+    pub archived_at: f64,
+}
+
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum HistoryError {
     #[error("已在另一个应用中打开，请先在那边关闭会话，才能在这里继续。")]
@@ -116,6 +122,10 @@ impl WorkspaceDb {
         let mut db = self.db.lock().unwrap();
         let tx = db.transaction().map_err(failure)?;
         let mut added = Vec::new();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map_or(0.0, |d| d.as_secs_f64());
         {
             let mut insert = tx
                 .prepare(
@@ -125,26 +135,166 @@ impl WorkspaceDb {
                  ON CONFLICT(native_id) DO NOTHING",
                 )
                 .map_err(failure)?;
+            let mut backfill_archived = tx
+                .prepare(
+                    "INSERT INTO archived_chats(id,native_id,archived_at,record)
+                 SELECT ?1,?2,?3,?4 WHERE EXISTS
+                 (SELECT 1 FROM archived_sessions WHERE native_id=?2)
+                 ON CONFLICT(native_id) DO NOTHING",
+                )
+                .map_err(failure)?;
             // load_chats sorts by descending rowid, as does the ACP list by update time.
             for row in rows.into_iter().rev() {
                 let Some(native) = &row.native else { continue };
                 let bytes = serde_json::to_vec(&row).map_err(failure)?;
+                let key = row.provider.storage_key(&native.session_id);
                 if insert
-                    .execute(rusqlite::params![
-                        row.id,
-                        row.provider.storage_key(&native.session_id),
-                        bytes
-                    ])
+                    .execute(rusqlite::params![&row.id, &key, &bytes])
                     .map_err(failure)?
                     == 1
                 {
                     added.push(row);
+                } else {
+                    backfill_archived
+                        .execute(rusqlite::params![&row.id, &key, now, &bytes])
+                        .map_err(failure)?;
                 }
             }
         }
         tx.commit().map_err(failure)?;
         added.reverse();
         Ok(added)
+    }
+
+    pub fn archive_chat(&self, chat: ChatRecord, archived_at: f64) -> Result<(), HistoryError> {
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction().map_err(failure)?;
+        let remote = chat
+            .native
+            .as_ref()
+            .map(|n| chat.provider.storage_key(&n.session_id));
+        let has_content = chat.native.is_some()
+            || !chat.blocks.is_empty()
+            || !chat.draft.is_empty()
+            || !chat.files.is_empty();
+        if has_content {
+            let bytes = serde_json::to_vec(&chat).map_err(failure)?;
+            if let Some(key) = &remote {
+                tx.execute(
+                    "INSERT OR IGNORE INTO archived_sessions(native_id) VALUES (?1)",
+                    [key],
+                )
+                .map_err(failure)?;
+                tx.execute(
+                    "DELETE FROM archived_chats WHERE native_id=?1 AND id<>?2",
+                    rusqlite::params![key, &chat.id],
+                )
+                .map_err(failure)?;
+            }
+            tx.execute(
+                "INSERT INTO archived_chats(id,native_id,archived_at,record) VALUES(?1,?2,?3,?4)
+                 ON CONFLICT(id) DO UPDATE SET native_id=excluded.native_id, archived_at=excluded.archived_at, record=excluded.record",
+                rusqlite::params![&chat.id, &remote, archived_at, bytes],
+            )
+            .map_err(failure)?;
+        }
+        tx.execute("DELETE FROM chats WHERE id=?1", [&chat.id])
+            .map_err(failure)?;
+        tx.commit().map_err(failure)
+    }
+
+    pub fn load_archived_chats(&self) -> Result<Vec<ArchivedChatRecord>, HistoryError> {
+        let db = self.db.lock().unwrap();
+        let mut q = db
+            .prepare("SELECT archived_at, record FROM archived_chats ORDER BY archived_at DESC, rowid DESC")
+            .map_err(failure)?;
+        let rows = q
+            .query_map([], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, Vec<u8>>(1)?)))
+            .map_err(failure)?;
+        rows.map(|row| {
+            let (archived_at, bytes) = row.map_err(failure)?;
+            let chat: ChatRecord = serde_json::from_slice(&bytes).map_err(failure)?;
+            Ok(ArchivedChatRecord { chat, archived_at })
+        })
+        .collect()
+    }
+
+    pub fn unarchive_chat(&self, id: String) -> Result<Option<ChatRecord>, HistoryError> {
+        use rusqlite::OptionalExtension;
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction().map_err(failure)?;
+        let found: Option<(Option<String>, Vec<u8>)> = tx
+            .query_row(
+                "SELECT native_id, record FROM archived_chats WHERE id=?1",
+                [&id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(failure)?;
+        let Some((native_id, bytes)) = found else {
+            return Ok(None);
+        };
+        let chat: ChatRecord = serde_json::from_slice(&bytes).map_err(failure)?;
+        tx.execute("DELETE FROM archived_chats WHERE id=?1", [&id])
+            .map_err(failure)?;
+        if let Some(key) = &native_id {
+            tx.execute("DELETE FROM archived_sessions WHERE native_id=?1", [key])
+                .map_err(failure)?;
+            tx.execute(
+                "DELETE FROM chats WHERE native_id=?1 AND id<>?2",
+                rusqlite::params![key, &id],
+            )
+            .map_err(failure)?;
+        }
+        tx.execute(
+            "INSERT INTO chats(id,native_id,record) VALUES(?1,?2,?3)
+             ON CONFLICT(id) DO UPDATE SET native_id=excluded.native_id, record=excluded.record",
+            rusqlite::params![&id, &native_id, bytes],
+        )
+        .map_err(failure)?;
+        tx.commit().map_err(failure)?;
+        Ok(Some(chat))
+    }
+
+    pub fn delete_chat_without_archive(
+        &self,
+        id: String,
+        provider: super::Provider,
+        native_session_id: Option<String>,
+    ) -> Result<(), HistoryError> {
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction().map_err(failure)?;
+        tx.execute("DELETE FROM chats WHERE id=?1", [&id])
+            .map_err(failure)?;
+        if let Some(session_id) = native_session_id {
+            let key = provider.storage_key(&session_id);
+            tx.execute("DELETE FROM archived_sessions WHERE native_id=?1", [&key])
+                .map_err(failure)?;
+            tx.execute(
+                "DELETE FROM archived_chats WHERE native_id=?1 OR id=?2",
+                rusqlite::params![key, &id],
+            )
+            .map_err(failure)?;
+        } else {
+            tx.execute("DELETE FROM archived_chats WHERE id=?1", [&id])
+                .map_err(failure)?;
+        }
+        tx.commit().map_err(failure)
+    }
+
+    pub fn unarchive_native_id(
+        &self,
+        provider: super::Provider,
+        session_id: String,
+    ) -> Result<(), HistoryError> {
+        let key = provider.storage_key(&session_id);
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction().map_err(failure)?;
+        tx.execute("DELETE FROM archived_sessions WHERE native_id=?1", [&key])
+            .map_err(failure)?;
+        tx.execute("DELETE FROM archived_chats WHERE native_id=?1", [&key])
+            .map_err(failure)?;
+        tx.commit().map_err(failure)
     }
 
     pub fn remove_chat(&self, id: String) -> Result<(), HistoryError> {
@@ -222,6 +372,41 @@ impl Engine {
             timeout(Duration::from_secs(45), session::read(exe, &native))
                 .await
                 .map_err(|_| failure("读取 CLI 历史超时"))?
+        })
+    }
+
+    pub fn archive_session(&self, chat_id: String, session_id: String) -> Result<(), HistoryError> {
+        let exe = self.program.as_ref().map_err(failure)?;
+        let active = self.sessions.lock().unwrap().remove(&chat_id);
+        self.runtime.block_on(async {
+            if let Some(session) = active {
+                drop(session.commands);
+                let _ = timeout(Duration::from_secs(5), session.worker).await;
+            }
+            self.catalog.archive_session(exe, &session_id).await
+        })
+    }
+
+    pub fn unarchive_session(&self, session_id: String) -> Result<(), HistoryError> {
+        let exe = self.program.as_ref().map_err(failure)?;
+        self.runtime
+            .block_on(self.catalog.unarchive_session(exe, &session_id))
+    }
+
+    pub fn list_archived_history(&self) -> Result<Vec<HistoryEntry>, HistoryError> {
+        let exe = self.program.as_ref().map_err(failure)?;
+        self.runtime.block_on(self.catalog.list_archived(exe))
+    }
+
+    pub fn read_archived_history(
+        &self,
+        native: NativeSession,
+    ) -> Result<HistoryReplay, HistoryError> {
+        let exe = self.program.as_ref().map_err(failure)?;
+        self.runtime.block_on(async {
+            timeout(Duration::from_secs(45), session::read_archived(exe, &native))
+                .await
+                .map_err(|_| failure("读取已归档历史超时"))?
         })
     }
 }
@@ -348,5 +533,120 @@ mod tests {
         let local = vec![prompt("a"), reply("yes")];
         assert!(reconcile_history(local.clone(), vec![]).is_err());
         assert!(reconcile_history(local, vec![prompt("b")]).is_err());
+    }
+
+    #[test]
+    fn local_archive_roundtrip_and_legacy_backfill() {
+        let path = std::env::temp_dir().join(format!("{}.db", uuid::Uuid::new_v4()));
+        let db = WorkspaceDb::new(path.to_string_lossy().into(), None, None).unwrap();
+
+        let chat = ChatRecord {
+            provider: crate::Provider::Antigravity,
+            id: "chat-agy-1".into(),
+            title: "归档测试".into(),
+            project: Some("Sololab".into()),
+            model: "gemini".into(),
+            native: Some(NativeSession {
+                session_id: "agy-sess-1".into(),
+                cwd: "/tmp".into(),
+            }),
+            draft: "保留草稿".into(),
+            files: vec![],
+            blocks: vec![prompt("hi"), reply("hello")],
+            interrupted: false,
+            synced_at: Some("v1".into()),
+            source_title: Some("归档测试".into()),
+            last_reply_at: Some(123.0),
+            usage: vec![],
+        };
+        db.save_chat(chat.clone()).unwrap();
+        assert_eq!(db.load_chats().unwrap().len(), 1);
+
+        // Archive locally: removed from active chats, persisted in archived_chats & skipped by cache_history
+        db.archive_chat(chat.clone(), 500.0).unwrap();
+        assert!(db.load_chats().unwrap().is_empty());
+        let archived = db.load_archived_chats().unwrap();
+        assert_eq!(archived.len(), 1);
+        assert_eq!(archived[0].chat.id, "chat-agy-1");
+        assert_eq!(archived[0].chat.draft, "保留草稿");
+        assert_eq!(archived[0].archived_at, 500.0);
+
+        // cache_history must skip archived session
+        let added = db.cache_history(vec![chat.clone()]).unwrap();
+        assert!(added.is_empty());
+        assert!(db.load_chats().unwrap().is_empty());
+
+        // Legacy archived_sessions entry without archived_chats row gets backfilled on cache_history
+        {
+            let conn = db.db.lock().unwrap();
+            conn.execute(
+                "INSERT INTO archived_sessions(native_id) VALUES ('agy:legacy-1')",
+                [],
+            )
+            .unwrap();
+        }
+        let legacy_row = ChatRecord {
+            provider: crate::Provider::Antigravity,
+            id: "chat-legacy-1".into(),
+            title: "旧版归档".into(),
+            project: None,
+            model: "gemini".into(),
+            native: Some(NativeSession {
+                session_id: "legacy-1".into(),
+                cwd: "/tmp".into(),
+            }),
+            draft: "".into(),
+            files: vec![],
+            blocks: vec![],
+            interrupted: false,
+            synced_at: None,
+            source_title: Some("旧版归档".into()),
+            last_reply_at: None,
+            usage: vec![],
+        };
+        let added_legacy = db.cache_history(vec![legacy_row]).unwrap();
+        assert!(added_legacy.is_empty());
+        assert_eq!(db.load_archived_chats().unwrap().len(), 2);
+
+        // Unarchive restores full chat back into chats and removes archive marker
+        let restored = db.unarchive_chat("chat-agy-1".into()).unwrap().unwrap();
+        assert_eq!(restored.title, "归档测试");
+        assert_eq!(restored.blocks.len(), 2);
+        assert_eq!(db.load_chats().unwrap().len(), 1);
+        assert_eq!(db.load_archived_chats().unwrap().len(), 1);
+
+        // Native-archived Codex chat removed without creating local archive entry
+        let codex_chat = ChatRecord {
+            provider: crate::Provider::Codex,
+            id: "chat-codex-1".into(),
+            title: "Codex 会话".into(),
+            project: None,
+            model: "codex".into(),
+            native: Some(NativeSession {
+                session_id: "cx-1".into(),
+                cwd: "/tmp".into(),
+            }),
+            draft: "".into(),
+            files: vec![],
+            blocks: vec![prompt("q")],
+            interrupted: false,
+            synced_at: None,
+            source_title: None,
+            last_reply_at: None,
+            usage: vec![],
+        };
+        db.save_chat(codex_chat.clone()).unwrap();
+        db.delete_chat_without_archive(
+            "chat-codex-1".into(),
+            crate::Provider::Codex,
+            Some("cx-1".into()),
+        )
+        .unwrap();
+        assert_eq!(db.load_chats().unwrap().len(), 1);
+        // Should NOT block re-adding via cache_history once unarchived in Codex
+        let readded = db.cache_history(vec![codex_chat]).unwrap();
+        assert_eq!(readded.len(), 1);
+
+        let _ = std::fs::remove_file(path);
     }
 }

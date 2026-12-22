@@ -27,6 +27,18 @@ import SololabCore
         store.onRemoveChat = { [weak self] id in
             self?.clients.values.forEach { $0.close(id) }
         }
+        store.onArchiveNative = { [weak self] agent, chatID, native in
+            guard let self else {
+                throw HistoryError.Unavailable(message: "ACP 引擎已释放。")
+            }
+            try await self.archiveNativeSession(chatID: chatID, native: native, for: agent)
+        }
+        store.onUnarchiveNative = { [weak self] agent, native in
+            guard let self else {
+                throw HistoryError.Unavailable(message: "ACP 引擎已释放。")
+            }
+            try await self.unarchiveNativeSession(native, for: agent)
+        }
     }
 
     func send(_ chat: Conversation) { clients[chat.agent]?.send(chat) }
@@ -77,6 +89,34 @@ import SololabCore
 
     func history(for agent: Agent = .agy) async throws -> [HistoryEntry] {
         try await clients[agent]?.history() ?? []
+    }
+
+    func archivedHistory(for agent: Agent) async throws -> [HistoryEntry] {
+        guard let client = clients[agent] else {
+            throw HistoryError.Unavailable(message: "尚未接入 ACP")
+        }
+        return try await client.archivedHistory()
+    }
+
+    func archiveNativeSession(chatID: UUID, native: NativeSession, for agent: Agent) async throws {
+        guard let client = clients[agent] else {
+            throw HistoryError.Unavailable(message: "尚未接入 ACP")
+        }
+        try await client.archiveSession(chatID: chatID, sessionID: native.sessionId)
+    }
+
+    func unarchiveNativeSession(_ native: NativeSession, for agent: Agent) async throws {
+        guard let client = clients[agent] else {
+            throw HistoryError.Unavailable(message: "尚未接入 ACP")
+        }
+        try await client.unarchiveSession(sessionID: native.sessionId)
+    }
+
+    func readArchivedHistory(_ native: NativeSession, for agent: Agent) async throws -> [Block] {
+        guard let client = clients[agent] else {
+            throw HistoryError.Unavailable(message: "尚未接入 ACP")
+        }
+        return try await client.readArchived(native)
     }
 
     func refreshSidebar(for agent: Agent = .agy) async {
@@ -407,6 +447,35 @@ import SololabCore
 
     func history() async throws -> [HistoryEntry] {
         try await Task.detached { [core] in try core.listHistory() }.value
+    }
+
+    func archivedHistory() async throws -> [HistoryEntry] {
+        try await Task.detached(priority: .userInitiated) { [core] in
+            try core.listArchivedHistory()
+        }.value
+    }
+
+    func archiveSession(chatID: UUID, sessionID: String) async throws {
+        observers.removeValue(forKey: chatID)?.cancel()
+        decisions[chatID] = nil
+        stoppedByUser.remove(chatID)
+        try await Task.detached(priority: .userInitiated) { [core] in
+            try core.archiveSession(chatId: chatID.uuidString, sessionId: sessionID)
+        }.value
+        versions[sessionID] = nil
+    }
+
+    func unarchiveSession(sessionID: String) async throws {
+        try await Task.detached(priority: .userInitiated) { [core] in
+            try core.unarchiveSession(sessionId: sessionID)
+        }.value
+    }
+
+    func readArchived(_ native: NativeSession) async throws -> [Block] {
+        let replay = try await Task.detached(priority: .userInitiated) { [core] in
+            try core.readArchivedHistory(native: native)
+        }.value
+        return replay.blocks.map(Block.init)
     }
 
     private func read(_ native: NativeSession, local: [SololabCore.Output]) async throws -> (blocks: [Block], model: String?, modelId: String?, thoughtLevel: String?, modeId: String?, catalog: SessionCatalog?) {

@@ -6,6 +6,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
     case general
     case agents
     case usage
+    case archived
     case storage
     case about
 
@@ -16,6 +17,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         case .general: "通用"
         case .agents: "Agent 与 ACP"
         case .usage: "用量统计"
+        case .archived: "已归档聊天"
         case .storage: "工作区与存储"
         case .about: "关于与诊断"
         }
@@ -26,6 +28,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         case .general: "gearshape"
         case .agents: "cpu"
         case .usage: "chart.bar"
+        case .archived: "archivebox"
         case .storage: "externaldrive"
         case .about: "info.circle"
         }
@@ -35,6 +38,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
 struct SettingsView: View {
     @Bindable var settings: AppSettings
     @Bindable var store: WorkbenchStore
+    let engine: RustCoreEngineClient
     let databaseURL: URL
     @Binding var selection: SettingsSection
     @State private var probeTick = 0
@@ -84,6 +88,8 @@ struct SettingsView: View {
                         agentsSection
                     case .usage:
                         UsageSettings(store: store)
+                    case .archived:
+                        ArchivedChatsSettings(store: store, engine: engine, settings: settings)
                     case .storage:
                         storageSection
                     case .about:
@@ -395,6 +401,18 @@ struct SettingsView: View {
                         .font(DS.Typography.code)
                         .monospacedDigit()
                         .foregroundStyle(DS.Color.contentSecondary)
+                }
+
+                rowDivider
+
+                SettingRow(
+                    "已归档聊天",
+                    subtitle: "查看 Codex 原生归档会话与本地隐藏会话，支持预览与取消归档"
+                ) {
+                    ActionButton("查看", variant: .secondary) {
+                        selection = .archived
+                    }
+                    .fixedSize()
                 }
             }
 
