@@ -48,6 +48,7 @@ struct Workbench: View {
                 autoFollowOutput: settings.autoFollowOutput,
                 sendShortcut: settings.sendShortcut
             )
+                .environment(settings)
                 .id(current.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(DS.Color.surfaceCanvas)

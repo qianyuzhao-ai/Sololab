@@ -2,14 +2,45 @@ import AppKit
 import SololabCore
 import SwiftUI
 
+private extension Agent {
+    var menuTitle: String {
+        switch self {
+        case .agy: "Antigravity (agy)"
+        case .grok: "Grok Build (grok)"
+        case .codex: "OpenAI Codex (codex)"
+        case .pi: "Pi Agent (pi)"
+        }
+    }
+}
+
+private extension NSMenuItem {
+    func annotate(_ detail: String) {
+        let detailColor: NSColor = .init(DS.Color.contentSecondary)
+        let label = NSMutableAttributedString(string: title)
+        label.append(NSAttributedString(string: "  " + detail, attributes: [
+            .foregroundColor: detailColor
+        ]))
+        attributedTitle = label
+    }
+}
+
+private extension NSMenu {
+    @MainActor func show(above anchor: NSView) {
+        let offset = size.height + DS.Space.md
+        let y = anchor.isFlipped ? anchor.bounds.minY - offset : anchor.bounds.maxY + offset
+        popUp(positioning: nil, at: NSPoint(x: anchor.bounds.minX, y: y), in: anchor)
+    }
+}
+
 struct AgentPicker: View {
+    @Environment(AppSettings.self) private var settings
     let chat: Conversation
     let selectAgent: (Agent) -> Void
     @State private var hovered = false
     @State private var anchorView: NSView?
     @Environment(\.isEnabled) private var isEnabled
 
-    private let orderedAgents: [Agent] = [.agy, .codex, .grok, .pi]
+    private let orderedAgents: [Agent] = [.agy, .grok, .codex, .pi]
 
     var body: some View {
         Button {
@@ -21,9 +52,9 @@ struct AgentPicker: View {
             .frame(width: DS.Size.controlSm, height: DS.Size.controlSm)
             .background(
                 hovered && isEnabled ? DS.Color.surfaceHover : Color.clear,
-                in: Circle()
+                in: .rect(cornerRadius: DS.Radius.sm)
             )
-            .contentShape(Circle())
+            .contentShape(Rectangle())
         }
         .buttonStyle(DSPressButtonStyle())
         .background(MenuAnchorView(anchorView: $anchorView))
@@ -45,14 +76,19 @@ struct AgentPicker: View {
             }
         }
 
+        menu.addItem(.sectionHeader(title: "切换 CLI"))
         for agent in orderedAgents {
             let isAvailable = agent.provider != nil
-            let title = isAvailable ? agent.rawValue : "\(agent.rawValue) · 暂未接入"
             let item = NSMenuItem(
-                title: title,
+                title: agent.menuTitle,
                 action: isAvailable ? #selector(AgentMenuActionTarget.selectItem(_:)) : nil,
                 keyEquivalent: ""
             )
+            if !isAvailable {
+                item.annotate("暂未接入")
+            } else if agent == settings.defaultAgent {
+                item.annotate("默认")
+            }
             item.target = target
             item.representedObject = agent
             item.image = AgentLogo.menuImage(for: agent, size: DS.Size.iconLg)
@@ -63,11 +99,7 @@ struct AgentPicker: View {
 
         // Keep action target alive for the duration of the modal menu tracking loop.
         withExtendedLifetime(target) {
-            _ = menu.popUp(
-                positioning: nil,
-                at: NSPoint(x: 0, y: anchorView.bounds.height + DS.Space.xs),
-                in: anchorView
-            )
+            menu.show(above: anchorView)
         }
     }
 }
@@ -108,8 +140,7 @@ private struct MenuAnchorView: NSViewRepresentable {
 }
 
 struct ModelEffortPicker: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @Bindable var chat: Conversation
+    let chat: Conversation
     let catalog: SessionCatalog?
     @State private var hovered = false
     @State private var anchorView: NSView?
@@ -134,7 +165,7 @@ struct ModelEffortPicker: View {
               !chat.model.localizedCaseInsensitiveContains(thought) else {
             return chat.model
         }
-        return "\(chat.model) · \(thought)"
+        return chat.agent == .codex ? "\(chat.model) (\(thought))" : "\(chat.model) \(thought)"
     }
 
     var body: some View {
@@ -146,7 +177,7 @@ struct ModelEffortPicker: View {
                     .font(DS.Typography.controlMedium)
                     .foregroundStyle(hovered ? DS.Color.contentPrimary : DS.Color.contentSecondary)
                     .lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down")
+                Image(systemName: "chevron.down")
                     .font(DS.Typography.caption)
                     .foregroundStyle(hovered ? DS.Color.contentSecondary : DS.Color.contentTertiary)
             }
@@ -154,7 +185,7 @@ struct ModelEffortPicker: View {
             .frame(height: DS.Size.controlSm)
             .background(
                 hovered && isEnabled ? DS.Color.surfaceHover : Color.clear,
-                in: .rect(cornerRadius: DS.Radius.full, style: .continuous)
+                in: .rect(cornerRadius: DS.Radius.sm, style: .continuous)
             )
             .contentShape(Rectangle())
         }
@@ -172,152 +203,72 @@ struct ModelEffortPicker: View {
         let menu = NSMenu()
         menu.autoenablesItems = false
 
-        let target = ModelConfigActionTarget { option in
-            chat.modelId = option.id
-            chat.model = option.name
-        }
-
-        populateModelAndThoughtMenu(menu, target: target)
-
-        withExtendedLifetime(target) {
-            _ = menu.popUp(
-                positioning: nil,
-                at: NSPoint(x: 0, y: anchorView.bounds.height + DS.Space.xs),
-                in: anchorView
-            )
-        }
-    }
-
-    private func populateModelAndThoughtMenu(_ menu: NSMenu, target: ModelConfigActionTarget) {
-        menu.addItem(.sectionHeader(title: "模型"))
-        if let models = catalog?.models, !models.isEmpty {
-            let activeId = chat.modelId ?? catalog?.currentModelId
-            let activeName = models.first { $0.id == activeId }?.name ?? chat.model
-            let modelItem = NSMenuItem(title: activeName, action: nil, keyEquivalent: "")
-            modelItem.isEnabled = true
-
-            let submenu = NSMenu(title: "选择模型")
-            submenu.autoenablesItems = false
-            for option in models {
-                let subItem = NSMenuItem(
-                    title: option.name,
-                    action: #selector(ModelConfigActionTarget.selectModel(_:)),
-                    keyEquivalent: ""
-                )
-                subItem.target = target
-                subItem.representedObject = option
-                subItem.state = (activeId == option.id || (activeId == nil && chat.model == option.name)) ? .on : .off
-                subItem.isEnabled = true
-                submenu.addItem(subItem)
+        menu.addItem(.sectionHeader(title: "\(chat.agent.menuTitle) 模型"))
+        let target = ModelConfigActionTarget(chat: chat)
+        if let catalog, !catalog.models.isEmpty || !catalog.thoughtLevels.isEmpty {
+            let options = ModelMenu(chat: chat, catalog: catalog)
+            add(options.main, to: menu, target: target)
+            if !options.more.isEmpty {
+                menu.addItem(.separator())
+                let more = menu.addItem(withTitle: "更多", action: nil, keyEquivalent: "")
+                let submenu = NSMenu()
+                submenu.autoenablesItems = false
+                add(options.more, to: submenu, target: target)
+                more.submenu = submenu
+                if options.more.contains(where: { $0.selected != nil }) { more.state = .on }
             }
-            modelItem.submenu = submenu
-            menu.addItem(modelItem)
         } else {
-            let currentItem = NSMenuItem(title: chat.model, action: nil, keyEquivalent: "")
-            currentItem.state = .on
-            currentItem.isEnabled = false
-            menu.addItem(currentItem)
-
-            let hint = NSMenuItem(
-                title: "正在等待 \(chat.agent.rawValue) 通过 ACP 返回模型列表",
-                action: nil,
-                keyEquivalent: ""
-            )
-            hint.isEnabled = false
-            menu.addItem(hint)
+            let current = menu.addItem(withTitle: chat.model, action: nil, keyEquivalent: "")
+            current.state = .on
+            current.isEnabled = false
+            menu.addItem(withTitle: "正在等待 \(chat.agent.rawValue) 通过 ACP 返回模型列表",
+                         action: nil, keyEquivalent: "").isEnabled = false
         }
-
-        if let levels = catalog?.thoughtLevels, !levels.isEmpty {
-            menu.addItem(.separator())
-            let sliderItem = NSMenuItem()
-            let sliderView = ThoughtLevelSliderView(
-                chat: chat,
-                levels: levels,
-                defaultLevel: catalog?.currentThoughtLevel
-            )
-            .environment(\.colorScheme, colorScheme)
-            let hosting = NSHostingView(rootView: sliderView)
-            hosting.frame = NSRect(origin: .zero, size: hosting.fittingSize)
-            sliderItem.view = hosting
-            menu.addItem(sliderItem)
-        }
-    }
-}
-
-private struct ThoughtLevelSliderView: View {
-    @Bindable var chat: Conversation
-    let levels: [ConfigOptionChoice]
-    let defaultLevel: String?
-
-    private var activeIndex: Int {
-        let currentValue = chat.thoughtLevel ?? defaultLevel
-        if let currentValue, let idx = levels.firstIndex(where: { $0.value == currentValue }) {
-            return idx
-        }
-        return 0
+        withExtendedLifetime(target) { menu.show(above: anchorView) }
     }
 
-    private var indexBinding: Binding<Double> {
-        Binding(
-            get: { Double(activeIndex) },
-            set: { raw in
-                let clamped = min(max(0, Int(raw.rounded())), levels.count - 1)
-                let chosen = levels[clamped]
-                chat.thoughtLevel = chosen.value
-                chat.thoughtLevelName = chosen.name
+    private func add(_ groups: [ModelMenu.Group], to menu: NSMenu, target: ModelConfigActionTarget) {
+        for group in groups {
+            if group.choices.count == 1, let choice = group.choices.first {
+                menu.addItem(target.item(for: choice, title: choice.model?.name ?? summaryTitle))
+                continue
             }
-        )
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: DS.Space.sm) {
-            HStack(spacing: DS.Space.md) {
-                Text("思考程度")
-                    .font(DS.Typography.captionMedium)
-                    .foregroundStyle(DS.Color.contentSecondary)
-                Spacer(minLength: DS.Space.md)
-                Text(levels[activeIndex].name)
-                    .font(DS.Typography.controlMedium)
-                    .foregroundStyle(DS.Color.contentPrimary)
-                    .lineLimit(1)
+            var title = group.name
+            if chat.agent == .codex, let selected = group.selected {
+                title += " · " + selected.title
             }
-
-            if levels.count > 1 {
-                Slider(
-                    value: indexBinding,
-                    in: 0...Double(levels.count - 1),
-                    step: 1
-                )
-                .controlSize(.small)
-
-                HStack(spacing: 0) {
-                    Text(levels.first?.name ?? "")
-                        .font(DS.Typography.caption)
-                        .foregroundStyle(DS.Color.contentTertiary)
-                    Spacer()
-                    Text(levels.last?.name ?? "")
-                        .font(DS.Typography.caption)
-                        .foregroundStyle(DS.Color.contentTertiary)
-                }
+            let item = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
+            if chat.agent == .agy, let preview = group.preview {
+                item.annotate(preview)
             }
+            let submenu = NSMenu()
+            submenu.autoenablesItems = false
+            for choice in group.choices {
+                submenu.addItem(target.item(for: choice, title: choice.title))
+            }
+            item.submenu = submenu
         }
-        .padding(.horizontal, DS.Space.lg)
-        .padding(.vertical, DS.Space.md)
-        .frame(width: DS.Size.menuWidth)
     }
 }
 
 @MainActor
 private final class ModelConfigActionTarget: NSObject {
-    private let onSelectModel: (ModelOption) -> Void
+    let chat: Conversation
 
-    init(onSelectModel: @escaping (ModelOption) -> Void) {
-        self.onSelectModel = onSelectModel
+    init(chat: Conversation) {
+        self.chat = chat
     }
 
-    @objc func selectModel(_ sender: NSMenuItem) {
-        if let option = sender.representedObject as? ModelOption {
-            onSelectModel(option)
-        }
+    func item(for choice: ModelMenu.Choice, title: String) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: #selector(selectChoice(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = choice
+        item.state = choice.selected ? .on : .off
+        if choice.isDefault { item.annotate("默认") }
+        return item
+    }
+
+    @objc private func selectChoice(_ sender: NSMenuItem) {
+        (sender.representedObject as? ModelMenu.Choice)?.apply(to: chat)
     }
 }

@@ -1,3 +1,4 @@
+import SololabCore
 import Foundation
 import Testing
 @testable import Sololab
@@ -57,12 +58,12 @@ import Testing
         #expect(store.current.modelId == "gemini-4-neon")
         #expect(store.current.thoughtLevel == "high")
 
-        // User chooses another model and thinking strength before sending
         let chat = store.current
-        chat.modelId = "claude-opus-5-5"
-        chat.model = "Claude Opus 5.5"
-        chat.thoughtLevel = "medium"
-        chat.thoughtLevelName = "Medium"
+        let menu = ModelMenu(chat: chat, catalog: catalog)
+        #expect(menu.main.map(\.preview) == ["High", "Medium"])
+        let opus = try #require(menu.main.last)
+        let medium = try #require(opus.choices.first { $0.title == "Medium" })
+        medium.apply(to: chat)
         chat.draft = "hello"
         engine.send(chat)
 
@@ -79,5 +80,47 @@ import Testing
         #expect(log.contains("session/set_config_option"))
         #expect(log.contains("claude-opus-5-5"))
         #expect(log.contains("\"value\":\"medium\""))
+    }
+
+    @Test func codexOverflowSeparatesSelectionFromDefault() throws {
+        let models = (1...6).map { ModelOption(id: "m\($0)", name: "Model \($0)") }
+        let catalog = SessionCatalog(
+            modelConfigId: "model", currentModelId: "m1", models: models,
+            thoughtConfigId: "reasoning_effort", currentThoughtLevel: "medium",
+            thoughtLevels: ["medium", "high"].map { ConfigOptionChoice(value: $0, name: $0) }
+        )
+        let chat = Conversation("新聊天", .codex)
+        let menu = ModelMenu(chat: chat, catalog: catalog)
+        #expect(menu.main.map(\.name) == models.prefix(4).map(\.name))
+        #expect(menu.more.map(\.name) == ["Model 5", "Model 6"])
+        let high = try #require(menu.more.first?.choices.last)
+        high.apply(to: chat)
+        let updated = ModelMenu(chat: chat, catalog: catalog)
+        #expect(updated.main.first?.choices.first?.isDefault == true)
+        #expect(updated.main.allSatisfy { $0.selected == nil })
+        #expect(updated.more.first?.selected?.title == "high")
+        #expect(chat.modelId == "m5")
+        #expect(chat.thoughtLevel == "high")
+    }
+
+    @Test func combinedVariantsPreserveModelIDsAndClearSeparateEffort() throws {
+        let catalog = SessionCatalog(
+            modelConfigId: "model", currentModelId: "a", models: [
+                ModelOption(id: "a", name: "Gemini Carbon Low"),
+                ModelOption(id: "b", name: "Orchestrator (Gemini 4 Neon)"),
+                ModelOption(id: "c", name: "Gemini Carbon Medium"),
+                ModelOption(id: "d", name: "Orchestrator (Gemini 4 Carbon)"),
+                ModelOption(id: "e", name: "Other")
+            ], thoughtConfigId: nil, currentThoughtLevel: nil, thoughtLevels: []
+        )
+        let chat = Conversation("新聊天", .agy, thoughtLevel: "high")
+        let menu = ModelMenu(chat: chat, catalog: catalog)
+        #expect(menu.main.map(\.name) == ["Gemini Carbon", "Orchestrator", "Other"])
+        #expect(menu.main.map(\.preview) == ["Low", "Gemini 4 Neon", "Other"])
+        let medium = try #require(menu.main.first?.choices.last)
+        medium.apply(to: chat)
+        #expect(chat.modelId == "c")
+        #expect(chat.model == "Gemini Carbon Medium")
+        #expect(chat.thoughtLevel == nil)
     }
 }
