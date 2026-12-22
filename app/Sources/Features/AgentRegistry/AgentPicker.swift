@@ -2,17 +2,6 @@ import AppKit
 import SololabCore
 import SwiftUI
 
-private extension Agent {
-    var menuTitle: String {
-        switch self {
-        case .agy: "Antigravity (agy)"
-        case .grok: "Grok Build (grok)"
-        case .codex: "OpenAI Codex (codex)"
-        case .pi: "Pi Agent (pi)"
-        }
-    }
-}
-
 private extension NSMenuItem {
     func annotate(_ detail: String) {
         let detailColor: NSColor = .init(DS.Color.contentSecondary)
@@ -195,22 +184,24 @@ struct ModelEffortPicker: View {
         .accessibilityLabel("选择模型和思考强度，当前为 \(summaryTitle)")
     }
 
-    private func presentMenu() {
-        guard isEnabled, let anchorView else { return }
+    static func buildMenu(
+        chat: Conversation,
+        catalog: SessionCatalog?,
+        summaryTitle: String,
+        target: ModelConfigActionTarget
+    ) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
 
-        menu.addItem(.sectionHeader(title: "\(chat.agent.menuTitle) 模型"))
-        let target = ModelConfigActionTarget(chat: chat)
         if let catalog, !catalog.models.isEmpty || !catalog.thoughtLevels.isEmpty {
             let options = ModelMenu(chat: chat, catalog: catalog)
-            add(options.main, to: menu, target: target)
+            add(options.main, to: menu, chat: chat, summaryTitle: summaryTitle, target: target)
             if !options.more.isEmpty {
                 menu.addItem(.separator())
                 let more = menu.addItem(withTitle: "更多", action: nil, keyEquivalent: "")
                 let submenu = NSMenu()
                 submenu.autoenablesItems = false
-                add(options.more, to: submenu, target: target)
+                add(options.more, to: submenu, chat: chat, summaryTitle: summaryTitle, target: target)
                 more.submenu = submenu
                 if options.more.contains(where: { $0.selected != nil }) { more.state = .on }
             }
@@ -221,10 +212,23 @@ struct ModelEffortPicker: View {
             menu.addItem(withTitle: "正在等待 \(chat.agent.rawValue) 通过 ACP 返回模型列表",
                          action: nil, keyEquivalent: "").isEnabled = false
         }
+        return menu
+    }
+
+    private func presentMenu() {
+        guard isEnabled, let anchorView else { return }
+        let target = ModelConfigActionTarget(chat: chat)
+        let menu = Self.buildMenu(chat: chat, catalog: catalog, summaryTitle: summaryTitle, target: target)
         withExtendedLifetime(target) { menu.show(above: anchorView) }
     }
 
-    private func add(_ groups: [ModelMenu.Group], to menu: NSMenu, target: ModelConfigActionTarget) {
+    private static func add(
+        _ groups: [ModelMenu.Group],
+        to menu: NSMenu,
+        chat: Conversation,
+        summaryTitle: String,
+        target: ModelConfigActionTarget
+    ) {
         for group in groups {
             if group.choices.count == 1, let choice = group.choices.first {
                 menu.addItem(target.item(for: choice, title: choice.model?.name ?? summaryTitle))
@@ -249,7 +253,7 @@ struct ModelEffortPicker: View {
 }
 
 @MainActor
-private final class ModelConfigActionTarget: NSObject {
+final class ModelConfigActionTarget: NSObject {
     let chat: Conversation
 
     init(chat: Conversation) {
