@@ -33,6 +33,43 @@ import Testing
         #expect(reopened.chats.count == 1 && reopened.current.draft == "other")
     }
 
+    @Test func sidebarDiscoveryPreservesSelectionGroupingOrderAndArchives() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let db = root.appendingPathComponent("state.db")
+        let store = WorkbenchStore.openWorkspace(at: db, legacy: nil)
+        let draft = store.current
+        draft.draft = "keep draft"
+        store.addProject(root)
+        func entry(_ id: String, _ path: String) -> HistoryEntry {
+            HistoryEntry(native: NativeSession(sessionId: id, cwd: path), title: "Same title", updatedAt: "")
+        }
+        let entries = [entry("one", root.path), entry("two", "/tmp"), entry("two", "/tmp"), entry("three", "/tmp")]
+        try store.mergeHistory(entries)
+        try store.mergeHistory(entries)
+        #expect(store.current === draft && draft.draft == "keep draft")
+        #expect(store.chats.count == 4)
+        let grouped = try #require(store.folderSessions(in: root.lastPathComponent).first)
+        #expect(grouped.native?.sessionId == "one")
+        let standalone = try #require(store.chats.first { $0.native?.sessionId == "two" })
+        #expect(standalone.project == nil && standalone.blocks.isEmpty)
+        store.query = "two"
+        #expect(store.sidebarItems.regular.map(\.id) == [.chat(standalone.id)])
+        store.query = ""
+        store.current = grouped
+        store.togglePin(grouped)
+        store.moveSidebarItems([.chat(standalone.id)], before: .chat(draft.id))
+        let archived = try #require(store.chats.first { $0.native?.sessionId == "three" })
+        store.archiveChat(archived)
+        let restored = WorkbenchStore.openWorkspace(at: db, legacy: nil)
+        try restored.mergeHistory(entries)
+        #expect(restored.current.id == grouped.id)
+        #expect(restored.sidebarItems.pinned.map(\.id) == [.chat(grouped.id)])
+        #expect(restored.sidebarItems.regular.map(\.id) == store.sidebarItems.regular.map(\.id))
+        #expect(restored.chats.count == 3)
+        #expect(!restored.chats.contains { $0.native?.sessionId == "three" })
+    }
+
     @Test func terminalTurnsMergeBeforeSendAndMissingHistoryNeverForks() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -66,10 +103,15 @@ import Testing
         let store = WorkbenchStore.openWorkspace(at: root.appendingPathComponent("state.db"), legacy: nil)
         let engine = RustCoreEngineClient(store: store, executable: executable)
         defer { engine.shutdown() }
-        let entries = try await engine.history()
-        let entry = try #require(entries.first)
-        try await engine.openHistory(entry)
-        let chat = store.current
+        await engine.refreshSidebar()
+        try #require(store.historyError == nil)
+        let chat = try #require(store.chats.first { $0.native?.sessionId == "orig" })
+        let original = chat.native
+        #expect(chat.blocks.isEmpty && store.current !== chat)
+        let requests = try String(contentsOf: root.appendingPathComponent("requests"), encoding: .utf8)
+        #expect(!requests.contains("session/load") && !requests.contains("session/prompt"))
+        store.current = chat
+        await engine.sync(chat)
         try #require(chat.blocks == [.prompt("first", []), .prose("reply")])
         try Data().write(to: root.appendingPathComponent("extra"))
         chat.draft = "from app"
@@ -80,7 +122,7 @@ import Testing
         chat.draft = "keep this"
         engine.send(chat)
         for _ in 0..<300 where chat.running { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(chat.draft == "keep this" && chat.native == entry.native)
+        #expect(chat.draft == "keep this" && chat.native == original)
         let log = try String(contentsOf: root.appendingPathComponent("requests"), encoding: .utf8)
         #expect(!log.contains("session/new") && !log.contains("keep this"))
     }
@@ -96,7 +138,9 @@ import Testing
         let reader = RustCoreEngineClient(store: first)
         let entries = try await reader.history()
         let entry = try #require(entries.first { $0.native.sessionId == id && $0.native.cwd == cwd })
-        try await reader.openHistory(entry)
+        try first.mergeHistory([entry])
+        first.current = try #require(first.chats.first { $0.native?.sessionId == id })
+        await reader.sync(first.current)
         let localID = first.current.id
         reader.shutdown()
         let store = WorkbenchStore.openWorkspace(at: db, legacy: nil)
@@ -113,13 +157,14 @@ import Testing
             for _ in 0..<900 where chat.running { try await Task.sleep(for: .milliseconds(100)) }
             try #require(!chat.running && chat.native?.sessionId == id)
             guard case let .prose(text) = chat.blocks.last else {
-                Issue.record("Failed to continue: \\(String(describing: chat.blocks.last))")
+                Issue.record("Failed to continue: \(String(describing: chat.blocks.last))")
                 return
             }
             #expect(text.contains("SOLOLITE-917"))
         }
         let saved = chat.blocks
-        try await engine.openHistory(entry)
-        #expect(chat.syncError == nil && chat.blocks == saved && store.chats.count == 1)
+        try store.mergeHistory([entry])
+        await engine.sync(chat)
+        #expect(chat.syncError == nil && chat.blocks == saved && store.chats.filter { $0.native?.sessionId == id }.count == 1)
     }
 }

@@ -7,7 +7,7 @@
 | 命令 | Rust 行为 | 界面处理 |
 | --- | --- | --- |
 | `submit(id, directory, text, files, native, cached)` | 按本地 UUID 创建或复用会话，同会话只允许一个在途 prompt。返回空表示已接收，错误文本表示未入队 | 保留输入快照，显示本轮提问和停止按钮 |
-| `listHistory()` | 分页读取 Antigravity 会话元数据 | 在后台调用，按标题、目录或 ID 搜索 |
+| `listHistory()` | 分页读取 Antigravity 会话元数据 | 后台调用，通过 cacheHistory 批量写入新会话元数据，直接在侧栏显示和搜索 |
 | `readHistory(native)` | 按原 ID 及目录回放 | 后台读取，调用 reconcileHistory 合并本地快照 |
 | `takeUpdate(id)` | 状态变化时返回最新 TurnView 并清除更新标记。无变化返回空 | 按会话刷新当前轮，不重复拼接全文。结束后停止读取 |
 | `answer(id, token, choice)` | 校验当前待办及选项，按原始请求 ID 与 optionId 响应一次。同名选项加序号区分 | 显示当前问题，后续请求由 Rust 排队 |

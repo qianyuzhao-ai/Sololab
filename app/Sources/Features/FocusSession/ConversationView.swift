@@ -11,7 +11,13 @@ struct ConversationView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    if chat.blocks.isEmpty {
+                    if chat.blocks.isEmpty && chat.native != nil {
+                        ContentUnavailableView(
+                            chat.syncing ? "正在加载会话" : "暂无可显示的消息",
+                            systemImage: "text.bubble"
+                        )
+                        .padding(.top, DS.Space.xxxl)
+                    } else if chat.blocks.isEmpty {
                         ContentUnavailableView(
                             "新会话",
                             systemImage: "text.bubble",

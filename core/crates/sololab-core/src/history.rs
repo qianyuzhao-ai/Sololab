@@ -69,13 +69,50 @@ impl WorkspaceDb {
             .collect()
     }
 
+    // Insert only newly discovered metadata. Never overwrite drafts, names or transcripts.
+    pub fn cache_history(&self, rows: Vec<ChatRecord>) -> Result<Vec<ChatRecord>, HistoryError> {
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction().map_err(failure)?;
+        let mut added = Vec::new();
+        {
+            let mut insert = tx
+                .prepare(
+                    "INSERT INTO chats(id,native_id,record)
+                 SELECT ?1,?2,?3 WHERE NOT EXISTS
+                 (SELECT 1 FROM archived_sessions WHERE native_id=?2)
+                 ON CONFLICT(native_id) DO NOTHING",
+                )
+                .map_err(failure)?;
+            // load_chats sorts by descending rowid, as does the ACP list by update time.
+            for row in rows.into_iter().rev() {
+                let Some(native) = &row.native else { continue };
+                let bytes = serde_json::to_vec(&row).map_err(failure)?;
+                if insert
+                    .execute(rusqlite::params![row.id, native.session_id, bytes])
+                    .map_err(failure)?
+                    == 1
+                {
+                    added.push(row);
+                }
+            }
+        }
+        tx.commit().map_err(failure)?;
+        added.reverse();
+        Ok(added)
+    }
+
     pub fn remove_chat(&self, id: String) -> Result<(), HistoryError> {
-        self.db
-            .lock()
-            .unwrap()
-            .execute("DELETE FROM chats WHERE id=?1", [id])
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction().map_err(failure)?;
+        tx.execute(
+            "INSERT OR IGNORE INTO archived_sessions(native_id)
+                    SELECT native_id FROM chats WHERE id=?1 AND native_id IS NOT NULL",
+            [&id],
+        )
+        .map_err(failure)?;
+        tx.execute("DELETE FROM chats WHERE id=?1", [id])
             .map_err(failure)?;
-        Ok(())
+        tx.commit().map_err(failure)
     }
     pub fn select_chat(&self, id: String) -> Result<(), HistoryError> {
         self.db

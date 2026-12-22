@@ -60,4 +60,4 @@ Rust 的 [WorkspaceDb](../../core/crates/sololab-core/src/workspace.rs) 打开 `
 
 [历史存储](../../core/crates/sololab-core/src/history.rs)使用 chats 表按本地 UUID 保存快照，原生 ID 唯一。chat_selection 保存上次选择。启动先读取本地快照，再按需同步当前聊天。快照包含工作目录、展示内容、草稿、附件引用和中断标记，排除审批令牌、交互式问题和原始工具参数及输出。
 
-Antigravity 通过 session/list 分页发现会话。独立连接调用 session/load 回放指定 ID 的内容，拒绝交互请求。按提问顺序核对本地与回放，补全截断的回复并追加终端新增轮次。回放不完整或提问分叉时保留本地内容并报错。侧栏归档不删除 CLI 历史。
+启动、回到前台和手动刷新时，Antigravity 通过 session/list 分页发现会话。Rust 在事务中按原生 ID 去重，仅为新会话保存侧栏元数据，跳过 archived_sessions 中已归档的 ID。现有标题、草稿、正文和手动排序保持不变。独立连接调用 session/load 回放指定 ID 的内容，拒绝交互请求。按提问顺序核对本地与回放，补全截断的回复并追加终端新增轮次。回放不完整或提问分叉时保留本地内容并报错。侧栏归档不删除 CLI 历史。

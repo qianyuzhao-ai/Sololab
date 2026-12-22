@@ -8,7 +8,6 @@ struct Workbench: View {
     let engine: RustCoreEngineClient
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var lab = false
-    @State private var history = false
     private var current: Conversation { store.current }
 
     var body: some View {
@@ -17,7 +16,7 @@ struct Workbench: View {
                 store: store,
                 theme: $theme,
                 onOpenDesignLab: { lab = true },
-                onOpenHistory: { history = true },
+                onRefreshHistory: refreshHistory,
                 onOpenSettings: { lab = true }
             )
             .navigationSplitViewColumnWidth(
@@ -89,11 +88,12 @@ struct Workbench: View {
             .opacity(0)
             .accessibilityHidden(true)
         )
+        .task { await engine.refreshSidebar() }
         .task(id: current.id) { [current] in
-            if !history { await engine.sync(current) }
+            await engine.sync(current)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if !history { Task { [current] in await engine.sync(current) } }
+            refreshHistory()
         }
         .task(id: current.draft) { [current] in
             do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
@@ -110,9 +110,11 @@ struct Workbench: View {
         }
         .preferredColorScheme(theme)
         .sheet(isPresented: $lab) { DesignLab() }
-        .sheet(isPresented: $history) {
-            HistoryBrowser(engine: engine)
-        }
+    }
+
+    private func refreshHistory() {
+        Task { await engine.refreshSidebar() }
+        Task { [current] in await engine.sync(current) }
     }
 
     private func toggleSidebar() {

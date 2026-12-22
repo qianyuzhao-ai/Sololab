@@ -15,7 +15,7 @@ struct Sidebar: View {
     @Bindable var store: WorkbenchStore
     @Binding var theme: ColorScheme?
     var onOpenDesignLab: (() -> Void)?
-    var onOpenHistory: (() -> Void)?
+    var onRefreshHistory: (() -> Void)?
     var onOpenSettings: (() -> Void)?
 
     private var nextAppearanceIcon: String {
@@ -36,7 +36,13 @@ struct Sidebar: View {
                     if !items.regular.isEmpty { rows(items.regular) }
 
                     if items.pinned.isEmpty && items.regular.isEmpty {
-                        emptyWorkspaceHint
+                        if store.query.isEmpty {
+                            emptyWorkspaceHint
+                        } else {
+                            Text("没有匹配的会话或项目")
+                                .font(DS.Typography.control)
+                                .foregroundStyle(DS.Color.contentSecondary)
+                        }
                     }
                 }
                 .padding(.horizontal, DS.Space.md)
@@ -44,7 +50,15 @@ struct Sidebar: View {
                 .padding(.bottom, DS.Space.lg)
             }
             .scrollEdgeEffectStyle(.soft, for: .all)
-            .onChange(of: store.chats.count) {
+            .safeAreaInset(edge: .top, spacing: DS.Space.xs) {
+                if onRefreshHistory != nil {
+                    HStack {
+                        SearchField("搜索会话、目录或 ID", text: $store.query)
+                    }
+                    .padding(.horizontal, DS.Space.lg)
+                }
+            }
+            .onChange(of: store.current.id) {
                 withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
                     proxy.scrollTo(store.current.id)
                 }
@@ -100,8 +114,15 @@ struct Sidebar: View {
                         theme = currentAppearance == .light ? .dark : .light
                     }
 
-                    if let onOpenHistory {
-                        IconButton("clock.arrow.circlepath", label: "Antigravity 会话历史", action: onOpenHistory)
+                    if let onRefreshHistory {
+                        if store.refreshingHistory {
+                    ProgressView().controlSize(.small).accessibilityLabel("正在刷新会话列表")
+                } else if let error = store.historyError {
+                    IconButton("exclamationmark.triangle", label: "会话列表刷新失败，点击重试", action: onRefreshHistory)
+                        .help(error)
+                } else {
+                    IconButton("arrow.clockwise", label: "刷新 Antigravity 会话", action: onRefreshHistory)
+                }
                     }
                     if let onOpenDesignLab {
                         IconButton("flask", label: "规范总览  ⇧⌘D", action: onOpenDesignLab)
@@ -329,7 +350,8 @@ private struct SidebarChatTabRow: View {
         if let project = chat.project {
             return "\(chat.agent.rawValue) (\(chat.model)) · \(project) · \(chat.title)"
         }
-        return "\(chat.agent.rawValue) (\(chat.model)) · 无项目分组 · \(chat.title)"
+        let directory = chat.native?.cwd ?? "无项目分组"
+        return "\(chat.agent.rawValue) (\(chat.model)) · \(directory) · \(chat.title)"
     }
 
     var body: some View {

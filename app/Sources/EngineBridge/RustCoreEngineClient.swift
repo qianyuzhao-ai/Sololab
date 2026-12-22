@@ -38,6 +38,7 @@ import SololabCore
         }
         var start = chat.blocks.count
         let prompt = Block.prompt(text, files.map { URL(fileURLWithPath: $0).lastPathComponent })
+        chat.origin = .active
         chat.pendingInput = (text, files)
         chat.blocks.append(prompt)
         chat.draft = ""
@@ -115,6 +116,7 @@ import SololabCore
         do {
             let blocks = try await read(native, local: chat.blocks.compactMap(\.stored))
             if chat.blocks != blocks { chat.blocks = blocks }
+            chat.origin = .active
             chat.syncError = nil
             store?.persist(chat)
         } catch is CancellationError {
@@ -123,18 +125,19 @@ import SololabCore
         }
     }
 
-    func openHistory(_ entry: HistoryEntry) async throws {
-        guard let store else { return }
-        if let chat = store.chats.first(where: { $0.native?.sessionId == entry.native.sessionId }) {
-            if let project = chat.project { store.expandedProjects.insert(project) }
-            store.query = ""
-            store.current = chat
-            await sync(chat)
-            return
+    func refreshSidebar() async {
+        guard let store, !store.refreshingHistory else { return }
+        store.refreshingHistory = true
+        defer { store.refreshingHistory = false }
+        do {
+            let entries = try await history()
+            try Task.checkCancellation()
+            try store.mergeHistory(entries)
+            store.historyError = nil
+        } catch is CancellationError {
+        } catch {
+            store.historyError = String(describing: error)
         }
-        let blocks = try await read(entry.native, local: [])
-        guard !store.chats.contains(where: { $0.native?.sessionId == entry.native.sessionId }) else { return }
-        store.importChat(entry, blocks: blocks)
     }
 
     func shutdown() {
