@@ -4,6 +4,7 @@ import SololabCore
 /// Routes by conversation owner, never by the currently visible picker.
 @MainActor final class RustCoreEngineClient: CoreEngineClient {
     private let clients: [Agent: AgentConnection]
+    private var starting = false
     private weak var store: WorkbenchStore?
 
     convenience init(store: WorkbenchStore, executable: URL? = nil) {
@@ -34,8 +35,12 @@ import SololabCore
     func sync(_ chat: Conversation) async { await clients[chat.agent]?.sync(chat) }
 
     func start(autoSync: Bool) async {
-        guard let store, store.launchStatus != nil else { return }
-        defer { store.launchStatus = nil }
+        guard let store, store.launchStatus != nil, !starting else { return }
+        starting = true
+        defer {
+            starting = false
+            store.launchStatus = nil
+        }
         let tasks = clients.values.map { client in
             Task { await client.start(autoSync: autoSync) }
         }
@@ -218,7 +223,7 @@ import SololabCore
         do {
             let result = try await read(native, local: chat.blocks.compactMap(\.stored))
             guard !closed, chat.native == native, !chat.running else { return }
-            if let catalog = result.catalog, store?.agentCatalogs[agent] == nil {
+            if let catalog = result.catalog, store?.launchStatus == nil, store?.agentCatalogs[agent] == nil {
                 store?.updateCatalog(catalog, for: agent)
             }
             let modelChanged = result.model != nil && chat.model != result.model
@@ -247,16 +252,30 @@ import SololabCore
         do {
             try await Task.detached { [core] in try core.prepareCli() }.value
             guard !closed else { return }
-            if autoSync {
-                store.launchStatus = "正在同步最近会话"
-                await synchronizeRecent()
-            }
-            guard !closed else { return }
+        } catch {
+            store.historyErrors[agent] = String(describing: error)
+            return
+        }
+        store.launchStatus = autoSync ? "正在读取模型并同步最近会话" : "正在读取可用模型"
+        // Listing and probing share the warm ACP link. History replay uses
+        // independent links, so it can overlap discovery after listing.
+        let entries = autoSync ? await refreshSidebar() : []
+        guard !closed else { return }
+        async let discovery: Void = discoverModels()
+        if autoSync && store.historyErrors[agent] == nil {
+            await replayRecent(entries, in: store)
+        }
+        await discovery
+    }
+
+    private func discoverModels() async {
+        guard let store, !closed else { return }
+        do {
             let catalog = try await Task.detached { [core] in try core.discoverCatalog() }.value
             guard !closed else { return }
             store.updateCatalog(catalog, for: agent)
         } catch {
-            store.historyErrors[agent] = String(describing: error)
+            store.catalogErrors[agent] = "读取模型失败：\(error)"
         }
     }
 
@@ -268,6 +287,10 @@ import SololabCore
         defer { synchronizing = false }
         let entries = await refreshSidebar()
         guard !closed, !Task.isCancelled, store.historyErrors[agent] == nil else { return }
+        await replayRecent(entries, in: store)
+    }
+
+    private func replayRecent(_ entries: [HistoryEntry], in store: WorkbenchStore) async {
         let selected = store.current
         await sync(selected)
         let chats = Dictionary(store.chats.filter { $0.agent == agent }.compactMap { chat in

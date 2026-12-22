@@ -16,14 +16,17 @@ import SololabCore
     var query = ""
     var launchStatus: String? = "正在连接本地 CLI"
     var historyErrors: [Agent: String] = [:]
+    var catalogErrors: [Agent: String] = [:]
     var agentCatalogs: [Agent: SessionCatalog] = [:]
     var preferredDefaultAgent: (() -> Agent)?
     var preferredDefaultModelId: ((Agent) -> String?)?
     var historyError: String? {
-        guard !historyErrors.isEmpty else { return nil }
-        return Agent.allCases.compactMap { agent in
-            historyErrors[agent].map { "\(agent.rawValue) · \($0)" }
-        }.joined(separator: "\n")
+        let errors = Agent.allCases.flatMap { agent in
+            [historyErrors[agent], catalogErrors[agent]].compactMap { message in
+                message.map { "\(agent.rawValue) · \($0)" }
+            }
+        }
+        return errors.isEmpty ? nil : errors.joined(separator: "\n")
     }
     private var hiddenSessions: [Agent: Set<String>] = [:]
     private var database: WorkspaceDb?
@@ -524,6 +527,7 @@ import SololabCore
 
     func updateCatalog(_ catalog: SessionCatalog, for agent: Agent) {
         guard !catalog.models.isEmpty || !catalog.thoughtLevels.isEmpty else { return }
+        catalogErrors[agent] = nil
         agentCatalogs[agent] = catalog
         let preferredModel = preferredDefaultModelId?(agent)
         for chat in chats where chat.agent == agent && chat.native == nil && chat.blocks.isEmpty {

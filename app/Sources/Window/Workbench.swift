@@ -9,7 +9,6 @@ struct Workbench: View {
     let settings: AppSettings
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var lab = false
-    @State private var showLaunch = true
     @State private var draftSave: Task<Void, Never>?
     private var current: Conversation { store.current }
 
@@ -28,6 +27,31 @@ struct Workbench: View {
     }
 
     var body: some View {
+        Group {
+            if let status = store.launchStatus {
+                VStack(spacing: DS.Space.lg) {
+                    ProgressView().controlSize(.large)
+                    Text("Sololab").font(DS.Typography.title)
+                    Text(status)
+                        .font(DS.Typography.control)
+                        .foregroundStyle(DS.Color.contentSecondary)
+                        .contentTransition(.opacity)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(DS.Color.surfaceCanvas)
+                .accessibilityElement(children: .combine)
+                .transition(.opacity)
+            } else {
+                workspace
+            }
+        }
+        .frame(minWidth: 900, minHeight: 620)
+        .preferredColorScheme(settings.colorScheme)
+        .animation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduced), value: store.launchStatus)
+        .task { await engine.start(autoSync: settings.autoRefreshHistory) }
+    }
+
+    private var workspace: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             Sidebar(
                 store: store,
@@ -66,7 +90,7 @@ struct Workbench: View {
                         .help("新聊天（无项目分组）  ⌘N")
                     }
 
-                    if current.syncing || (!showLaunch && store.launchStatus != nil) {
+                    if current.syncing {
                         ToolbarItem(placement: .automatic) {
                             ProgressView()
                                 .controlSize(.small)
@@ -107,7 +131,6 @@ struct Workbench: View {
                 }
         }
         .navigationSplitViewStyle(.balanced)
-        .frame(minWidth: 900, minHeight: 620)
         .background(
             Group {
                 Button("") { toggleSidebar() }
@@ -120,32 +143,6 @@ struct Workbench: View {
             .opacity(0)
             .accessibilityHidden(true)
         )
-        .overlay {
-            if showLaunch, let status = store.launchStatus {
-                VStack(spacing: DS.Space.lg) {
-                    ProgressView().controlSize(.large)
-                    Text("Sololab").font(DS.Typography.title)
-                    Text(status)
-                        .font(DS.Typography.control)
-                        .foregroundStyle(DS.Color.contentSecondary)
-                        .contentTransition(.opacity)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(DS.Color.surfaceCanvas)
-                .accessibilityElement(children: .combine)
-                .transition(.opacity)
-            }
-        }
-        .animation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduced), value: showLaunch)
-        .animation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduced), value: store.launchStatus)
-        .task {
-            await engine.start(autoSync: settings.autoRefreshHistory)
-        }
-        .task {
-            // Slow or unavailable CLIs must never hold the window hostage.
-            try? await Task.sleep(for: .milliseconds(1200))
-            showLaunch = false
-        }
         .onChange(of: current.id) {
             Task { [current] in await engine.sync(current) }
         }
@@ -173,7 +170,6 @@ struct Workbench: View {
         } message: {
             Text(store.storageError ?? "")
         }
-        .preferredColorScheme(settings.colorScheme)
         .sheet(isPresented: $lab) { DesignLab() }
     }
 

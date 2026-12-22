@@ -105,4 +105,61 @@ import Testing
         #expect(store.historyError != nil && store.launchStatus == nil)
         #expect(store.current.draft == "local" && !store.current.syncing)
     }
+
+    @Test(arguments: ["catalog", "history"])
+    func launchWaitsForBothCatalogAndReplay(blocked: String) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = root.appendingPathComponent("agy")
+        let script = #"""
+        #!/bin/sh
+        [ "$#" -eq 1 ] && [ "$1" = "acp" ] || exit 64
+        cd "$(dirname "$0")"
+        gate() {
+            touch "$1"
+            while [ -f "block-$1" ]; do sleep 0.05; done
+        }
+        while IFS= read -r line; do
+            id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+            case "$line" in
+            *initialize*) result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}}}' ;;
+            *session/list*) result='{"sessions":[{"sessionId":"recent","title":"recent","cwd":"'"$PWD"'","updatedAt":"1"}]}' ;;
+            *session/new*)
+                gate catalog
+                result='{"sessionId":"probe","models":{"currentModelId":"default","availableModels":[{"modelId":"default","name":"Default"}]}}' ;;
+            *session/load*)
+                gate history
+                result='{"sessionId":"recent","models":{"currentModelId":"other","availableModels":[{"modelId":"other","name":"Other"}]}}' ;;
+            *) exit 1 ;;
+            esac
+            echo '{"jsonrpc":"2.0","id":'"$id"',"result":'"$result"'}'
+        done
+        """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let gate = root.appendingPathComponent("block-" + blocked)
+        try Data().write(to: gate)
+        let store = WorkbenchStore(chats: [])
+        let engine = RustCoreEngineClient(store: store, executable: executable)
+        defer { engine.shutdown() }
+        let startup = Task { await engine.start(autoSync: true) }
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
+            let ready = blocked == "history" ? store.agentCatalogs[.agy] != nil
+                : store.chats.contains { $0.syncedAt == "1" }
+            if ready && FileManager.default.fileExists(atPath: root.appendingPathComponent(blocked).path) { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent(blocked).path))
+        #expect(store.launchStatus != nil)
+        #expect((store.agentCatalogs[.agy] == nil) == (blocked == "catalog"))
+        #expect(store.chats.contains { $0.syncedAt == "1" } == (blocked == "catalog"))
+        try FileManager.default.removeItem(at: gate)
+        await startup.value
+        #expect(store.launchStatus == nil && store.historyError == nil)
+        #expect(store.chats.contains { $0.syncedAt == "1" })
+        #expect(store.agentCatalogs[.agy]?.currentModelId == "default")
+        #expect(store.current.modelId == "default")
+    }
 }
