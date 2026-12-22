@@ -31,6 +31,7 @@ struct EmptySessionStageView: View {
 
                 VStack(alignment: .leading, spacing: DS.Space.xs) {
                     Text(chat.title)
+                        .lineLimit(2)
                         .font(DS.Typography.title)
                         .tracking(DS.Typography.titleTracking)
                         .foregroundStyle(DS.Color.contentPrimary)
@@ -69,6 +70,53 @@ struct EmptySessionStageView: View {
         .padding(.top, DS.Space.xxxl)
         .padding(.top, DS.Space.xxl)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Keep the error separate from the saved conversation and the composer.
+struct SessionSyncFailureView: View {
+    let chat: Conversation
+    let reason: String
+    let projectMissing: Bool
+    let retry: () -> Void
+
+    private var title: String {
+        if chat.syncing { return "正在重新加载 \(chat.agent.rawValue) 会话…" }
+        if chat.blocks.isEmpty { return "无法加载 \(chat.agent.rawValue) 会话" }
+        return "\(chat.agent.rawValue) 同步失败，当前显示本地记录"
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: DS.Space.lg) {
+            Image(systemName: "exclamationmark.circle")
+                .font(DS.Typography.title)
+                .foregroundStyle(DS.Color.statusWarning)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: DS.Space.sm) {
+                Text(title)
+                    .font(DS.Typography.title)
+                    .foregroundStyle(DS.Color.contentPrimary)
+                Text(verbatim: projectMissing ? "项目目录不可访问。请在侧边栏右键重新定位目录。" : reason)
+                    .font(DS.Typography.control)
+                    .foregroundStyle(DS.Color.contentSecondary)
+                    .lineLimit(3)
+                    .textSelection(.enabled)
+                if let path = chat.native?.cwd, !path.isEmpty {
+                    Label((path as NSString).abbreviatingWithTildeInPath, systemImage: "folder")
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(DS.Color.contentSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(path)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            ActionButton("重试", systemImage: "arrow.clockwise", action: retry)
+                .disabled(chat.syncing)
+                .fixedSize()
+        }
+        .padding(DS.Space.xl)
+        .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.md, style: .continuous))
     }
 }
 

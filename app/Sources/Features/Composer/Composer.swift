@@ -23,7 +23,7 @@ struct Composer: View {
     private var canAttach: Bool { isEnabled && chat.canAttachFiles }
     private var hasQueueTray: Bool { chat.pendingInterjection != nil || !chat.queuedPrompts.isEmpty }
     private var disabled: Bool {
-        chat.syncing || (!busy && !hasInput)
+        chat.syncing || chat.syncError != nil || (!busy && !hasInput)
     }
 
     private var queueShortcutHint: String {
@@ -34,8 +34,15 @@ struct Composer: View {
         sendShortcut == .commandReturn ? "⌥⌘⏎" : "⌘⏎"
     }
 
+    private var placeholder: String {
+        if chat.syncError != nil { return "可以先写草稿，重新加载会话后再发送…" }
+        if busy { return "输入下一条消息：\(queueShortcutHint) 排队，\(interjectShortcutHint) 插话…" }
+        return "向 \(chat.agent.rawValue) 提问，输入 / 选择技能，或拖入图片、视频和文件…"
+    }
+
     private var submitTooltip: String {
         if busy { return "停止当前回复" }
+        if chat.syncError != nil { return "请先重试加载会话，草稿会保留" }
         return sendShortcut == .commandReturn ? "发送  ⌘⏎" : "发送  ⏎"
     }
 
@@ -67,11 +74,11 @@ struct Composer: View {
         let clampedSelection = skills.isEmpty ? 0 : min(max(0, selectedSkillIndex), skills.count - 1)
 
         VStack(alignment: .leading, spacing: DS.Space.md) {
-            if chat.agent == .pi && chat.blocks.isEmpty {
+            if chat.agent == .pi && chat.blocks.isEmpty && chat.syncError == nil {
                 Text("Pi 的工具审批由扩展控制。未配置审批扩展时，工具可能直接执行。")
                     .font(DS.Typography.caption)
                     .foregroundStyle(DS.Color.contentSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(2)
             }
 
             if isSkillPanelVisible {
@@ -89,7 +96,7 @@ struct Composer: View {
                     pendingInterjection: chat.pendingInterjection,
                     queuedPrompts: chat.queuedPrompts,
                     isBusy: busy,
-                    isSyncing: chat.syncing,
+                    isSyncing: chat.syncing || chat.syncError != nil,
                     onCancelInterjection: {
                         withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
                             chat.cancelPendingInterjection(restoreToDraft: true)
@@ -242,11 +249,7 @@ struct Composer: View {
     private func editor(skills: [SlashCommandItem], selection: Int) -> some View {
         ZStack(alignment: .topLeading) {
             if chat.draft.isEmpty {
-                Text(
-                    busy
-                        ? "输入下一条消息：\(queueShortcutHint) 排队，\(interjectShortcutHint) 插话…"
-                        : "向 \(chat.agent.rawValue) 提问，输入 / 选择技能，或拖入图片、视频和文件…"
-                )
+                Text(placeholder)
                     .font(DS.Typography.bodyReading)
                     .lineSpacing(DS.Typography.bodyReadingLineSpacing)
                     .foregroundStyle(DS.Color.contentTertiary)

@@ -263,7 +263,7 @@ import SololabCore
     ) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !files.isEmpty, !chat.running, !chat.syncing, !chat.isExternallyLocked,
-              !chat.waiting, chat.agent == agent else { return false }
+              !chat.waiting, chat.syncError == nil, chat.agent == agent else { return false }
         var directory: String?
         if let project = chat.project {
             guard let folder = store?.workspaceProjects.first(where: { $0.name == project }) else {
@@ -309,7 +309,6 @@ import SololabCore
             chat.files = []
         }
         chat.running = true
-        chat.syncError = nil
         chat.lastDiagnostic = nil
         chat.bumpRevision()
         store?.persist(chat)
@@ -536,8 +535,17 @@ import SololabCore
             chat.isExternallyLocked = true
             chat.syncError = nil
         } catch {
-            chat.syncError = "同步失败，已保留本地记录。\(error)"
+            guard !closed, chat.native == native, !chat.running else { return }
+            chat.syncError = Self.historyFailureReason(error)
         }
+    }
+
+    private static func historyFailureReason(_ error: Error) -> String {
+        guard case HistoryError.Unavailable(let message) = error else {
+            return "无法读取会话记录，请检查连接后重试。"
+        }
+        let reason = message.prefix(320).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return reason.isEmpty ? "无法读取会话记录，请检查连接后重试。" : reason
     }
 
     func start(autoSync: Bool) async {
@@ -547,7 +555,13 @@ import SololabCore
             try await Task.detached { [core] in try core.prepareCli() }.value
             guard !closed else { return }
         } catch {
-            store.historyErrors[agent] = String(describing: error)
+            guard !closed else { return }
+            let reason = Self.historyFailureReason(error)
+            store.historyErrors[agent] = reason
+            let chat = store.current
+            if autoSync, chat.agent == agent, chat.native != nil, !chat.running, !chat.syncing {
+                chat.syncError = reason
+            }
             return
         }
         store.launch?.finish(.connecting, for: agent)
@@ -556,7 +570,7 @@ import SololabCore
         let entries = autoSync ? await refreshSidebar() : []
         guard !closed else { return }
         async let discovery: Void = discoverModels()
-        if autoSync && store.historyErrors[agent] == nil {
+        if autoSync {
             await replayRecent(entries, in: store)
         }
         store.launch?.finish(.history, for: agent)
@@ -582,11 +596,12 @@ import SololabCore
         synchronizing = true
         defer { synchronizing = false }
         let entries = await refreshSidebar()
-        guard !closed, !Task.isCancelled, store.historyErrors[agent] == nil else { return }
+        guard !closed, !Task.isCancelled else { return }
         await replayRecent(entries, in: store)
     }
 
     private func replayRecent(_ entries: [HistoryEntry], in store: WorkbenchStore) async {
+        // A failed list request does not tell us whether the selected session can load.
         let selected = store.current
         await sync(selected)
         let chats = Dictionary(store.chats.filter { $0.agent == agent }.compactMap { chat in
@@ -617,7 +632,7 @@ import SololabCore
         } catch is CancellationError {
         } catch {
             versions.removeAll()
-            store.historyErrors[agent] = String(describing: error)
+            store.historyErrors[agent] = Self.historyFailureReason(error)
         }
         return []
     }

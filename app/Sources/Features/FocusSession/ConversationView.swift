@@ -16,37 +16,55 @@ struct ConversationView: View {
     nonisolated static func nearBottom(_ geometry: ScrollGeometry) -> Bool {
         // Pulling down on a conversation that already fits shouldn't show the button.
         guard geometry.contentSize.height > geometry.containerSize.height else { return true }
-        // visibleRect extends behind the composer and any sync error banner.
+        // visibleRect extends behind the composer.
         let readingBottom = geometry.visibleRect.maxY - geometry.contentInsets.bottom
         return geometry.contentSize.height - readingBottom <= DS.Space.xxxl * 2
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            // Keep retry visible even when a cached transcript is scrolled to the end.
+            if let error = chat.syncError {
+                SessionSyncFailureView(
+                    chat: chat,
+                    reason: error,
+                    projectMissing: projectInfo?.directoryMissing == true
+                ) {
+                    Task { await engine.sync(chat, checkAccess: true) }
+                }
+                .frame(maxWidth: DS.Size.readingMaxWidth)
+                .padding(.horizontal, DS.Space.xxxl)
+                .padding(.top, DS.Space.xl)
+            }
+            transcript
+        }
+    }
+
+    private var transcript: some View {
         let turns = TurnGrouping.build(blocks: chat.blocks, isSessionRunning: chat.running)
 
-        ScrollViewReader { proxy in
+        return ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.Space.xxl) {
-                    if turns.isEmpty {
+                    if turns.isEmpty && chat.syncError == nil {
                         EmptySessionStageView(chat: chat, projectInfo: projectInfo)
-                    } else {
-                        ForEach(turns) { turn in
-                            ConversationTurnView(
-                                turn: turn,
-                                agent: chat.agent,
-                                workspaceName: chat.project,
-                                answer: { choice in engine.answer(choice, in: chat) }
-                            )
-                        }
+                    }
+                    ForEach(turns) { turn in
+                        ConversationTurnView(
+                            turn: turn,
+                            agent: chat.agent,
+                            workspaceName: chat.project,
+                            answer: { choice in engine.answer(choice, in: chat) }
+                        )
                     }
 
-                    if projectInfo?.directoryMissing == true {
+                    if chat.syncError == nil, projectInfo?.directoryMissing == true {
                         SessionStatusBanner(
                             icon: "folder.badge.questionmark",
                             message: "项目原目录不可访问，历史记录保持只读。请在侧边栏右键重新定位目录。",
                             isWarning: true
                         )
-                    } else if chat.origin == .interrupted && !chat.running && !chat.isExternallyLocked {
+                    } else if chat.syncError == nil, chat.origin == .interrupted && !chat.running && !chat.isExternallyLocked {
                         SessionStatusBanner(
                             icon: "exclamationmark.arrow.trianglehead.2.clockwise.rotate.90",
                             message: "上一轮对话在完成前中断，已保留最后保存的本地记录。发送新消息将继续会话。"
@@ -98,15 +116,7 @@ struct ConversationView: View {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 GlassEffectContainer(spacing: DS.Space.md) {
-                    VStack(spacing: DS.Space.sm) {
-                        if let error = chat.syncError {
-                            SessionStatusBanner(
-                                icon: "exclamationmark.circle",
-                                message: error,
-                                isWarning: true
-                            )
-                        }
-
+                    Group {
                         if chat.isExternallyLocked {
                             lockedComposer
                         } else {
@@ -159,7 +169,7 @@ struct ConversationView: View {
                     .font(DS.Typography.control)
                     .foregroundStyle(DS.Color.contentSecondary)
             }
-            .fixedSize(horizontal: false, vertical: true)
+            .lineLimit(2)
             .accessibilityElement(children: .combine)
 
             Spacer(minLength: 0)
