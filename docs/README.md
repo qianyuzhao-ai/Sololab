@@ -9,11 +9,11 @@
 - **接入范围**　V1 计划通过 ACP 接入四个 CLI，包括 Google Antigravity（反重力）、Codex、Grok Build 和 Pi。
 - **本地 CLI 历史**　V1 计划支持查看四个 CLI 在终端中已有的对话，并从 Sololab 续接原会话。无法续接时保留可读取的历史。
 - **界面与交互**　参考 Dia、Arc 和 Craft，采用内嵌圆角画布、可折叠染色分组侧边栏和悬浮输入框。
-- **技术架构与双仓库组织**　采用前后端物理拆分的双仓库结构：**`Sololab-Swift`**（当前仓库）负责 SwiftUI + AppKit 原生界面与 Agent 友好设计系统；**`Sololab-Rust`** 独立仓库负责业务逻辑、持久化与 ACP 运行时，两仓通过 UniFFI（`SololabCore.xcframework`）桥接。
+- **单仓开发**　`app/` 放 SwiftUI 与 AppKit 客户端，`core/` 放 Rust 内核。应用构建先生成 Rust 静态库和绑定，协议样本与验收标准随代码一起维护。
 
 ### 当前进度
 
-V1 已开始接入真实 CLI。主窗口通过 Swift 的 `CoreEngineClient` 接口调用本机 `agy acp`，支持 Antigravity 多轮对话、工具事件、审批和停止。Rust UniFFI 桥、历史恢复及其余 CLI 尚未接入。运行方法见[客户端说明](../app/README.md)。
+主应用已通过 UniFFI 静态链接同仓 Rust 内核。Antigravity 的进程、会话、工具、审批、停止和附件处理全部由 Rust 负责。SQLite 保存项目和侧栏布局。聊天历史恢复及另外三家 CLI 尚未接入。首次运行请先执行 `./scripts/build-core.sh`，详见[客户端说明](../app/README.md)。
 
 ### 当前仓库导览（`Sololab-Swift`）
 
@@ -22,6 +22,7 @@ V1 已开始接入真实 CLI。主窗口通过 Swift 的 `CoreEngineClient` 接�
 | [DESIGN.md](../DESIGN.md) | 设计系统唯一事实源（AppKit 动态语义色、排版、圆角、间距、阴影与弹簧令牌） |
 | [AGENTS.md](../AGENTS.md) | Agent 编码与 UI 改动强制规范（组件契约与提交前校验命令） |
 | [app/README.md](../app/README.md) | macOS SwiftPM 工程运行方式、快捷键、设计系统命令与源码目录说明 |
+| [core/README.md](../core/README.md) | Rust workspace、ACP 读帧器和离线验证命令 |
 | `scripts/` | 本地启动脚本（`run-app.sh`）、令牌生成器（`ds-theme.swift`）与设计系统静态校验器（`ds-validate.swift`） |
 
 ### V1 文档索引
@@ -31,8 +32,8 @@ V1 已开始接入真实 CLI。主窗口通过 Swift 的 `CoreEngineClient` 接�
 | [产品规格](./V1/product-spec.md) | V1 功能范围、用户流程、历史恢复与数据边界 |
 | [CLI 输出与界面适配](./V1/output-and-ui.md) | Phase 0 前置调研、事件显示规则与回放样本 |
 | [设计系统与交互规范](./V1/design-system-and-ux.md) | 视觉语言、核心界面、动效与无障碍适配 |
-| [技术架构](./V1/architecture.md) | Swift 与 Rust 分层、UniFFI 桥接、双仓库拓扑与工程目录结构 |
+| [技术架构](./V1/architecture.md) | Swift 与 Rust 分层、UniFFI 桥接、单仓构建、进程管理与数据归属 |
 | [ACP 兼容性与权限审批](./V1/acp-compatibility.md) | 四个 CLI 的启动命令、握手记录与审批差异 |
-| [引擎契约](./V1/engine-contract.md) | 模拟引擎与真实引擎共用的状态、事件和进程生命周期 |
+| [引擎契约](./V1/engine-contract.md) | UniFFI 命令与 Rust 快照、事件、审批和进程生命周期 |
 | [实施路线图](./V1/roadmap.md) | Phase 0 至 Phase 4 的目标与交付范围 |
 | [验收标准](./V1/acceptance-criteria.md) | 各阶段的测试场景与通过条件 |
