@@ -20,7 +20,8 @@ case "${1:-}" in
     profile=release
     # The existing SoloLab.app and Sololab.app collide on a case-insensitive volume.
     name="Sololab Swift"
-    mkdir -p .build/packages
+    package_dir="${SOLOLAB_PACKAGE_DIR:-$HOME/Downloads}"
+    mkdir -p .build/packages "$package_dir"
     stage="$(mktemp -d "$PWD/.build/packages/stage.XXXXXX")"
     trap 'rm -rf "$stage"' EXIT
     bundle="$stage/volume/$name.app"
@@ -64,8 +65,8 @@ if [[ "$profile" == release ]]; then
     hdiutil create -quiet -fs HFS+ -format UDZO -volname "$name $version" \
         -srcfolder "$stage/volume" "$stage/$image"
     hdiutil verify -quiet "$stage/$image"
-    mv -f "$stage/$image" ".build/packages/$image"
-    echo "$PWD/.build/packages/$image"
+    mv -f "$stage/$image" "$package_dir/$image"
+    echo "$package_dir/$image"
 elif [[ "${1:-}" != "--build-only" ]]; then
     open -n "$bundle"
 fi
