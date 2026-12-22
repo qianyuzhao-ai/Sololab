@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct QuotaCharts: View {
+    static let width = CGFloat(QuotaActivity.weekCount) * (DS.Size.quotaCell + DS.Space.xxs) - DS.Space.xxs
     let activity: QuotaActivity
     @State private var hover: QuotaActivity.Day?
 
@@ -24,7 +25,7 @@ struct QuotaCharts: View {
             .padding(.top, DS.Space.sm)
             heatmap
         }
-        .frame(width: CGFloat(activity.weeks.count) * (DS.Size.quotaCell + DS.Space.xxs) - DS.Space.xxs)
+        .frame(width: Self.width)
         .font(DS.Typography.caption.monospacedDigit())
         .foregroundStyle(DS.Color.contentSecondary)
         .onChange(of: activity.month.calls) { hover = nil }

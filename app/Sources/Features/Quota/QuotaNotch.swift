@@ -39,21 +39,27 @@ struct QuotaGhost: Shape {
 
 private struct NotchOutline: Shape {
     let radius: CGFloat
+    var extent: CGSize
+
+    var animatableData: CGSize.AnimatableData {
+        get { extent.animatableData }
+        set { extent.animatableData = newValue }
+    }
 
     func path(in rect: CGRect) -> Path {
         let shoulder = DS.Radius.lg
-        let left = rect.minX + shoulder
-        let right = rect.maxX - shoulder
-        let bottom = rect.maxY
+        let left = rect.midX - extent.width / 2
+        let right = rect.midX + extent.width / 2
+        let bottom = extent.height
         var path = Path()
-        path.move(to: .zero)
+        path.move(to: CGPoint(x: left - shoulder, y: 0))
         path.addQuadCurve(to: CGPoint(x: left, y: shoulder), control: CGPoint(x: left, y: 0))
         path.addLine(to: CGPoint(x: left, y: bottom - radius))
         path.addQuadCurve(to: CGPoint(x: left + radius, y: bottom), control: CGPoint(x: left, y: bottom))
         path.addLine(to: CGPoint(x: right - radius, y: bottom))
         path.addQuadCurve(to: CGPoint(x: right, y: bottom - radius), control: CGPoint(x: right, y: bottom))
         path.addLine(to: CGPoint(x: right, y: shoulder))
-        path.addQuadCurve(to: CGPoint(x: rect.maxX, y: 0), control: CGPoint(x: right, y: 0))
+        path.addQuadCurve(to: CGPoint(x: right + shoulder, y: 0), control: CGPoint(x: right, y: 0))
         path.closeSubpath()
         return path
     }
@@ -61,6 +67,7 @@ private struct NotchOutline: Shape {
 
 @Observable @MainActor final class NotchPresentation {
     var visible = false
+    var didExpand = false
 }
 
 struct QuotaNotch<Content: View>: View {
@@ -73,9 +80,9 @@ struct QuotaNotch<Content: View>: View {
 
     var body: some View {
         let expanded = presentation.visible || reduced
-        let width = expanded ? size.width : housing.width
-        let height = expanded ? size.height : housing.height
-        let outline = NotchOutline(radius: pendantSide == nil ? DS.Radius.xxl : DS.Radius.lg)
+        // Keep the chart layout fixed while the mask reveals it from the top center.
+        let outline = NotchOutline(radius: pendantSide == nil ? DS.Radius.xxl : DS.Radius.lg,
+                                   extent: expanded ? size : housing)
         ZStack(alignment: .top) {
             if let side = pendantSide {
                 pendant
@@ -91,7 +98,7 @@ struct QuotaNotch<Content: View>: View {
                     content()
                         .opacity(presentation.visible ? 1 : 0)
                 }
-                .frame(width: width + DS.Radius.lg * 2, height: height)
+                .frame(width: size.width + DS.Radius.lg * 2, height: size.height)
                 .clipShape(outline)
                 .overlay {
                     if pendantSide == nil {
@@ -107,6 +114,8 @@ struct QuotaNotch<Content: View>: View {
         .onAppear {
             withAnimation(DS.Motion.resolved(DS.Motion.panel, reduceMotion: reduced)) {
                 presentation.visible = true
+            } completion: {
+                if presentation.visible { presentation.didExpand = true }
             }
         }
     }

@@ -157,7 +157,7 @@ private final class QuotaHost<Content: View>: NSHostingView<Content> {
             ?? CGSize(width: DS.Size.pendantWidth, height: NSStatusBar.system.thickness)
         let state = NotchPresentation()
         let view = QuotaNotch(presentation: state, housing: housing, size: size, pendantSide: nil) { [store, model, weak self] in
-            QuotaPanel(store: store, model: model, openSettings: { [weak self] in
+            QuotaPanel(store: store, model: model, presentation: state, openSettings: { [weak self] in
                 self?.dismiss()
                 NSApp.activate()
                 self?.openSettings?()
@@ -195,6 +195,7 @@ private final class QuotaHost<Content: View>: NSHostingView<Content> {
         showingDetails = false
         pendingHide?.cancel()
         pendingHide = nil
+        state.didExpand = false
         panel.ignoresMouseEvents = true
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduced)) {

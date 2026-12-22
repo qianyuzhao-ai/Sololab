@@ -2,6 +2,7 @@ import SololabCore
 import SwiftUI
 
 @MainActor @Observable final class QuotaModel {
+    var activity: QuotaActivity?
     private var agents: [Agent] { engine.configuredAgents }
     private let engine: RustCoreEngineClient
     private(set) var pools: [Agent: [QuotaPool]] = [:]
@@ -53,9 +54,10 @@ import SwiftUI
 struct QuotaPanel: View {
     let store: WorkbenchStore
     let model: QuotaModel
+    let presentation: NotchPresentation
     let openSettings: () -> Void
     let close: () -> Void
-    @State private var activity = QuotaActivity([], now: .now)
+    @State private var day = Date.now
 
     var body: some View {
         VStack(spacing: DS.Space.md) {
@@ -63,7 +65,13 @@ struct QuotaPanel: View {
             HStack(spacing: DS.Space.xl) {
                 allowances
                 Rectangle().fill(DS.Color.notchTrack).frame(width: DS.Size.guideLineWidth / 2)
-                QuotaCharts(activity: activity)
+                if let activity = model.activity {
+                    QuotaCharts(activity: activity)
+                } else {
+                    ProgressView()
+                        .frame(width: QuotaCharts.width)
+                        .accessibilityLabel("正在汇总用量")
+                }
             }
             .padding(.leading, DS.Space.xl)
             .padding(.bottom, DS.Space.xl)
@@ -72,16 +80,33 @@ struct QuotaPanel: View {
         .frame(width: DS.Size.quotaWidth, height: DS.Size.quotaHeight)
         .font(DS.Typography.control.monospacedDigit())
         .foregroundStyle(DS.Color.contentPrimary)
-        .onChange(of: store.snapshotSamples, initial: true) { summarize() }
-        .onChange(of: store.scanningUsage) { if !store.scanningUsage { summarize() } }
-        .task(id: store.snapshotSamples) { await store.refreshUsage() }
-        .onChange(of: model.updated) { summarize() }
-        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in summarize() }
-        .task { await model.refresh() }
+        .background {
+            // Mount observers only after opening. Even reading snapshotSamples walks all chats.
+            if presentation.didExpand {
+                let snapshots = store.snapshotSamples
+                Rectangle().hidden()
+                    .task { await model.refresh() }
+                    .task(id: snapshots) { await store.refreshUsage() }
+                    .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+                        day = .now
+                    }
+                    .task(id: SummaryKey(day: day, scanning: store.scanningUsage, snapshots: snapshots)) {
+                        guard !store.scanningUsage else { return }
+                        let history = store.usageHistory
+                        let activity = await Task.detached(priority: .userInitiated) {
+                            QuotaActivity(history.merging(snapshots), now: .now)
+                        }.value
+                        guard !Task.isCancelled, presentation.didExpand else { return }
+                        model.activity = activity
+                    }
+            }
+        }
     }
 
-    private func summarize() {
-        activity = QuotaActivity(store.usageSamples, now: .now)
+    private struct SummaryKey: Equatable {
+        let day: Date
+        let scanning: Bool
+        let snapshots: [UsageSample]
     }
 
     private var header: some View {
@@ -106,6 +131,7 @@ struct QuotaPanel: View {
                     Task { await model.refresh() }
                     Task { await store.refreshUsage() }
                 }
+                .disabled(!presentation.didExpand)
             }
             IconButton("gearshape", label: "打开用量统计", action: openSettings)
             IconButton("xmark", label: "关闭面板", action: close)
