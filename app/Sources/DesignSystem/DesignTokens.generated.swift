@@ -151,6 +151,7 @@ enum DS {
         static let sidebarMaxWidth: CGFloat = 360
         static let resizeHandleWidth: CGFloat = 6
         static let readingMaxWidth: CGFloat = 720
+        static let conversationBottomBuffer: CGFloat = 360
         static let trafficLightInset: CGFloat = 76
         static let agentDot: CGFloat = 7
         static let iconSm: CGFloat = 11

@@ -216,6 +216,7 @@ roles:
     sidebar-max-width: 360
     resize-handle-width: 6
     reading-max-width: 720
+    conversation-bottom-buffer: 360
     traffic-light-inset: 76
     agent-dot: 7
     icon-sm: 11
@@ -374,7 +375,7 @@ Follow Apple's macOS 27 Liquid Glass layering hierarchy strictly — never stack
 - **radius-xxl** (`20pt`): Use for the sculpted floating `Composer` (`20pt` outer − `12pt` padding aligns concentrically with inner `32pt` circular/capsule controls).
 - **radius-full** (`999pt`): Use for pills (`Capsule`) and circular action buttons (`Circle`).
 - **space-xxs..space-xxxl** (`2, 4, 6, 8, 12, 16, 24, 32pt`): Use the 4pt macOS spacing grid for all stacks and paddings.
-- **size** (`DS.Size`): `control-sm` (`28pt`), `control-md` (`32pt`), `row-sidebar` (`34pt`), `bar-top` (`44pt`), `sidebar-width` (`240pt`), `reading-max-width` (`720pt`), `traffic-light-inset` (`76pt`), `agent-dot` (`7pt`), `icon-sm/md/lg` (`11/14/16pt`), `editor-min/max-height` (`24/112pt`), `accent-bar-width` (`3pt`).
+- **size** (`DS.Size`): `control-sm` (`28pt`), `control-md` (`32pt`), `row-sidebar` (`34pt`), `bar-top` (`44pt`), `sidebar-width` (`240pt`), `reading-max-width` (`720pt`), `conversation-bottom-buffer` (`360pt`), `traffic-light-inset` (`76pt`), `agent-dot` (`7pt`), `icon-sm/md/lg` (`11/14/16pt`), `editor-min/max-height` (`24/112pt`), `accent-bar-width` (`3pt`).
 - **shadow-canvas** / **shadow-floating** (`DS.Shadow`): Use `shadow-canvas` on the framed main stage and `shadow-floating` on the floating composer and approval cards.
 - **motion-press** (`0.20s, d=1.0`), **motion-disclosure** (`0.24s, d=1.0`), **motion-panel** (`0.34s, d=0.94`): Interruptible springs via `DS.Motion.resolved(_:reduceMotion:)`, degrading to a `150ms` cross-fade when Reduce Motion is enabled.
 

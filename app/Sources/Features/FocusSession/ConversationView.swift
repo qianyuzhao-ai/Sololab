@@ -33,7 +33,9 @@ struct ConversationView: View {
                     ForEach(chat.blocks.indices, id: \.self) { i in
                         BlockView(block: chat.blocks[i]) { engine.answer($0, in: chat) }
                     }
-                    Color.clear.frame(height: DS.Space.xxl).id("bottom")
+                    Color.clear
+                        .frame(height: DS.Size.conversationBottomBuffer)
+                        .id("bottom")
                 }
                 .frame(maxWidth: DS.Size.readingMaxWidth, alignment: .leading)
                 .padding(.horizontal, DS.Space.xxxl)
@@ -43,7 +45,8 @@ struct ConversationView: View {
             .onScrollPhaseChange { _, phase, context in
                 if phase == .interacting { follow = false }
                 if phase == .idle {
-                    let atBottom = context.geometry.visibleRect.maxY >= context.geometry.contentSize.height - DS.Space.xxl
+                    let threshold = DS.Size.conversationBottomBuffer + DS.Space.xxl
+                    let atBottom = context.geometry.visibleRect.maxY >= context.geometry.contentSize.height - threshold
                     withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
                         follow = atBottom
                     }
