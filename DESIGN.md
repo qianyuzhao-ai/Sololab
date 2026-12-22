@@ -188,6 +188,12 @@ roles:
       light: folderWash.orangeLight
       dark: folderWash.orangeDark
   typography:
+    type-metric:
+      size: 24
+      weight: semibold
+      design: default
+      lineSpacing: 2
+      tracking: 0
     type-title:
       size: 15
       weight: semibold
@@ -261,6 +267,9 @@ roles:
     menu-width: 244
     launch-art-width: 200
     launch-art-height: 144
+    trend-height: 56
+    metric-column: 56
+    usage-table-min-width: 496
   shadow:
     shadow-canvas:
       lightOpacity1: 0.06
@@ -397,6 +406,7 @@ Follow Apple's macOS 27 Liquid Glass layering hierarchy strictly — never stack
 
 ## Typography Roles (`DS.Typography`)
 
+- **type-metric** (`24pt semibold`): Use for the main numeric total in a statistics summary, with monospaced digits.
 - **type-title** (`15pt semibold`, tracking `-0.2pt`): Use for modal/sheet headers and empty-state titles.
 - **type-body-reading** (`14pt regular`, line spacing `6pt`): Use for conversation prose, prompt blocks, and composer input.
   - Avoid: Sidebar rows, menus, or button labels — feels oversized on macOS desktop; use `type-control` instead.
@@ -415,6 +425,7 @@ Follow Apple's macOS 27 Liquid Glass layering hierarchy strictly — never stack
 - **radius-full** (`999pt`): Use for pills (`Capsule`) and circular action buttons (`Circle`).
 - **space-xxs..space-xxxl** (`2, 4, 6, 8, 12, 16, 24, 32pt`): Use the 4pt macOS spacing grid for all stacks and paddings.
 - **size** (`DS.Size`): `control-sm` (`28pt`), `control-md` (`32pt`), `row-sidebar` (`34pt`), `bar-top` (`44pt`), `sidebar-width` (`240pt`), `reading-max-width` (`720pt`), `conversation-bottom-buffer` (`140pt`), `traffic-light-inset` (`76pt`), `agent-dot` (`7pt`), `icon-sm/md/lg` (`11/14/16pt`), `editor-min/max-height` (`24/112pt`), `accent-bar-width` (`3pt`).
+- **trend-height** (`56pt`), **metric-column** (`56pt`), **usage-table-min-width** (`496pt`): Compact trend plot and aligned numeric columns in settings.
 - **shadow-canvas** / **shadow-floating** (`DS.Shadow`): Use `shadow-canvas` on the framed main stage and `shadow-floating` on the floating composer and approval cards.
 - **motion-press** (`0.20s, d=1.0`), **motion-disclosure** (`0.24s, d=1.0`), **motion-panel** (`0.34s, d=0.94`): Interruptible springs via `DS.Motion.resolved(_:reduceMotion:)`, degrading to a `150ms` cross-fade when Reduce Motion is enabled.
 

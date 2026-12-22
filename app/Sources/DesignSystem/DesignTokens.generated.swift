@@ -103,6 +103,9 @@ enum DS {
     }
 
     enum Typography {
+        static let metric = Font.system(size: 24, weight: .semibold)
+        static let metricSize: CGFloat = 24
+        static let metricLineSpacing: CGFloat = 2
         static let title = Font.system(size: 15, weight: .semibold)
         static let titleSize: CGFloat = 15
         static let titleLineSpacing: CGFloat = 2
@@ -174,6 +177,9 @@ enum DS {
         static let menuWidth: CGFloat = 244
         static let launchArtWidth: CGFloat = 200
         static let launchArtHeight: CGFloat = 144
+        static let trendHeight: CGFloat = 56
+        static let metricColumn: CGFloat = 56
+        static let usageTableMinWidth: CGFloat = 496
     }
 
     struct ShadowSpec: Sendable {
