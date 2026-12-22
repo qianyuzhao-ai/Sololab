@@ -6,8 +6,6 @@ struct Sidebar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var store: WorkbenchStore
     @Binding var theme: ColorScheme?
-    var showsTrafficLightInset = true
-    let onToggleSidebar: () -> Void
     var onOpenDesignLab: (() -> Void)?
     var onOpenSettings: (() -> Void)?
 
@@ -23,7 +21,7 @@ struct Sidebar: View {
         let hasPinnedItems = !pinnedFolders.isEmpty || !pinnedTabs.isEmpty
 
         VStack(spacing: 0) {
-            topChromeBar
+            Color.clear.frame(height: DS.Size.barTop)
 
             ScrollViewReader { proxy in
                 ScrollView {
@@ -85,30 +83,6 @@ struct Sidebar: View {
 
             footerBar
         }
-    }
-
-    private var topChromeBar: some View {
-        HStack(spacing: DS.Space.xs) {
-            if showsTrafficLightInset {
-                Color.clear
-                    .frame(width: DS.Size.trafficLightInset, height: DS.Size.barTop)
-            } else {
-                Spacer().frame(width: DS.Space.sm)
-            }
-
-            IconButton("sidebar.leading", label: "切换侧边栏  ⌃⌘S", action: onToggleSidebar)
-
-            Spacer()
-
-            IconButton("square.and.pencil", label: "新聊天（无项目分组）  ⌘N") {
-                withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
-                    store.newUngroupedChat()
-                }
-            }
-        }
-        .padding(.trailing, DS.Space.md)
-        .frame(height: DS.Size.barTop)
-        .background(Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()))
     }
 
     private var sectionDivider: some View {
@@ -422,5 +396,26 @@ private struct SidebarChatTabRow: View {
             ProgressView()
                 .controlSize(.mini)
         }
+    }
+}
+
+struct SidebarToolbar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let store: WorkbenchStore
+    let onToggleSidebar: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            IconButton("sidebar.leading", label: "切换侧边栏  ⌃⌘S", action: onToggleSidebar)
+            Spacer(minLength: DS.Space.xs)
+            IconButton("square.and.pencil", label: "新聊天（无项目分组）  ⌘N") {
+                withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                    store.newUngroupedChat()
+                }
+            }
+        }
+        .padding(.trailing, DS.Space.md)
+        .frame(height: DS.Size.barTop - DS.Space.md)
+        .background(Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()))
     }
 }

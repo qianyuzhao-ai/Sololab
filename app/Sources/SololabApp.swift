@@ -7,9 +7,15 @@ import SwiftUI
     var body: some Scene {
         Window("Sololab", id: "workbench") {
             Workbench(store: store, engine: engine)
+                // Keep the native title bar at unified height while Workbench draws its controls.
+                .toolbar {
+                    ToolbarSpacer(.flexible, placement: .principal)
+                }
+                .toolbar(removing: .title)
+                .toolbarVisibility(.visible, for: .windowToolbar)
+                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
             .defaultSize(width: 1180, height: 800)
-            .windowStyle(.hiddenTitleBar)
-            .windowToolbarStyle(.unifiedCompact)
+            .windowToolbarStyle(.unified)
     }
 }

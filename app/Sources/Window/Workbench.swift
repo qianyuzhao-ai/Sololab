@@ -12,13 +12,16 @@ struct Workbench: View {
     @State private var lab = false
     private var current: Conversation { store.current }
 
+    private var compactToolbarWidth: CGFloat {
+        DS.Size.trafficLightInset + DS.Space.md + DS.Size.controlSm * 2 + DS.Space.xs + DS.Space.md
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             if sidebar {
                 Sidebar(
                     store: store,
                     theme: $theme,
-                    onToggleSidebar: toggleSidebar,
                     onOpenDesignLab: { lab = true },
                     onOpenSettings: { lab = true }
                 )
@@ -33,16 +36,6 @@ struct Workbench: View {
 
             VStack(spacing: 0) {
                 HStack(spacing: DS.Space.md) {
-                    if !sidebar {
-                        HStack(spacing: DS.Space.xs) {
-                            IconButton("sidebar.leading", label: "展开侧边栏  ⌃⌘S", action: toggleSidebar)
-                            IconButton("square.and.pencil", label: "新聊天（无项目分组）  ⌘N") {
-                                store.newUngroupedChat()
-                            }
-                        }
-                        .padding(.leading, DS.Size.trafficLightInset)
-                    }
-
                     if let projectName = current.project {
                         HStack(spacing: DS.Space.sm) {
                             Image(systemName: "folder")
@@ -72,8 +65,9 @@ struct Workbench: View {
                         isRunning: current.running
                     )
                 }
-                .padding(.horizontal, DS.Space.xl)
-                .frame(height: DS.Size.barTop)
+                .padding(.leading, sidebar ? DS.Space.xl : compactToolbarWidth - DS.Space.md)
+                .padding(.trailing, DS.Space.xl)
+                .frame(height: DS.Size.barTop - DS.Space.md)
                 .background(Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()))
 
                 ConversationView(chat: current, engine: engine, selectAgent: store.selectAgent)
@@ -90,6 +84,12 @@ struct Workbench: View {
             .padding(.vertical, DS.Space.md)
             .padding(.trailing, DS.Space.md)
             .padding(.leading, sidebar ? 0 : DS.Space.md)
+        }
+        .overlay(alignment: .topLeading) {
+            SidebarToolbar(store: store, onToggleSidebar: toggleSidebar)
+                .padding(.leading, DS.Size.trafficLightInset + DS.Space.md)
+                .frame(width: sidebar ? sidebarWidth : compactToolbarWidth)
+                .padding(.top, DS.Space.md)
         }
         .background(.thinMaterial)
         .background(DS.Color.surfaceShell)

@@ -13,13 +13,12 @@ struct KitchenSinkTogetherSection: View {
             )
 
             HStack(spacing: 0) {
-                Sidebar(
-                    store: store,
-                    theme: $theme,
-                    showsTrafficLightInset: false,
-                    onToggleSidebar: {}
-                )
-                .frame(width: DS.Size.sidebarWidth)
+                Sidebar(store: store, theme: $theme)
+                    .frame(width: DS.Size.sidebarWidth)
+                    .overlay(alignment: .top) {
+                        SidebarToolbar(store: store, onToggleSidebar: {})
+                            .padding([.top, .leading], DS.Space.md)
+                    }
 
                 VStack(spacing: 0) {
                     HStack(spacing: DS.Space.md) {
