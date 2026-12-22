@@ -11,6 +11,12 @@ extension ComponentMeta {
         limits: ComponentLimits(maxLabelChars: 28),
         aliases: ["FormRow", "PreferenceRow"],
         replaces: ["setting HStack"],
+        allowedModifiers: [
+            "frame",
+            "keyboardShortcut", "disabled", "help", "focused", "id", "tag",
+            "layoutPriority", "fixedSize", "transition",
+            "accessibilityLabel", "accessibilityHint", "accessibilityIdentifier", "accessibilityHidden"
+        ],
         example: #"SettingRow("流式输出自动跟随", subtitle: "生成新内容时保持滚动到底部") { Toggle("", isOn: $follow).labelsHidden() }"#
     )
 }

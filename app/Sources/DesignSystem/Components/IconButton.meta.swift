@@ -15,6 +15,11 @@ extension ComponentMeta {
         ],
         aliases: ["ToolbarButton", "GlyphButton"],
         replaces: ["icon-only Button"],
+        allowedModifiers: [
+            "keyboardShortcut", "disabled", "help", "focused", "id", "tag",
+            "layoutPriority", "fixedSize", "transition",
+            "accessibilityLabel", "accessibilityHint", "accessibilityIdentifier", "accessibilityHidden"
+        ],
         example: #"IconButton("sidebar.left", label: "切换侧边栏") { toggleSidebar() }"#
     )
 }

@@ -10,6 +10,11 @@ extension ComponentMeta {
         ],
         aliases: ["AgentDot", "AgentIndicator"],
         replaces: ["Agent.dot"],
+        allowedModifiers: [
+            "keyboardShortcut", "disabled", "help", "focused", "id", "tag",
+            "layoutPriority", "fixedSize", "transition",
+            "accessibilityLabel", "accessibilityHint", "accessibilityIdentifier", "accessibilityHidden"
+        ],
         example: #"AgentBadge(agent: current.agent, showsName: true, isRunning: current.running)"#
     )
 }

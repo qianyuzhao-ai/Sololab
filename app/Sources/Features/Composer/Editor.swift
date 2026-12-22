@@ -34,7 +34,8 @@ struct Editor: NSViewRepresentable {
         view.isAutomaticDashSubstitutionEnabled = false
         view.drawsBackground = false
         view.textContainer?.lineFragmentPadding = 0
-        view.font = .systemFont(ofSize: 15)
+        view.font = DS.Typography.editorNSFont
+        view.textColor = DS.Color.editorNSTextColor
         view.isVerticallyResizable = true
         view.autoresizingMask = [.width]
         view.textContainer?.widthTracksTextView = true
@@ -52,7 +53,7 @@ struct Editor: NSViewRepresentable {
             guard let container = view.textContainer, let layout = view.layoutManager else { return }
             layout.ensureLayout(for: container)
             let used = max(layout.usedRect(for: container).height, layout.extraLineFragmentRect.maxY)
-            let next = min(112, max(28, ceil(used) + 2))
+            let next = min(DS.Size.editorMaxHeight, max(DS.Size.editorMinHeight, ceil(used) + DS.Space.xxs))
             if height != next { height = next }
         }
     }

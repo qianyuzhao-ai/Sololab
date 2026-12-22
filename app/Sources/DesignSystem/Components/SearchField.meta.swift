@@ -14,6 +14,12 @@ extension ComponentMeta {
         ),
         aliases: ["FilterField", "SessionSearchField"],
         replaces: ["SessionSearchField", "filter TextField"],
+        allowedModifiers: [
+            "frame",
+            "keyboardShortcut", "disabled", "help", "focused", "id", "tag",
+            "layoutPriority", "fixedSize", "transition",
+            "accessibilityLabel", "accessibilityHint", "accessibilityIdentifier", "accessibilityHidden"
+        ],
         example: #"SearchField("搜索项目文件或会话", text: $store.query, shortcut: "⌘K", focus: searchFocus) { submitSearch() }"#
     )
 }

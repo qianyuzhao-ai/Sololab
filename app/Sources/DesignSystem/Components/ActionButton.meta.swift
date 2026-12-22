@@ -19,6 +19,11 @@ extension ComponentMeta {
         ),
         aliases: ["Button", "CTA", "SubmitButton"],
         replaces: ["bordered Button"],
+        allowedModifiers: [
+            "keyboardShortcut", "disabled", "help", "focused", "id", "tag",
+            "layoutPriority", "fixedSize", "transition",
+            "accessibilityLabel", "accessibilityHint", "accessibilityIdentifier", "accessibilityHidden"
+        ],
         example: #"ActionButton("允许一次", variant: .primary) { answer("允许一次") }"#
     )
 }

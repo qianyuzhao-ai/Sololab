@@ -16,6 +16,11 @@ extension ComponentMeta {
         limits: ComponentLimits(maxLabelChars: 32),
         aliases: ["FileChip", "TagPill", "Badge"],
         replaces: ["Capsule chip"],
+        allowedModifiers: [
+            "keyboardShortcut", "disabled", "help", "focused", "id", "tag",
+            "layoutPriority", "fixedSize", "transition",
+            "accessibilityLabel", "accessibilityHint", "accessibilityIdentifier", "accessibilityHidden"
+        ],
         example: #"ContextPill("MessageView.swift", systemImage: "doc.text") { removeFile(file) }"#
     )
 }

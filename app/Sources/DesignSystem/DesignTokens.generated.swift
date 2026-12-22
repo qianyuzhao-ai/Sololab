@@ -39,6 +39,7 @@ enum DS {
             case .pi: agentPi
             }
         }
+        static var editorNSTextColor: NSColor { NSColor.labelColor }
     }
 
     enum Typography {

@@ -1,38 +1,58 @@
 import SwiftUI
 
 struct Sidebar<Controls: View>: View {
-    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorScheme) private var currentAppearance
     @Bindable var store: WorkbenchStore
     @Binding var theme: ColorScheme?
     var searchFocus: FocusState<Bool>.Binding
     @ViewBuilder let controls: () -> Controls
 
+    private var nextAppearanceIcon: String {
+        currentAppearance == .light ? "moon" : "sun.max"
+    }
+
     var body: some View {
         let results = store.results
         VStack(spacing: 0) {
-            HStack(spacing: 6) { Spacer(); controls() }
-                .padding(.trailing, 11).frame(height: 58).background(Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()))
-            SessionSearchField(query: $store.query, searchFocus: searchFocus) {
-                if let first = results.first {
-                    store.current = first
-                    store.query = ""
-                    searchFocus.wrappedValue = false
+            HStack(spacing: DS.Space.xs) {
+                Spacer()
+                controls()
+            }
+            .padding(.trailing, DS.Space.lg)
+            .frame(height: DS.Size.barTop)
+            .background(Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()))
+
+            VStack(spacing: 0) {
+                SearchField("搜索项目文件或会话", text: $store.query, shortcut: "⌘K", focus: searchFocus) {
+                    if let first = results.first {
+                        store.current = first
+                        store.query = ""
+                        searchFocus.wrappedValue = false
+                    }
                 }
             }
+            .padding(.horizontal, DS.Space.lg)
+            .padding(.bottom, DS.Space.md)
+
             ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: DS.Space.xxs) {
                     ForEach(store.projects, id: \.self) { project in
                         let sessions = results.filter { $0.project == project }
                         if !sessions.isEmpty {
-                            HStack(spacing: 7) {
+                            HStack(spacing: DS.Space.sm) {
                                 Image(systemName: "folder")
-                                Text(project).fontWeight(.semibold)
+                                Text(project)
+                                    .font(DS.Typography.captionMedium)
                                 Spacer()
                                 Image(systemName: "arrow.triangle.branch")
                                 Text("main")
                             }
-                            .font(.system(size: 12)).foregroundStyle(.secondary)
-                            .padding(.horizontal, 10).padding(.top, 24).padding(.bottom, 6)
+                            .font(DS.Typography.caption)
+                            .foregroundStyle(DS.Color.contentSecondary)
+                            .padding(.horizontal, DS.Space.md)
+                            .padding(.top, DS.Space.xl)
+                            .padding(.bottom, DS.Space.xs)
+
                             ForEach(sessions) { chat in
                                 ChatRow(chat: chat, selected: store.current.id == chat.id) {
                                     store.current = chat
@@ -41,18 +61,32 @@ struct Sidebar<Controls: View>: View {
                             }
                         }
                     }
-                    if results.isEmpty { Text("没有匹配的会话").foregroundStyle(.secondary).padding() }
-                }.padding(.horizontal, 10)
-            }
-            HStack(spacing: 7) {
-                Image(systemName: "square.stack.3d.up.fill")
-                Text("Sololab").fontWeight(.semibold)
-                Text("Mock").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                IconButton(scheme == .dark ? "sun.max" : "moon", "切换外观") {
-                    theme = scheme == .dark ? .light : .dark
+                    if results.isEmpty {
+                        Text("没有匹配的会话")
+                            .font(DS.Typography.control)
+                            .foregroundStyle(DS.Color.contentSecondary)
+                            .padding(DS.Space.xl)
+                    }
                 }
-            }.padding(15)
+                .padding(.horizontal, DS.Space.md)
+            }
+
+            HStack(spacing: DS.Space.sm) {
+                Image(systemName: "square.stack.3d.up.fill")
+                    .font(DS.Typography.control)
+                    .foregroundStyle(DS.Color.contentSecondary)
+                Text("Sololab")
+                    .font(DS.Typography.controlSemibold)
+                    .foregroundStyle(DS.Color.contentPrimary)
+                Text("Preview")
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Color.contentTertiary)
+                Spacer()
+                IconButton(nextAppearanceIcon, label: "切换外观") {
+                    theme = currentAppearance == .light ? .dark : .light
+                }
+            }
+            .padding(DS.Space.xl)
         }
     }
 }

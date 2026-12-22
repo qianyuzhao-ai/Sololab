@@ -5,27 +5,32 @@ struct ConversationView: View {
     let engine: any CoreEngineClient
     let selectAgent: (Agent) -> Void
     @State private var follow = true
+
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if chat.blocks.isEmpty {
-                        ContentUnavailableView("新会话", systemImage: "text.bubble",
-                            description: Text("在 \(chat.project) 中预览 \(chat.agent.rawValue) 的模拟回复"))
-                            .padding(.top, 100)
+                        ContentUnavailableView(
+                            "新会话",
+                            systemImage: "text.bubble",
+                            description: Text("在 \(chat.project) 中预览 \(chat.agent.rawValue) 的模拟回复")
+                        )
+                        .padding(.top, DS.Space.xxxl)
                     }
                     ForEach(chat.blocks.indices, id: \.self) { i in
                         BlockView(block: chat.blocks[i]) { engine.answer($0, in: chat) }
                     }
-                    Color.clear.frame(height: 22).id("bottom")
+                    Color.clear.frame(height: DS.Space.xxl).id("bottom")
                 }
-                .frame(maxWidth: WorkbenchStyle.readingWidth, alignment: .leading)
-                .padding(.horizontal, 32).frame(maxWidth: .infinity)
+                .frame(maxWidth: DS.Size.readingMaxWidth, alignment: .leading)
+                .padding(.horizontal, DS.Space.xxxl)
+                .frame(maxWidth: .infinity)
             }
             .onScrollPhaseChange { _, phase, context in
                 if phase == .interacting { follow = false }
                 if phase == .idle {
-                    follow = context.geometry.visibleRect.maxY >= context.geometry.contentSize.height - 24
+                    follow = context.geometry.visibleRect.maxY >= context.geometry.contentSize.height - DS.Space.xxl
                 }
             }
             .onChange(of: chat.blocks.last) {
@@ -33,13 +38,20 @@ struct ConversationView: View {
             }
             .overlay(alignment: .bottom) {
                 if !follow {
-                    Button("回到最新", systemImage: "arrow.down") {
-                        follow = true; proxy.scrollTo("bottom", anchor: .bottom)
-                    }.buttonStyle(.bordered).padding(6)
+                    HStack(spacing: 0) {
+                        ActionButton("回到最新", systemImage: "arrow.down", variant: .secondary) {
+                            follow = true
+                            proxy.scrollTo("bottom", anchor: .bottom)
+                        }
+                    }
+                    .padding(DS.Space.sm)
                 }
             }
         }
         Composer(chat: chat, engine: engine, selectAgent: selectAgent)
-            .frame(maxWidth: WorkbenchStyle.readingWidth).padding(.horizontal, 32).padding(.top, 8).padding(.bottom, 22)
+            .frame(maxWidth: DS.Size.readingMaxWidth)
+            .padding(.horizontal, DS.Space.xxxl)
+            .padding(.top, DS.Space.md)
+            .padding(.bottom, DS.Space.xl)
     }
 }

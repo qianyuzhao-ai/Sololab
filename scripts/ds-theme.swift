@@ -198,6 +198,7 @@ func generateSwift(from fm: ParsedFrontMatter) throws -> String {
     out.append("            case .pi: agentPi")
     out.append("            }")
     out.append("        }")
+    out.append("        static var editorNSTextColor: NSColor { NSColor.labelColor }")
     out.append("    }")
     out.append("")
 
