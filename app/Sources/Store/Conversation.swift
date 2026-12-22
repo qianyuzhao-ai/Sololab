@@ -5,6 +5,14 @@ enum Agent: String, CaseIterable, Sendable {
     case codex = "Codex", agy = "Antigravity", grok = "Grok Build", pi = "Pi"
 }
 
+enum ProjectFolderTint: String, CaseIterable, Sendable {
+    case neutral
+    case pine
+    case iris
+    case terracotta
+    case cobalt
+}
+
 enum SessionOrigin: Equatable, Sendable {
     case active
     case cliHistory
@@ -20,44 +28,26 @@ enum Block: Equatable {
     case note(String)
 }
 
-struct ProjectFileNode: Identifiable, Equatable, Sendable {
-    let id: String
-    let name: String
-    let icon: String
-    let gitBadge: String?
-    let children: [ProjectFileNode]?
-
-    var isFolder: Bool { children != nil }
-
-    static func folder(_ id: String, _ name: String, children: [ProjectFileNode]) -> ProjectFileNode {
-        ProjectFileNode(id: id, name: name, icon: "folder", gitBadge: nil, children: children)
-    }
-
-    static func file(_ id: String, _ name: String, icon: String = "swift", gitBadge: String? = nil) -> ProjectFileNode {
-        ProjectFileNode(id: id, name: name, icon: icon, gitBadge: gitBadge, children: nil)
-    }
-}
-
 struct WorkspaceProject: Identifiable, Equatable, Sendable {
     var id: String { name }
     let name: String
-    var branch: String
+    var folderTint: ProjectFolderTint
+    var isPinnedRoot: Bool
     var path: String
     var directoryMissing: Bool
-    var files: [ProjectFileNode]
 
     init(
         name: String,
-        branch: String = "main",
+        folderTint: ProjectFolderTint = .neutral,
+        isPinnedRoot: Bool = false,
         path: String = "",
-        directoryMissing: Bool = false,
-        files: [ProjectFileNode] = []
+        directoryMissing: Bool = false
     ) {
         self.name = name
-        self.branch = branch
+        self.folderTint = folderTint
+        self.isPinnedRoot = isPinnedRoot
         self.path = path.isEmpty ? "~/Developer/\(name)" : path
         self.directoryMissing = directoryMissing
-        self.files = files
     }
 }
 
@@ -67,6 +57,7 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable {
     var title: String
     var agent: Agent
     var origin: SessionOrigin
+    var isPinned: Bool
     var blocks: [Block]
     var draft = ""
     var files: [String] = []
@@ -82,12 +73,14 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable {
         _ agent: Agent,
         _ blocks: [Block] = [],
         project: String = "Sololab",
-        origin: SessionOrigin = .active
+        origin: SessionOrigin = .active,
+        isPinned: Bool = false
     ) {
         self.project = project
         self.title = title
         self.agent = agent
         self.origin = origin
+        self.isPinned = isPinned
         self.blocks = blocks
     }
 }

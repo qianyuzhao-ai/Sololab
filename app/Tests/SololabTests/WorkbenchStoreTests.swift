@@ -28,32 +28,26 @@ import Testing
         #expect(store.chats.count == 1 && chat.agent == .agy)
     }
 
-    @Test func multiProjectFilesAndCollapseState() {
-        let project = WorkspaceProject(
-            name: "Alpha",
-            branch: "main",
-            directoryMissing: true,
-            files: [
-                .folder("Alpha/Sources", "Sources", children: [
-                    .file("Alpha/Sources/Sidebar.swift", "Sidebar.swift", gitBadge: "M"),
-                    .file("Alpha/Sources/Editor.swift", "Editor.swift")
-                ])
-            ]
-        )
-        let store = WorkbenchStore(chats: [Conversation("初始", .codex, project: "Alpha")], projects: [project])
-        #expect(store.expandedFolders.contains("Alpha/Sources"))
+    @Test func projectFolderExpansionPinAndArchive() {
+        let project = WorkspaceProject(name: "Sololab-Swift", folderTint: .neutral, directoryMissing: true)
+        let first = Conversation("第一条会话", .agy, project: "Sololab-Swift")
+        let second = Conversation("第二条会话", .codex, project: "Sololab-Swift")
+        let store = WorkbenchStore(chats: [first, second], projects: [project])
 
-        store.query = "sidebar"
-        let filtered = store.filteredFiles(in: store.allWorkspaceProjects[0])
-        #expect(filtered.count == 1 && filtered[0].children?.count == 1)
+        #expect(store.isProjectExpanded("Sololab-Swift"))
+        store.toggleProject("Sololab-Swift")
+        #expect(!store.isProjectExpanded("Sololab-Swift"))
 
-        store.toggleProject("Alpha")
-        #expect(store.isProjectCollapsed("Alpha"))
+        store.newChat(in: "Sololab-Swift", agent: .pi)
+        #expect(store.isProjectExpanded("Sololab-Swift") && store.current.agent == .pi)
 
-        store.newChat(in: "Alpha", agent: .pi)
-        #expect(!store.isProjectCollapsed("Alpha") && store.current.agent == .pi)
+        store.togglePin(second)
+        #expect(store.sessions(in: "Sololab-Swift").first === second)
 
-        store.relocateProject("Alpha")
+        store.archiveChat(store.current)
+        #expect(store.chats.count == 2)
+
+        store.relocateProject("Sololab-Swift")
         #expect(store.allWorkspaceProjects[0].directoryMissing == false)
     }
 }

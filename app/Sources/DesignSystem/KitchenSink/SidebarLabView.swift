@@ -3,17 +3,16 @@ import SwiftUI
 struct SidebarLabView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var theme: ColorScheme?
-    @State private var preset: SidebarLabPreset = .normal
-    @State private var store = SidebarLabPreset.normal.makeStore()
+    @State private var preset: SidebarLabPreset = .reference
+    @State private var store = SidebarLabPreset.reference.makeStore()
     @State private var engine = PreviewMockEngine()
     @State private var widthOption = 1
     @State private var sidebarVisible = true
-    @FocusState private var searchFocus: Bool
 
     private var sidebarWidth: CGFloat {
         switch widthOption {
-        case 0: 216
-        case 2: 280
+        case 0: 224
+        case 2: 276
         default: DS.Size.sidebarWidth
         }
     }
@@ -26,24 +25,18 @@ struct SidebarLabView: View {
                 .fill(DS.Color.borderSubtle)
                 .frame(height: 0.5)
 
-            // Realistic Window Shell + Sidebar + Framed Canvas Stage
             HStack(spacing: 0) {
                 if sidebarVisible {
                     Sidebar(
                         store: store,
                         theme: $theme,
-                        searchFocus: $searchFocus,
-                        showsTrafficLightInset: false
-                    ) {
-                        IconButton("sidebar.left", label: "收起侧边栏") {
+                        showsTrafficLightInset: false,
+                        onToggleSidebar: {
                             withAnimation(DS.Motion.resolved(DS.Motion.panel, reduceMotion: reduceMotion)) {
                                 sidebarVisible = false
                             }
                         }
-                        IconButton("square.and.pencil", label: "在当前项目新建会话") {
-                            store.newChat(store.current.agent)
-                        }
-                    }
+                    )
                     .frame(width: sidebarWidth)
                     .transition(.move(edge: .leading).combined(with: .opacity))
                 }
@@ -73,10 +66,10 @@ struct SidebarLabView: View {
     private var controlToolbar: some View {
         HStack(spacing: DS.Space.lg) {
             HStack(spacing: DS.Space.sm) {
-                Text("数据场景")
+                Text("场景")
                     .font(DS.Typography.captionMedium)
                     .foregroundStyle(DS.Color.contentSecondary)
-                Picker("数据场景", selection: $preset) {
+                Picker("场景", selection: $preset) {
                     ForEach(SidebarLabPreset.allCases) { item in
                         Text(item.rawValue).tag(item)
                     }
@@ -95,9 +88,9 @@ struct SidebarLabView: View {
                     .font(DS.Typography.captionMedium)
                     .foregroundStyle(DS.Color.contentSecondary)
                 Picker("栏宽", selection: $widthOption) {
-                    Text("216pt").tag(0)
+                    Text("224pt").tag(0)
                     Text("240pt 标准").tag(1)
-                    Text("280pt").tag(2)
+                    Text("276pt").tag(2)
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
@@ -106,16 +99,16 @@ struct SidebarLabView: View {
 
             Spacer()
 
-            ActionButton(
-                store.current.running ? "停止运行态" : "模拟运行态",
-                systemImage: store.current.running ? "stop.fill" : "bolt.fill",
-                variant: .secondary
-            ) {
-                store.current.running.toggle()
+            ActionButton("全部收起", variant: .secondary) {
+                withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                    store.expandedProjects.removeAll()
+                }
             }
 
-            ActionButton("模拟无匹配搜索", variant: .secondary) {
-                store.query = "nonexistent_symbol_404"
+            ActionButton("展开示例组", variant: .secondary) {
+                withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                    store.expandedProjects = Set(store.projects.prefix(3))
+                }
             }
         }
         .padding(.horizontal, DS.Space.xl)
@@ -126,27 +119,34 @@ struct SidebarLabView: View {
     private var canvasTopBar: some View {
         HStack(spacing: DS.Space.md) {
             if !sidebarVisible {
-                IconButton("sidebar.left", label: "展开侧边栏") {
+                IconButton("sidebar.leading", label: "展开侧边栏") {
                     withAnimation(DS.Motion.resolved(DS.Motion.panel, reduceMotion: reduceMotion)) {
                         sidebarVisible = true
                     }
                 }
             }
+
+            HStack(spacing: DS.Space.sm) {
+                Image(systemName: "folder")
+                    .font(DS.Typography.controlMedium)
+                    .foregroundStyle(DS.Color.contentSecondary)
+                Text(store.current.project)
+                    .font(DS.Typography.controlMedium)
+                    .foregroundStyle(DS.Color.contentSecondary)
+            }
+
+            Text("/")
+                .font(DS.Typography.control)
+                .foregroundStyle(DS.Color.contentTertiary)
+
             Text(store.current.title)
                 .font(DS.Typography.controlSemibold)
                 .foregroundStyle(DS.Color.contentPrimary)
                 .lineLimit(1)
-            AgentBadge(agent: store.current.agent, showsName: true, isRunning: store.current.running)
-            if let selectedFileID = store.selectedFileID {
-                let shortName = selectedFileID.split(separator: "/").last.map(String.init) ?? selectedFileID
-                ContextPill(shortName, systemImage: "doc.text") {
-                    store.selectedFileID = nil
-                }
-            }
+
             Spacer()
-            Text("\(store.current.project)")
-                .font(DS.Typography.caption)
-                .foregroundStyle(DS.Color.contentTertiary)
+
+            AgentBadge(agent: store.current.agent, showsName: true, isRunning: store.current.running)
         }
         .padding(.horizontal, DS.Space.xl)
         .frame(height: DS.Size.barTop)

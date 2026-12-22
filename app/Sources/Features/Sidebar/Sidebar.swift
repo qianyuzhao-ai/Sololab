@@ -1,466 +1,339 @@
 import SwiftUI
 
-struct Sidebar<Controls: View>: View {
+struct Sidebar: View {
     @Environment(\.colorScheme) private var currentAppearance
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var store: WorkbenchStore
     @Binding var theme: ColorScheme?
-    var searchFocus: FocusState<Bool>.Binding
     var showsTrafficLightInset = true
-    @ViewBuilder let controls: () -> Controls
+    let onToggleSidebar: () -> Void
+    var onOpenSettings: (() -> Void)?
+
+    @State private var newChatHovered = false
 
     private var nextAppearanceIcon: String {
         currentAppearance == .light ? "moon" : "sun.max"
     }
 
-    private var searchPlaceholder: String {
-        store.sidebarMode == .chats ? "搜索项目会话" : "筛选项目文件"
-    }
-
     var body: some View {
         let allProjects = store.allWorkspaceProjects
-        let chatResults = store.results
+        let pinnedRoots = allProjects.filter(\.isPinnedRoot)
+        let regularProjects = allProjects.filter { !$0.isPinnedRoot }
 
         VStack(spacing: 0) {
-            topToolbar
-
-            VStack(spacing: DS.Space.sm) {
-                navigatorSwitcher
-                SearchField(searchPlaceholder, text: $store.query, shortcut: "⌘K", focus: searchFocus) {
-                    handleSearchSubmit(projects: allProjects, chatResults: chatResults)
-                }
-            }
-            .padding(.horizontal, DS.Space.lg)
-            .padding(.bottom, DS.Space.md)
+            topChromeBar
 
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.Space.xs) {
-                    let visibleProjects = filteredProjects(from: allProjects, chatResults: chatResults)
+                    if !pinnedRoots.isEmpty {
+                        ForEach(pinnedRoots) { rootProject in
+                            ProjectFolderGroup(project: rootProject, store: store)
+                        }
 
-                    ForEach(visibleProjects) { project in
-                        SidebarProjectSection(
-                            project: project,
-                            store: store,
-                            sessions: chatResults.filter { $0.project == project.name },
-                            files: store.filteredFiles(in: project),
-                            searchFocus: searchFocus
-                        )
+                        sectionDivider
+                            .padding(.vertical, DS.Space.xs)
                     }
 
-                    if visibleProjects.isEmpty {
-                        emptyListState(hasProjects: !allProjects.isEmpty)
+                    newChatRow
+
+                    ForEach(regularProjects) { project in
+                        ProjectFolderGroup(project: project, store: store)
+                    }
+
+                    if allProjects.isEmpty {
+                        emptyWorkspaceHint
                     }
                 }
                 .padding(.horizontal, DS.Space.md)
-                .padding(.bottom, DS.Space.md)
+                .padding(.top, DS.Space.xs)
+                .padding(.bottom, DS.Space.lg)
             }
 
-            Rectangle()
-                .fill(DS.Color.borderSubtle)
-                .frame(height: 0.5)
+            sectionDivider
 
-            footerBar(projectCount: allProjects.count)
+            footerBar
         }
     }
 
-    private var topToolbar: some View {
+    private var topChromeBar: some View {
         HStack(spacing: DS.Space.xs) {
             if showsTrafficLightInset {
                 Color.clear
                     .frame(width: DS.Size.trafficLightInset, height: DS.Size.barTop)
+            } else {
+                Spacer().frame(width: DS.Space.sm)
             }
+
+            IconButton("sidebar.leading", label: "切换侧边栏  ⌃⌘S", action: onToggleSidebar)
+
             Spacer()
-            controls()
+
+            IconButton("folder.badge.plus", label: "添加项目文件夹") {
+                withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                    store.addDemoProject()
+                }
+            }
         }
-        .padding(.trailing, DS.Space.lg)
+        .padding(.trailing, DS.Space.md)
         .frame(height: DS.Size.barTop)
         .background(Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()))
     }
 
-    private var navigatorSwitcher: some View {
-        HStack(spacing: DS.Space.xxs) {
-            ForEach(SidebarMode.allCases, id: \.self) { mode in
-                let isSelected = store.sidebarMode == mode
-                Button {
-                    store.sidebarMode = mode
-                } label: {
-                    HStack(spacing: DS.Space.xs) {
-                        Image(systemName: mode == .chats ? "bubble.left.and.bubble.right" : "folder")
-                            .font(DS.Typography.caption)
-                        Text(mode.rawValue)
-                            .font(DS.Typography.captionMedium)
-                        if mode == .chats && store.waitingCount > 0 && store.sidebarMode != .chats {
-                            HStack(spacing: DS.Space.xxs) {
-                                Image(systemName: "hand.raised.fill")
-                                Text("\(store.waitingCount)")
-                                    .monospacedDigit()
-                            }
-                            .font(DS.Typography.captionMedium)
-                            .foregroundStyle(DS.Color.statusWarning)
-                        }
-                    }
-                    .foregroundStyle(isSelected ? DS.Color.contentPrimary : DS.Color.contentSecondary)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: DS.Size.controlSm - DS.Space.xs)
-                    .background(
-                        isSelected ? DS.Color.surfaceRaised : Color.clear,
-                        in: .rect(cornerRadius: DS.Radius.xs, style: .continuous)
-                    )
-                    .overlay {
-                        if isSelected {
-                            RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
-                                .strokeBorder(DS.Color.borderSubtle, lineWidth: 0.5)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("切换到\(mode.rawValue)列表")
+    private var newChatRow: some View {
+        Button {
+            withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                store.newChat(store.current.agent)
             }
+        } label: {
+            HStack(spacing: DS.Space.md) {
+                Image(systemName: "plus")
+                    .font(DS.Typography.controlMedium)
+                    .frame(width: DS.Size.iconLg)
+                Text("新聊天")
+                    .font(DS.Typography.controlMedium)
+                Spacer()
+            }
+            .foregroundStyle(newChatHovered ? DS.Color.contentPrimary : DS.Color.contentSecondary)
+            .padding(.horizontal, DS.Space.lg)
+            .frame(height: DS.Size.rowSidebar)
+            .background(
+                newChatHovered ? DS.Color.surfaceHover : Color.clear,
+                in: .rect(cornerRadius: DS.Radius.sm, style: .continuous)
+            )
+            .contentShape(Rectangle())
         }
-        .padding(DS.Space.xxs)
-        .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.sm, style: .continuous))
+        .buttonStyle(.plain)
+        .onHover { newChatHovered = $0 }
     }
 
-    private func footerBar(projectCount: Int) -> some View {
+    private var sectionDivider: some View {
+        Rectangle()
+            .fill(DS.Color.borderSubtle)
+            .frame(height: 0.5)
+            .padding(.horizontal, DS.Space.lg)
+    }
+
+    private var footerBar: some View {
         HStack(spacing: DS.Space.sm) {
-            Image(systemName: "square.stack.3d.up.fill")
-                .font(DS.Typography.caption)
-                .foregroundStyle(DS.Color.contentSecondary)
-            Text(footerSummary(projectCount: projectCount))
-                .font(DS.Typography.caption)
-                .monospacedDigit()
-                .foregroundStyle(DS.Color.contentSecondary)
-                .lineLimit(1)
+            IconButton("gearshape", label: "偏好设置  ⌘,") {
+                onOpenSettings?()
+            }
             Spacer()
             IconButton(nextAppearanceIcon, label: "切换外观") {
                 theme = currentAppearance == .light ? .dark : .light
             }
         }
-        .padding(.horizontal, DS.Space.lg)
-        .padding(.vertical, DS.Space.md)
+        .padding(.horizontal, DS.Space.md)
+        .padding(.vertical, DS.Space.sm)
     }
 
-    private func footerSummary(projectCount: Int) -> String {
-        if store.runningCount > 0 {
-            return "\(projectCount) 个项目 · \(store.runningCount) 运行中"
-        }
-        return "\(projectCount) 个项目"
-    }
-
-    @ViewBuilder
-    private func emptyListState(hasProjects: Bool) -> some View {
+    private var emptyWorkspaceHint: some View {
         VStack(alignment: .leading, spacing: DS.Space.sm) {
-            if !store.query.isEmpty {
-                Text(store.sidebarMode == .chats ? "没有匹配的会话" : "没有匹配的文件")
-                    .font(DS.Typography.controlMedium)
-                    .foregroundStyle(DS.Color.contentPrimary)
-                Text("未找到包含“\(store.query)”的条目")
-                    .font(DS.Typography.caption)
-                    .foregroundStyle(DS.Color.contentSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                ActionButton("清除筛选", variant: .secondary) {
-                    store.query = ""
-                }
-            } else if !hasProjects {
-                Text("尚未添加工作区项目")
-                    .font(DS.Typography.controlMedium)
-                    .foregroundStyle(DS.Color.contentPrimary)
-                Text("打开本地代码目录后即可浏览文件并发起 Agent 会话。")
-                    .font(DS.Typography.caption)
-                    .foregroundStyle(DS.Color.contentSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Text("尚未添加项目文件夹")
+                .font(DS.Typography.controlMedium)
+                .foregroundStyle(DS.Color.contentPrimary)
+            Text("点击右上角文件夹图标打开本地代码目录。")
+                .font(DS.Typography.caption)
+                .foregroundStyle(DS.Color.contentSecondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(DS.Space.lg)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func filteredProjects(from projects: [WorkspaceProject], chatResults: [Conversation]) -> [WorkspaceProject] {
-        guard !store.query.isEmpty else { return projects }
-        return projects.filter { project in
-            switch store.sidebarMode {
-            case .chats:
-                return chatResults.contains { $0.project == project.name }
-            case .files:
-                return !store.filteredFiles(in: project).isEmpty
-            }
-        }
-    }
-
-    private func handleSearchSubmit(projects: [WorkspaceProject], chatResults: [Conversation]) {
-        switch store.sidebarMode {
-        case .chats:
-            if let first = chatResults.first {
-                store.current = first
-                store.query = ""
-                searchFocus.wrappedValue = false
-            }
-        case .files:
-            for project in projects {
-                if let firstLeaf = firstFileLeaf(in: store.filteredFiles(in: project)) {
-                    store.selectedFileID = firstLeaf.id
-                    searchFocus.wrappedValue = false
-                    break
-                }
-            }
-        }
-    }
-
-    private func firstFileLeaf(in nodes: [ProjectFileNode]) -> ProjectFileNode? {
-        for node in nodes {
-            if let children = node.children {
-                if let found = firstFileLeaf(in: children) { return found }
-            } else {
-                return node
-            }
-        }
-        return nil
     }
 }
 
-private struct SidebarProjectSection: View {
+private struct ProjectFolderGroup: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let project: WorkspaceProject
     @Bindable var store: WorkbenchStore
-    let sessions: [Conversation]
-    let files: [ProjectFileNode]
-    var searchFocus: FocusState<Bool>.Binding
     @State private var headerHovered = false
 
-    private var isCollapsed: Bool {
-        store.query.isEmpty && store.isProjectCollapsed(project.name)
+    private var isExpanded: Bool {
+        store.isProjectExpanded(project.name)
     }
 
-    private var projectWaitingCount: Int {
+    private var isCurrentProject: Bool {
+        store.current.project == project.name
+    }
+
+    private var sessions: [Conversation] {
+        store.sessions(in: project.name)
+    }
+
+    private var waitingCount: Int {
         sessions.filter(\.waiting).count
+    }
+
+    private var folderTintColor: Color {
+        switch project.folderTint {
+        case .neutral: DS.Color.contentSecondary
+        case .pine: DS.Color.agentCodex
+        case .iris: DS.Color.agentPi
+        case .terracotta: DS.Color.agentAntigravity
+        case .cobalt: DS.Color.agentGrok
+        }
+    }
+
+    private var containerBackground: Color {
+        if isExpanded {
+            return DS.Color.surfaceSunken
+        }
+        if isCurrentProject {
+            return DS.Color.surfaceSelected
+        }
+        if headerHovered {
+            return DS.Color.surfaceHover
+        }
+        return Color.clear
+    }
+
+    private var showsCreateButton: Bool {
+        !project.directoryMissing && (isExpanded || headerHovered || isCurrentProject)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.xxs) {
-            projectHeader
+            projectHeaderRow
 
-            if !isCollapsed {
+            if isExpanded {
                 if project.directoryMissing {
                     missingDirectoryBanner
                 }
 
-                switch store.sidebarMode {
-                case .chats:
-                    chatRows
-                case .files:
-                    fileRows
+                ForEach(sessions) { chat in
+                    ProjectConversationRow(chat: chat, store: store)
                 }
             }
         }
-        .padding(.top, DS.Space.sm)
+        .padding(DS.Space.xs)
+        .background(containerBackground, in: .rect(cornerRadius: DS.Radius.md, style: .continuous))
     }
 
-    private var projectHeader: some View {
+    private var projectHeaderRow: some View {
         HStack(spacing: DS.Space.xs) {
             Button {
                 withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
                     store.toggleProject(project.name)
                 }
             } label: {
-                HStack(spacing: DS.Space.xs) {
-                    Image(systemName: "chevron.right")
-                        .font(DS.Typography.captionMedium)
-                        .foregroundStyle(DS.Color.contentTertiary)
-                        .rotationEffect(.degrees(isCollapsed ? 0 : 90))
-                        .frame(width: DS.Size.iconSm)
-
-                    if project.directoryMissing {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(DS.Typography.caption)
-                            .foregroundStyle(DS.Color.statusWarning)
-                    }
+                HStack(spacing: DS.Space.md) {
+                    Image(systemName: project.directoryMissing ? "exclamationmark.triangle.fill" : "folder")
+                        .font(DS.Typography.controlMedium)
+                        .foregroundStyle(project.directoryMissing ? DS.Color.statusWarning : folderTintColor)
+                        .frame(width: DS.Size.iconLg)
 
                     Text(project.name)
-                        .font(DS.Typography.captionMedium)
-                        .foregroundStyle(headerHovered ? DS.Color.contentPrimary : DS.Color.contentSecondary)
+                        .font(DS.Typography.controlMedium)
+                        .foregroundStyle(DS.Color.contentPrimary)
                         .lineLimit(1)
                         .truncationMode(.tail)
 
-                    HStack(spacing: DS.Space.xxs) {
-                        Image(systemName: "arrow.triangle.branch")
-                        Text(project.branch)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    .font(DS.Typography.caption)
-                    .foregroundStyle(DS.Color.contentTertiary)
-
                     Spacer(minLength: DS.Space.xxs)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("\(project.name) (\(project.path)) · 分支 \(project.branch)")
+            .help(project.path)
 
-            if isCollapsed && projectWaitingCount > 0 {
-                HStack(spacing: DS.Space.xxs) {
-                    Image(systemName: "hand.raised.fill")
-                    Text("\(projectWaitingCount)")
-                        .monospacedDigit()
-                }
-                .font(DS.Typography.captionMedium)
-                .foregroundStyle(DS.Color.statusWarning)
-            } else if headerHovered && !project.directoryMissing {
-                IconButton("plus", label: "在 \(project.name) 中新建会话") {
-                    store.newChat(in: project.name)
+            if !isExpanded && waitingCount > 0 {
+                Image(systemName: "hand.raised.fill")
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Color.statusWarning)
+                    .help("\(waitingCount) 项等待审批")
+            }
+
+            if showsCreateButton {
+                IconButton("square.and.pencil", label: "在 \(project.name) 中新建聊天") {
+                    withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                        store.newChat(in: project.name)
+                    }
                 }
             }
         }
-        .padding(.leading, DS.Space.sm)
+        .padding(.leading, DS.Space.md)
         .padding(.trailing, DS.Space.xxs)
-        .frame(height: DS.Size.controlSm)
+        .frame(height: DS.Size.rowSidebar)
         .onHover { headerHovered = $0 }
     }
 
     private var missingDirectoryBanner: some View {
         HStack(spacing: DS.Space.sm) {
-            Text("目录未找到，仅可只读浏览历史")
+            Text("目录已移动，历史只读")
                 .font(DS.Typography.caption)
                 .foregroundStyle(DS.Color.contentSecondary)
-                .lineLimit(2)
-            Spacer(minLength: DS.Space.xs)
+                .lineLimit(1)
+            Spacer(minLength: DS.Space.xxs)
             ActionButton("定位", variant: .secondary) {
                 store.relocateProject(project.name)
             }
         }
         .padding(.horizontal, DS.Space.md)
-        .padding(.vertical, DS.Space.sm)
-        .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.sm, style: .continuous))
-        .padding(.horizontal, DS.Space.xs)
-        .padding(.bottom, DS.Space.xxs)
+        .padding(.vertical, DS.Space.xs)
+    }
+}
+
+private struct ProjectConversationRow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let chat: Conversation
+    @Bindable var store: WorkbenchStore
+    @State private var rowHovered = false
+
+    private var isSelected: Bool {
+        store.current.id == chat.id
+    }
+
+    var body: some View {
+        SidebarRow(
+            chat.title,
+            selected: isSelected,
+            density: .regular,
+            selectionAppearance: .elevatedCard,
+            fadesOverflow: true,
+            onHoverChange: { rowHovered = $0 },
+            action: {
+                store.current = chat
+            },
+            leading: {
+                AgentBadge(agent: chat.agent, isRunning: chat.running, style: .mark)
+            },
+            trailing: {
+                trailingContent
+            }
+        )
+        .help("\(chat.agent.rawValue) · \(chat.title)")
     }
 
     @ViewBuilder
-    private var chatRows: some View {
-        if sessions.isEmpty {
-            SidebarRow(
-                "新建会话…",
-                systemImage: "plus",
-                selected: false,
-                density: .compact
-            ) {
-                store.newChat(in: project.name)
-            }
-            .disabled(project.directoryMissing)
-        } else {
-            ForEach(sessions) { chat in
-                SidebarRow(
-                    chat.title,
-                    selected: store.current.id == chat.id,
-                    density: .regular,
-                    action: {
-                        store.current = chat
-                        searchFocus.wrappedValue = false
-                    },
-                    leading: {
-                        AgentBadge(agent: chat.agent, isRunning: chat.running)
-                    },
-                    trailing: {
-                        chatTrailingStatus(for: chat)
+    private var trailingContent: some View {
+        if rowHovered {
+            HStack(spacing: DS.Space.xxs) {
+                IconButton("archivebox", label: "归档会话", size: .mini) {
+                    withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                        store.archiveChat(chat)
                     }
-                )
-                .help("\(chat.agent.rawValue) · \(chat.title)")
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func chatTrailingStatus(for chat: Conversation) -> some View {
-        HStack(spacing: DS.Space.xs) {
-            if chat.origin == .cliHistory {
-                Text("CLI")
-                    .font(DS.Typography.caption)
-                    .foregroundStyle(DS.Color.contentTertiary)
-            } else if chat.origin == .interrupted {
-                HStack(spacing: DS.Space.xxs) {
-                    Image(systemName: "exclamationmark.circle.fill")
-                        .foregroundStyle(DS.Color.statusWarning)
-                    Text("中断")
-                        .foregroundStyle(DS.Color.contentSecondary)
                 }
+                IconButton(
+                    chat.isPinned ? "pin.fill" : "pin",
+                    label: chat.isPinned ? "取消置顶" : "置顶会话",
+                    size: .mini
+                ) {
+                    withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                        store.togglePin(chat)
+                    }
+                }
+            }
+        } else if chat.waiting {
+            Image(systemName: "hand.raised.fill")
                 .font(DS.Typography.caption)
-            }
-            if chat.waiting {
-                Image(systemName: "hand.raised.fill")
-                    .font(DS.Typography.caption)
-                    .foregroundStyle(DS.Color.statusWarning)
-                    .help("等待审批")
-            }
-            if chat.running {
-                ProgressView()
-                    .controlSize(.mini)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var fileRows: some View {
-        if files.isEmpty {
-            Text(project.directoryMissing ? "重新定位目录后可浏览项目文件" : "此项目暂无可显示的文件")
+                .foregroundStyle(DS.Color.statusWarning)
+                .help("等待审批")
+        } else if chat.running {
+            ProgressView()
+                .controlSize(.mini)
+        } else if chat.isPinned {
+            Image(systemName: "pin.fill")
                 .font(DS.Typography.caption)
                 .foregroundStyle(DS.Color.contentTertiary)
-                .padding(.horizontal, DS.Space.lg)
-                .padding(.vertical, DS.Space.sm)
-        } else {
-            ForEach(flattenedFiles(from: files, depth: 0), id: \.node.id) { item in
-                if item.node.isFolder {
-                    let expanded = store.isFolderExpanded(item.node.id)
-                    SidebarRow(
-                        item.node.name,
-                        selected: false,
-                        density: .compact,
-                        indentation: item.depth,
-                        action: {
-                            withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
-                                store.toggleFolder(item.node.id)
-                            }
-                        },
-                        leading: {
-                            HStack(spacing: DS.Space.xs) {
-                                Image(systemName: "chevron.right")
-                                    .font(DS.Typography.captionMedium)
-                                    .foregroundStyle(DS.Color.contentTertiary)
-                                    .rotationEffect(.degrees(expanded ? 90 : 0))
-                                    .frame(width: DS.Size.iconSm)
-                                Image(systemName: expanded ? "folder.fill" : "folder")
-                                    .font(DS.Typography.caption)
-                                    .foregroundStyle(DS.Color.contentSecondary)
-                                    .frame(width: DS.Size.iconMd)
-                            }
-                        }
-                    )
-                    .help(item.node.id)
-                } else {
-                    SidebarRow(
-                        item.node.name,
-                        systemImage: item.node.icon,
-                        selected: store.selectedFileID == item.node.id,
-                        density: .compact,
-                        indentation: item.depth,
-                        badge: item.node.gitBadge
-                    ) {
-                        store.selectedFileID = item.node.id
-                    }
-                    .help(item.node.id)
-                }
-            }
         }
-    }
-
-    private func flattenedFiles(from nodes: [ProjectFileNode], depth: Int) -> [(node: ProjectFileNode, depth: Int)] {
-        var out: [(ProjectFileNode, Int)] = []
-        for node in nodes {
-            out.append((node, depth))
-            if let children = node.children, store.isFolderExpanded(node.id) {
-                out.append(contentsOf: flattenedFiles(from: children, depth: depth + 1))
-            }
-        }
-        return out
     }
 }

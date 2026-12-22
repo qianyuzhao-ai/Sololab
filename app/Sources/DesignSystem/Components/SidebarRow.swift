@@ -6,11 +6,19 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
         case regular
     }
 
+    enum SelectionAppearance: Sendable {
+        case subtle
+        case elevatedCard
+    }
+
     let title: String
     let selected: Bool
     let density: Density
+    let selectionAppearance: SelectionAppearance
+    let fadesOverflow: Bool
     let indentation: Int
     let truncation: Text.TruncationMode
+    let onHoverChange: ((Bool) -> Void)?
     let action: () -> Void
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let trailing: () -> Trailing
@@ -21,8 +29,11 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
         _ title: String,
         selected: Bool = false,
         density: Density = .regular,
+        selectionAppearance: SelectionAppearance = .subtle,
+        fadesOverflow: Bool = false,
         indentation: Int = 0,
         truncation: Text.TruncationMode = .tail,
+        onHoverChange: ((Bool) -> Void)? = nil,
         action: @escaping () -> Void,
         @ViewBuilder leading: @escaping () -> Leading,
         @ViewBuilder trailing: @escaping () -> Trailing
@@ -30,8 +41,11 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
         self.title = title
         self.selected = selected
         self.density = density
+        self.selectionAppearance = selectionAppearance
+        self.fadesOverflow = fadesOverflow
         self.indentation = max(0, indentation)
         self.truncation = truncation
+        self.onHoverChange = onHoverChange
         self.action = action
         self.leading = leading
         self.trailing = trailing
@@ -41,8 +55,11 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
         _ title: String,
         selected: Bool = false,
         density: Density = .regular,
+        selectionAppearance: SelectionAppearance = .subtle,
+        fadesOverflow: Bool = false,
         indentation: Int = 0,
         truncation: Text.TruncationMode = .tail,
+        onHoverChange: ((Bool) -> Void)? = nil,
         action: @escaping () -> Void,
         @ViewBuilder leading: @escaping () -> Leading
     ) where Trailing == EmptyView {
@@ -50,8 +67,11 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
             title,
             selected: selected,
             density: density,
+            selectionAppearance: selectionAppearance,
+            fadesOverflow: fadesOverflow,
             indentation: indentation,
             truncation: truncation,
+            onHoverChange: onHoverChange,
             action: action,
             leading: leading,
             trailing: { EmptyView() }
@@ -63,7 +83,7 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
     }
 
     private var horizontalPadding: CGFloat {
-        density == .compact ? DS.Space.md : DS.Space.lg
+        density == .compact ? DS.Space.md : DS.Space.md
     }
 
     private var itemSpacing: CGFloat {
@@ -74,35 +94,91 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
         CGFloat(min(indentation, 5)) * DS.Space.md
     }
 
+    private var titleForeground: Color {
+        guard isEnabled else { return DS.Color.contentTertiary }
+        if selectionAppearance == .elevatedCard {
+            return (selected || hovered) ? DS.Color.contentPrimary : DS.Color.contentSecondary
+        }
+        return DS.Color.contentPrimary
+    }
+
     private var backgroundFill: Color {
         guard isEnabled else { return Color.clear }
-        if selected { return DS.Color.surfaceSelected }
-        if hovered { return DS.Color.surfaceHover }
-        return Color.clear
+        switch selectionAppearance {
+        case .subtle:
+            if selected { return DS.Color.surfaceSelected }
+            if hovered { return DS.Color.surfaceHover }
+            return Color.clear
+        case .elevatedCard:
+            if selected { return DS.Color.surfaceRaised }
+            if hovered { return DS.Color.surfaceSelected }
+            return Color.clear
+        }
     }
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: itemSpacing) {
-                leading()
-                    .fixedSize()
-                    .padding(.leading, indentOffset)
-                Text(title)
-                    .font(DS.Typography.control)
-                    .foregroundStyle(isEnabled ? DS.Color.contentPrimary : DS.Color.contentTertiary)
-                    .lineLimit(1)
-                    .truncationMode(truncation)
-                Spacer(minLength: DS.Space.xxs)
-                trailing()
-                    .fixedSize()
+        HStack(spacing: itemSpacing) {
+            Button(action: action) {
+                HStack(spacing: itemSpacing) {
+                    leading()
+                        .fixedSize()
+                        .padding(.leading, indentOffset)
+                    titleLabel
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, horizontalPadding)
-            .frame(height: rowHeight)
-            .background(backgroundFill, in: .rect(cornerRadius: DS.Radius.sm, style: .continuous))
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+
+            trailing()
+                .fixedSize()
         }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
+        .padding(.horizontal, horizontalPadding)
+        .frame(height: rowHeight)
+        .background(backgroundFill, in: .rect(cornerRadius: DS.Radius.sm, style: .continuous))
+        .overlay {
+            if selected && selectionAppearance == .elevatedCard {
+                RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
+                    .strokeBorder(DS.Color.borderElevated, lineWidth: 0.5)
+            }
+        }
+        .onHover { isHovering in
+            hovered = isHovering
+            onHoverChange?(isHovering)
+        }
+    }
+
+    @ViewBuilder
+    private var titleLabel: some View {
+        if fadesOverflow {
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .leading) {
+                    Text(title)
+                        .font(DS.Typography.controlMedium)
+                        .foregroundStyle(titleForeground)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .clipped()
+                .mask(
+                    HStack(spacing: 0) {
+                        Color.primary
+                        LinearGradient(
+                            colors: [Color.primary, Color.clear],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .frame(width: DS.Space.xl)
+                    }
+                )
+        } else {
+            Text(title)
+                .font(DS.Typography.control)
+                .foregroundStyle(titleForeground)
+                .lineLimit(1)
+                .truncationMode(truncation)
+        }
     }
 }
 
