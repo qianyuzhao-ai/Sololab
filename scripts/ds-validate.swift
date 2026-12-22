@@ -103,8 +103,8 @@ func parseDesignMD(at url: URL) throws -> DesignSpec {
 
     var spec = DesignSpec()
     spec.validTokens = [
-        "Color": ["agent", "editorNSTextColor"],
-        "Typography": ["controlMedium", "controlSemibold", "captionMedium", "editorNSFont"],
+        "Color": ["agent", "editorNSTextColor", "resolvedHex", "contrastRatio"],
+        "Typography": ["controlMedium", "controlSemibold", "captionMedium", "editorNSFont", "codeNSFont"],
         "Radius": [],
         "Space": [],
         "Size": [],
@@ -160,6 +160,8 @@ func parseDesignMD(at url: URL) throws -> DesignSpec {
                 case "motion":
                     let ident = camelCase(k, strippingPrefix: "motion-")
                     spec.validTokens["Motion", default: []].insert(ident)
+                    spec.validTokens["Motion", default: []].insert("\(ident)Response")
+                    spec.validTokens["Motion", default: []].insert("\(ident)Damping")
                 default:
                     break
                 }
@@ -187,6 +189,7 @@ func parseDesignMD(at url: URL) throws -> DesignSpec {
     for role in tempTypography {
         let ident = camelCase(role.name, strippingPrefix: "type-")
         spec.validTokens["Typography", default: []].insert(ident)
+        spec.validTokens["Typography", default: []].insert("\(ident)Size")
         spec.validTokens["Typography", default: []].insert("\(ident)LineSpacing")
         if Double(role.tracking) != 0 {
             spec.validTokens["Typography", default: []].insert("\(ident)Tracking")
@@ -1000,6 +1003,29 @@ do {
 
     for f in filesToCheck {
         allFindings.append(contentsOf: try validateFile(relativePath: f, rootURL: rootURL, spec: spec, metas: metas))
+    }
+
+    // Kitchen Sink completeness check: report any reusable component missing from DesignLab / KitchenSink
+    if !isHook {
+        let ksFiles = filesToCheck.filter {
+            $0 == "app/Sources/DesignSystem/DesignLab.swift" || $0.hasPrefix("app/Sources/DesignSystem/KitchenSink/")
+        }
+        if !ksFiles.isEmpty {
+            let combinedKS = ksFiles.compactMap {
+                try? String(contentsOf: rootURL.appendingPathComponent($0), encoding: .utf8)
+            }.joined(separator: "\n")
+            for compName in metas.keys.sorted() {
+                if regexMatches("\\b\(NSRegularExpression.escapedPattern(for: compName))\\s*\\(", in: combinedKS).isEmpty {
+                    allFindings.append(Finding(
+                        file: "app/Sources/DesignSystem/DesignLab.swift",
+                        line: 1,
+                        rule: "kitchen-sink-coverage",
+                        source: compName,
+                        message: "Reusable component \(compName) is not rendered in DesignLab / KitchenSink. Render every component in \(spec.componentFolder) on the kitchen sink page."
+                    ))
+                }
+            }
+        }
     }
 
     if writeBaselineFlag {

@@ -2,44 +2,87 @@ import SwiftUI
 
 struct DesignLab: View {
     @Environment(\.dismiss) private var dismiss
-    @State private var examples = Samples.chats()
-    @State private var engine = PreviewMockEngine()
-    @State private var index = 1
+    @State private var appearanceMode = 0
+
+    private var preferredScheme: ColorScheme? {
+        switch appearanceMode {
+        case 1: .light
+        case 2: .dark
+        default: nil
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: DS.Space.md) {
-                Text("Design Lab")
-                    .font(DS.Typography.title)
-                    .tracking(DS.Typography.titleTracking)
-                    .foregroundStyle(DS.Color.contentPrimary)
+                VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                    Text("Sololab Kitchen Sink · Design Lab")
+                        .font(DS.Typography.title)
+                        .tracking(DS.Typography.titleTracking)
+                        .foregroundStyle(DS.Color.contentPrimary)
+                    Text("实时读取 DESIGN.md 生成角色与全部 6 个基础组件极限态")
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(DS.Color.contentSecondary)
+                }
+
                 Spacer()
-                Picker("样本", selection: $index) {
-                    ForEach(examples.indices.prefix(4), id: \.self) { i in
-                        Text(examples[i].agent.rawValue).tag(i)
-                    }
+
+                Picker("外观模式", selection: $appearanceMode) {
+                    Text("跟随系统").tag(0)
+                    Text("浅色").tag(1)
+                    Text("深色").tag(2)
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
                 .fixedSize()
-                Spacer()
-                ActionButton("重置", variant: .secondary) {
-                    examples.forEach(engine.stop)
-                    examples = Samples.chats()
-                }
+
                 ActionButton("完成", variant: .primary) {
                     dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
             }
-            .padding(DS.Space.xl)
+            .padding(.horizontal, DS.Space.xxl)
+            .padding(.vertical, DS.Space.lg)
+            .background(DS.Color.surfaceCanvas)
 
-            ConversationView(chat: examples[index], engine: engine) { agent in
-                index = examples.firstIndex { $0.agent == agent } ?? 0
+            Rectangle()
+                .fill(DS.Color.borderSubtle)
+                .frame(height: 0.5)
+
+            ScrollView {
+                KitchenSinkDocument()
             }
-            .id(examples[index].id)
         }
         .background(DS.Color.surfaceCanvas)
-        .frame(width: 780, height: 590)
+        .frame(minWidth: 960, idealWidth: 1120, maxWidth: .infinity, minHeight: 680, idealHeight: 820, maxHeight: .infinity)
+        .preferredColorScheme(preferredScheme)
+    }
+}
+
+struct KitchenSinkDocument: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.Space.xxxl) {
+            KitchenSinkColorSection()
+            ksDivider
+            KitchenSinkTypeSection()
+            ksDivider
+            KitchenSinkShapeSection()
+            ksDivider
+            KitchenSinkMotionAndIconsSection()
+            ksDivider
+            KitchenSinkComponentsSection()
+            KitchenSinkComponentStatesSection()
+            ksDivider
+            KitchenSinkTogetherSection()
+        }
+        .padding(DS.Space.xxl)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DS.Color.surfaceCanvas)
+    }
+
+    private var ksDivider: some View {
+        Rectangle()
+            .fill(DS.Color.borderSubtle)
+            .frame(height: 0.5)
     }
 }

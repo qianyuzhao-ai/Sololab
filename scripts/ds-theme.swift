@@ -199,6 +199,43 @@ func generateSwift(from fm: ParsedFrontMatter) throws -> String {
     out.append("            }")
     out.append("        }")
     out.append("        static var editorNSTextColor: NSColor { NSColor.labelColor }")
+    out.append("")
+    out.append("        private static func srgbComponents(_ color: SwiftUI.Color, dark: Bool) -> (r: Double, g: Double, b: Double, a: Double) {")
+    out.append("            let appName: NSAppearance.Name = dark ? .darkAqua : .aqua")
+    out.append("            var result: (Double, Double, Double, Double) = (0, 0, 0, 1)")
+    out.append("            NSAppearance(named: appName)?.performAsCurrentDrawingAppearance {")
+    out.append("                if let s = NSColor(color).usingColorSpace(.sRGB) {")
+    out.append("                    result = (Double(s.redComponent), Double(s.greenComponent), Double(s.blueComponent), Double(s.alphaComponent))")
+    out.append("                }")
+    out.append("            }")
+    out.append("            return result")
+    out.append("        }")
+    out.append("")
+    out.append("        static func resolvedHex(_ color: SwiftUI.Color, in scheme: ColorScheme) -> String {")
+    out.append("            let c = srgbComponents(color, dark: scheme == .dark)")
+    out.append("            let r = Int(round(c.r * 255)), g = Int(round(c.g * 255)), b = Int(round(c.b * 255))")
+    out.append("            if c.a < 0.995 {")
+    out.append("                return String(format: \"#%02X%02X%02X @ %.0f%%\", r, g, b, c.a * 100)")
+    out.append("            }")
+    out.append("            return String(format: \"#%02X%02X%02X\", r, g, b)")
+    out.append("        }")
+    out.append("")
+    out.append("        static func contrastRatio(foreground: SwiftUI.Color, over background: SwiftUI.Color, in scheme: ColorScheme) -> Double {")
+    out.append("            let isDark = scheme == .dark")
+    out.append("            let fg = srgbComponents(foreground, dark: isDark)")
+    out.append("            let bg = srgbComponents(background, dark: isDark)")
+    out.append("            let baseR = isDark ? 0.1176 : 1.0")
+    out.append("            let bgR = bg.r * bg.a + baseR * (1 - bg.a)")
+    out.append("            let bgG = bg.g * bg.a + baseR * (1 - bg.a)")
+    out.append("            let bgB = bg.b * bg.a + baseR * (1 - bg.a)")
+    out.append("            let fgR = fg.r * fg.a + bgR * (1 - fg.a)")
+    out.append("            let fgG = fg.g * fg.a + bgG * (1 - fg.a)")
+    out.append("            let fgB = fg.b * fg.a + bgB * (1 - fg.a)")
+    out.append("            func lin(_ v: Double) -> Double { v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }")
+    out.append("            let l1 = 0.2126 * lin(fgR) + 0.7152 * lin(fgG) + 0.0722 * lin(fgB)")
+    out.append("            let l2 = 0.2126 * lin(bgR) + 0.7152 * lin(bgG) + 0.0722 * lin(bgB)")
+    out.append("            return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)")
+    out.append("        }")
     out.append("    }")
     out.append("")
 
@@ -216,6 +253,7 @@ func generateSwift(from fm: ParsedFrontMatter) throws -> String {
         } else {
             out.append("        static let \(ident) = Font.system(size: \(size), weight: .\(weight), design: .\(design))")
         }
+        out.append("        static let \(ident)Size: CGFloat = \(size)")
         out.append("        static let \(ident)LineSpacing: CGFloat = \(lineSpacing)")
         if Double(tracking) != 0 {
             out.append("        static let \(ident)Tracking: CGFloat = \(tracking)")
@@ -229,6 +267,9 @@ func generateSwift(from fm: ParsedFrontMatter) throws -> String {
         }
         if ident == "bodyReading" {
             out.append("        static var editorNSFont: NSFont { NSFont.systemFont(ofSize: \(size), weight: .regular) }")
+        }
+        if ident == "code" {
+            out.append("        static var codeNSFont: NSFont { NSFont.monospacedSystemFont(ofSize: \(size), weight: .regular) }")
         }
     }
     out.append("    }")
@@ -290,6 +331,8 @@ func generateSwift(from fm: ParsedFrontMatter) throws -> String {
         let response = role.props["response"] ?? "0.24"
         let damping = role.props["damping"] ?? "1.0"
         out.append("        static let \(ident) = Animation.spring(response: \(response), dampingFraction: \(damping))")
+        out.append("        static let \(ident)Response: Double = \(response)")
+        out.append("        static let \(ident)Damping: Double = \(damping)")
     }
     out.append("        static let reducedFallback = Animation.easeOut(duration: 0.15)")
     out.append("        static func resolved(_ animation: Animation, reduceMotion: Bool) -> Animation {")

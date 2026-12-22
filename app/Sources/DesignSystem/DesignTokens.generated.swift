@@ -40,22 +40,65 @@ enum DS {
             }
         }
         static var editorNSTextColor: NSColor { NSColor.labelColor }
+
+        private static func srgbComponents(_ color: SwiftUI.Color, dark: Bool) -> (r: Double, g: Double, b: Double, a: Double) {
+            let appName: NSAppearance.Name = dark ? .darkAqua : .aqua
+            var result: (Double, Double, Double, Double) = (0, 0, 0, 1)
+            NSAppearance(named: appName)?.performAsCurrentDrawingAppearance {
+                if let s = NSColor(color).usingColorSpace(.sRGB) {
+                    result = (Double(s.redComponent), Double(s.greenComponent), Double(s.blueComponent), Double(s.alphaComponent))
+                }
+            }
+            return result
+        }
+
+        static func resolvedHex(_ color: SwiftUI.Color, in scheme: ColorScheme) -> String {
+            let c = srgbComponents(color, dark: scheme == .dark)
+            let r = Int(round(c.r * 255)), g = Int(round(c.g * 255)), b = Int(round(c.b * 255))
+            if c.a < 0.995 {
+                return String(format: "#%02X%02X%02X @ %.0f%%", r, g, b, c.a * 100)
+            }
+            return String(format: "#%02X%02X%02X", r, g, b)
+        }
+
+        static func contrastRatio(foreground: SwiftUI.Color, over background: SwiftUI.Color, in scheme: ColorScheme) -> Double {
+            let isDark = scheme == .dark
+            let fg = srgbComponents(foreground, dark: isDark)
+            let bg = srgbComponents(background, dark: isDark)
+            let baseR = isDark ? 0.1176 : 1.0
+            let bgR = bg.r * bg.a + baseR * (1 - bg.a)
+            let bgG = bg.g * bg.a + baseR * (1 - bg.a)
+            let bgB = bg.b * bg.a + baseR * (1 - bg.a)
+            let fgR = fg.r * fg.a + bgR * (1 - fg.a)
+            let fgG = fg.g * fg.a + bgG * (1 - fg.a)
+            let fgB = fg.b * fg.a + bgB * (1 - fg.a)
+            func lin(_ v: Double) -> Double { v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+            let l1 = 0.2126 * lin(fgR) + 0.7152 * lin(fgG) + 0.0722 * lin(fgB)
+            let l2 = 0.2126 * lin(bgR) + 0.7152 * lin(bgG) + 0.0722 * lin(bgB)
+            return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+        }
     }
 
     enum Typography {
         static let title = Font.system(size: 15, weight: .semibold)
+        static let titleSize: CGFloat = 15
         static let titleLineSpacing: CGFloat = 2
         static let titleTracking: CGFloat = -0.2
         static let bodyReading = Font.system(size: 14, weight: .regular)
+        static let bodyReadingSize: CGFloat = 14
         static let bodyReadingLineSpacing: CGFloat = 6
         static var editorNSFont: NSFont { NSFont.systemFont(ofSize: 14, weight: .regular) }
         static let control = Font.system(size: 13, weight: .regular)
+        static let controlSize: CGFloat = 13
         static let controlLineSpacing: CGFloat = 2
         static let controlMedium = Font.system(size: 13, weight: .medium)
         static let controlSemibold = Font.system(size: 13, weight: .semibold)
         static let code = Font.system(size: 12, weight: .regular, design: .monospaced)
+        static let codeSize: CGFloat = 12
         static let codeLineSpacing: CGFloat = 4
+        static var codeNSFont: NSFont { NSFont.monospacedSystemFont(ofSize: 12, weight: .regular) }
         static let caption = Font.system(size: 11, weight: .regular)
+        static let captionSize: CGFloat = 11
         static let captionLineSpacing: CGFloat = 2
         static let captionMedium = Font.system(size: 11, weight: .medium)
     }
@@ -118,8 +161,14 @@ enum DS {
 
     enum Motion {
         static let press = Animation.spring(response: 0.20, dampingFraction: 1.00)
+        static let pressResponse: Double = 0.20
+        static let pressDamping: Double = 1.00
         static let disclosure = Animation.spring(response: 0.24, dampingFraction: 1.00)
+        static let disclosureResponse: Double = 0.24
+        static let disclosureDamping: Double = 1.00
         static let panel = Animation.spring(response: 0.34, dampingFraction: 0.94)
+        static let panelResponse: Double = 0.34
+        static let panelDamping: Double = 0.94
         static let reducedFallback = Animation.easeOut(duration: 0.15)
         static func resolved(_ animation: Animation, reduceMotion: Bool) -> Animation {
             reduceMotion ? reducedFallback : animation
