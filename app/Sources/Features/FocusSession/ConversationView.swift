@@ -88,6 +88,7 @@ struct ConversationView: View {
                 .padding(.horizontal, DS.Space.xxxl)
                 .frame(maxWidth: .infinity)
             }
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
             .scrollEdgeEffectStyle(.soft, for: .all)
             .onScrollGeometryChange(for: Bool.self, of: Self.nearBottom) { _, nearBottom in
                 isNearBottom = nearBottom
@@ -109,8 +110,10 @@ struct ConversationView: View {
                     proxy.scrollTo("bottom", anchor: .bottom)
                 }
             }
-            .onChange(of: chat.blocks.count) {
-                if autoFollowOutput && follow {
+            .onChange(of: chat.blocks.count) { previous, count in
+                // History may arrive after the empty state has already been laid out.
+                let loadedHistory = previous == 0 && count > 0 && !chat.running
+                if follow && (loadedHistory || autoFollowOutput) {
                     proxy.scrollTo("bottom", anchor: .bottom)
                 }
             }
