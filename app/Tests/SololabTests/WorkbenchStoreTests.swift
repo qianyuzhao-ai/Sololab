@@ -56,6 +56,51 @@ import Testing
         ])
     }
 
+    @Test func manualSidebarOrderKeepsFolderContentsAndSurvivesEdits() {
+        let child = Conversation("已有对话", .agy, project: "A")
+        let note = Conversation("速记", .codex, project: nil)
+        let store = WorkbenchStore(chats: [child, note], projects: [
+            WorkspaceProject(name: "A"), WorkspaceProject(name: "Empty")
+        ])
+        let chat = WorkbenchStore.SidebarItem.ID.chat(note.id)
+        store.moveSidebarItems([chat], before: .folder("A"))
+        #expect(store.sidebarItems.regular.map(\.id) == [chat, .folder("A"), .folder("Empty")])
+        store.moveSidebarItems([.folder("Empty")], before: chat)
+        store.moveSidebarItems([chat], before: nil)
+        #expect(store.sidebarItems.regular.map(\.id) == [.folder("Empty"), .folder("A"), chat])
+        #expect(store.current === child && note.project == nil && store.isProjectExpanded("A"))
+
+        store.beginRenamingProject("A")
+        store.renamingProjectDraft = "B"
+        store.commitRenamingProject()
+        store.newChat(in: "B")
+        #expect(store.folderSessions(in: "B").last === child)
+        #expect(store.sidebarItems.regular.map(\.id) == [.folder("Empty"), .folder("B"), chat])
+        store.newUngroupedChat()
+        let newest = WorkbenchStore.SidebarItem.ID.chat(store.current.id)
+        #expect(store.sidebarItems.regular.map(\.id) == [newest, .folder("Empty"), .folder("B"), chat])
+        store.archiveChat(note)
+        #expect(store.sidebarItems.regular.map(\.id) == [newest, .folder("Empty"), .folder("B")])
+    }
+
+    @Test func sidebarReorderingRespectsPinBoundary() {
+        let note = Conversation("速记", .codex, project: nil)
+        let store = WorkbenchStore(chats: [note], projects: [
+            WorkspaceProject(name: "A"), WorkspaceProject(name: "B")
+        ])
+        let chat = WorkbenchStore.SidebarItem.ID.chat(note.id)
+        store.moveSidebarItems([.folder("B")], before: chat)
+        store.togglePin(note)
+        store.toggleProjectPin("A")
+        store.moveSidebarItems([.folder("A")], before: chat)
+        store.moveSidebarItems([chat], before: .folder("B"))
+        #expect(store.sidebarItems.pinned.map(\.id) == [.folder("A"), chat])
+        #expect(store.sidebarItems.regular.map(\.id) == [.folder("B")])
+        store.togglePin(note)
+        store.toggleProjectPin("A")
+        #expect(store.sidebarItems.regular.map(\.id) == [.folder("B"), .folder("A"), chat])
+    }
+
     @Test func folderColorsContextMenuActionsUngroupedAndRenaming() {
         let project = WorkspaceProject(name: "Sololab-Swift", folderTint: .gray, directoryMissing: true)
         let first = Conversation("第一条会话", .agy, project: "Sololab-Swift")

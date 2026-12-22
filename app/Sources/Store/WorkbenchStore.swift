@@ -7,6 +7,7 @@ import Observation
     var workspaceProjects: [WorkspaceProject]
     var current: Conversation
     var query = ""
+    private var sidebarOrder: [SidebarItem.ID] = []
     var expandedProjects: Set<String>
 
     // Inline rename state for folders and chats
@@ -117,7 +118,45 @@ import Observation
         for folder in folders {
             appendFolder(folder.name)
         }
-        return (pinned, regular)
+        guard !sidebarOrder.isEmpty else { return (pinned, regular) }
+        let ranks = Dictionary(uniqueKeysWithValues: sidebarOrder.enumerated().map { ($1, $0) })
+        func ordered(_ items: [SidebarItem]) -> [SidebarItem] {
+            items.sorted { ranks[$0.id, default: -1] < ranks[$1.id, default: -1] }
+        }
+        return (ordered(pinned), ordered(regular))
+    }
+
+    func moveSidebarItems(_ sources: [SidebarItem.ID], before target: SidebarItem.ID?) {
+        guard query.isEmpty, let first = sources.first else { return }
+        let items = sidebarItems
+        let pinned = items.pinned.map(\.id)
+        let regular = items.regular.map(\.id)
+        let section = pinned.contains(first) ? pinned : regular
+        let moving = Set(sources)
+        guard moving.isSubset(of: section) else { return }
+        var reordered = section.filter { !moving.contains($0) }
+        let index: Int
+        if let target {
+            guard let destination = reordered.firstIndex(of: target) else { return }
+            index = destination
+        } else {
+            index = reordered.endIndex
+        }
+        reordered.insert(contentsOf: section.filter(moving.contains), at: index)
+        guard reordered != section else { return }
+
+        // Keep slots belonging to the other section intact across pin/unpin.
+        let visible = pinned + regular
+        let existing = Set(sidebarOrder)
+        let active = Set(visible)
+        let order = visible.filter { !existing.contains($0) } + sidebarOrder.filter(active.contains)
+        let slots = Set(section)
+        let positions = order.indices.filter { slots.contains(order[$0]) }
+        var updated = order
+        for (index, id) in zip(positions, reordered) {
+            updated[index] = id
+        }
+        sidebarOrder = updated
     }
 
     func folderSessions(in project: String) -> [Conversation] {
@@ -173,6 +212,9 @@ import Observation
             workspaceProjects[idx].name = trimmed
         } else {
             workspaceProjects.append(WorkspaceProject(name: trimmed))
+        }
+        if let index = sidebarOrder.firstIndex(of: .folder(original)) {
+            sidebarOrder[index] = .folder(trimmed)
         }
         for chat in chats where chat.project == original {
             chat.project = trimmed
@@ -252,6 +294,7 @@ import Observation
     }
 
     func removeProject(_ name: String) {
+        sidebarOrder.removeAll { $0 == .folder(name) }
         workspaceProjects.removeAll { $0.name == name }
         expandedProjects.remove(name)
         let remainingChats = chats.filter { $0.project != name }
@@ -280,6 +323,7 @@ import Observation
         workspaceProjects.append(
             WorkspaceProject(name: candidate, folderTint: tints[workspaceProjects.count % tints.count])
         )
+        if !sidebarOrder.isEmpty { sidebarOrder.append(.folder(candidate)) }
         expandedProjects.insert(candidate)
     }
 

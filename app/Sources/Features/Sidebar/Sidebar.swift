@@ -22,12 +22,12 @@ struct Sidebar: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: DS.Space.xs) {
-                        rows(items.pinned)
+                        if !items.pinned.isEmpty { rows(items.pinned) }
                         if !items.pinned.isEmpty && !items.regular.isEmpty {
                             sectionDivider
                                 .padding(.vertical, DS.Space.xs)
                         }
-                        rows(items.regular)
+                        if !items.regular.isEmpty { rows(items.regular) }
 
                         if items.pinned.isEmpty && items.regular.isEmpty {
                             emptyWorkspaceHint
@@ -51,13 +51,27 @@ struct Sidebar: View {
     }
 
     private func rows(_ items: [WorkbenchStore.SidebarItem]) -> some View {
-        ForEach(items) { item in
-            switch item {
-            case .folder(let project):
-                ProjectFolderGroup(project: project, store: store)
-            case .chat(let chat):
-                SidebarChatTabRow(chat: chat, store: store, standalone: true)
-                    .id(chat.id)
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+            ForEach(items) { item in
+                switch item {
+                case .folder(let project):
+                    ProjectFolderGroup(project: project, store: store)
+                case .chat(let chat):
+                    SidebarChatTabRow(chat: chat, store: store, standalone: true)
+                        .id(chat.id)
+                }
+            }
+            .reorderable()
+        }
+        .reorderContainer(
+            for: WorkbenchStore.SidebarItem.self,
+            isEnabled: store.query.isEmpty && store.renamingChatID == nil && store.renamingProjectOriginalName == nil
+        ) { difference in
+            switch difference.destination.position {
+            case .before(let target):
+                store.moveSidebarItems(difference.sources, before: target)
+            case .end:
+                store.moveSidebarItems(difference.sources, before: nil)
             }
         }
     }
