@@ -1,0 +1,184 @@
+import Foundation
+import SololabCore
+
+enum UsagePeriod: Int, CaseIterable {
+    case today = 1, week = 7, month = 30, quarter = 90, all = 0
+
+    var title: String {
+        switch self {
+        case .today: "今日"
+        case .all: "全部"
+        default: "\(rawValue) 天"
+        }
+    }
+}
+
+enum UsageGrouping: String, CaseIterable {
+    case model = "模型", agent = "CLI", day = "日期"
+}
+
+enum UsageColumn: String, CaseIterable {
+    case input = "输入", cached = "缓存读取", output = "输出", thought = "推理", calls = "调用", total = "合计"
+
+    var denominator: Self? {
+        switch self {
+        case .input, .output: .total
+        case .cached: .input
+        case .thought: .output
+        case .calls, .total: nil
+        }
+    }
+}
+
+struct UsageSample {
+    let agent: Agent
+    let turn: TurnUsage
+    var date: Date { Date(timeIntervalSince1970: turn.completedAt) }
+}
+
+struct UsageTotals {
+    private(set) var calls = 0
+    private(set) var costs: [String: Double] = [:]
+    private(set) var billed = 0
+    private var sums: [UsageColumn: Double] = [:]
+    private var counts: [UsageColumn: Int] = [:]
+
+    subscript(_ column: UsageColumn) -> Double? {
+        column == .calls ? Double(calls) : sums[column]
+    }
+
+    var reported: Int { counts[.total, default: 0] }
+    var average: Double? { self[.total].map { $0 / Double(reported) } }
+
+    func partial(_ column: UsageColumn) -> Bool {
+        guard let count = counts[column] else { return false }
+        return count < calls
+    }
+
+    func ratio(_ column: UsageColumn) -> Double? {
+        guard let base = column.denominator, let value = self[column], let divisor = self[base],
+              divisor > 0, !partial(column), !partial(base) else { return nil }
+        return value / divisor
+    }
+
+    mutating func add(_ turn: TurnUsage) {
+        calls += 1
+        accumulate(.input, turn.input)
+        accumulate(.cached, turn.cachedRead)
+        accumulate(.output, turn.output)
+        accumulate(.thought, turn.thought)
+        accumulate(.total, turn.total)
+        if let cost = turn.cost {
+            costs[cost.currency, default: 0] += cost.amount
+            billed += 1
+        }
+    }
+
+    private mutating func accumulate(_ column: UsageColumn, _ value: UInt64?) {
+        guard let value else { return }
+        sums[column, default: 0] += Double(value)
+        counts[column, default: 0] += 1
+    }
+
+    mutating func merge(_ other: Self) {
+        calls += other.calls
+        sums.merge(other.sums, uniquingKeysWith: +)
+        counts.merge(other.counts, uniquingKeysWith: +)
+        costs.merge(other.costs, uniquingKeysWith: +)
+        billed += other.billed
+    }
+}
+
+struct UsageRow: Identifiable {
+    enum Key: Hashable {
+        case model(Agent, String)
+        case agent(Agent)
+        case day(String)
+    }
+
+    let id: Key
+    let totals: UsageTotals
+
+    var agent: Agent? {
+        switch id {
+        case .model(let agent, _), .agent(let agent): agent
+        case .day: nil
+        }
+    }
+
+    var title: String {
+        switch id {
+        case .model(_, let model): model
+        case .agent(let agent): agent.rawValue
+        case .day(let date): date
+        }
+    }
+}
+
+struct UsageReport {
+    struct Bucket: Identifiable {
+        let id: Date
+        var tokens: Double?
+    }
+
+    private(set) var total = UsageTotals()
+    private(set) var trend: [Bucket] = []
+    private var groups: [UsageGrouping: [UsageRow.Key: UsageTotals]] = [:]
+
+    init(_ samples: [UsageSample], period: UsagePeriod, agents: Set<Agent>, now: Date, calendar: Calendar = .current) {
+        let dayFormat = Date.ISO8601FormatStyle(timeZone: calendar.timeZone).year().month().day()
+        let today = calendar.startOfDay(for: now)
+        let cutoff = calendar.date(byAdding: .day, value: 1 - period.rawValue, to: today) ?? today
+        var first = today
+        var buckets: [Date: Double] = [:]
+        let unit: Calendar.Component = period == .today ? .hour : .day
+        for sample in samples where agents.contains(sample.agent) && sample.date <= now {
+            guard period == .all || sample.date >= cutoff else { continue }
+            let turn = sample.turn
+            let day = calendar.startOfDay(for: sample.date)
+            first = min(first, day)
+            total.add(turn)
+            groups[.model, default: [:]][.model(sample.agent, turn.model ?? "未知模型"), default: UsageTotals()].add(turn)
+            groups[.agent, default: [:]][.agent(sample.agent), default: UsageTotals()].add(turn)
+            groups[.day, default: [:]][.day(day.formatted(dayFormat)), default: UsageTotals()].add(turn)
+            if let tokens = turn.total, let start = calendar.dateInterval(of: unit, for: sample.date)?.start {
+                buckets[start, default: 0] += Double(tokens)
+            }
+        }
+
+        let start = period == .all ? first : cutoff
+        guard let end = calendar.date(byAdding: .day, value: 1, to: today),
+              let span = calendar.dateComponents([unit], from: start, to: end).value(for: unit) else { return }
+        // Keep long histories legible and bounded, even if the workspace spans years.
+        let step = max(1, Int(ceil(Double(span) / 90)))
+        trend = stride(from: 0, to: span, by: step).compactMap { offset in
+            calendar.date(byAdding: unit, value: offset, to: start).map { Bucket(id: $0) }
+        }
+        for (date, tokens) in buckets {
+            guard let offset = calendar.dateComponents([unit], from: start, to: date).value(for: unit),
+                  trend.indices.contains(offset / step) else { continue }
+            let i = offset / step
+            trend[i].tokens = (trend[i].tokens ?? 0) + tokens
+        }
+    }
+
+    func count(_ group: UsageGrouping) -> Int { groups[group]?.count ?? 0 }
+
+    func rows(_ group: UsageGrouping, query: String = "", sort: UsageColumn? = .total, ascending: Bool = false) -> [UsageRow] {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (groups[group] ?? [:]).map { UsageRow(id: $0.key, totals: $0.value) }
+            .filter { text.isEmpty || $0.title.localizedStandardContains(text) }
+            .sorted { a, b in
+                if let sort {
+                    let lhs = a.totals[sort], rhs = b.totals[sort]
+                    if lhs == nil || rhs == nil {
+                        if lhs != rhs { return lhs != nil }
+                    } else if let lhs, let rhs, lhs != rhs {
+                        return ascending ? lhs < rhs : lhs > rhs
+                    }
+                }
+                if a.title == b.title { return (a.agent?.rawValue ?? "") < (b.agent?.rawValue ?? "") }
+                return sort == nil && !ascending ? a.title > b.title : a.title < b.title
+            }
+    }
+}
