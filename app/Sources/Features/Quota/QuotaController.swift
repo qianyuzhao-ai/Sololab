@@ -177,9 +177,15 @@ private final class QuotaHost<Content: View>: NSHostingView<Content> {
         host.safeAreaRegions = []
         let width = size.width + DS.Radius.lg * 2
         let height = size.height + (details ? 0 : DS.Size.pendantDrop)
-        panel.contentView = host
+        // Mount details at their final bounds so the hover panel's smaller frame
+        // cannot become the starting layout for the SwiftUI spring.
+        if details && panel.isVisible {
+            panel.orderOut(nil)
+            panel.contentView = nil
+        }
         panel.setFrame(CGRect(x: screen.frame.midX - width / 2, y: screen.frame.maxY - height,
-                              width: width, height: height), display: true)
+                              width: width, height: height), display: false)
+        panel.contentView = host
         if details { panel.makeKeyAndOrderFront(nil) } else { panel.orderFrontRegardless() }
     }
 
