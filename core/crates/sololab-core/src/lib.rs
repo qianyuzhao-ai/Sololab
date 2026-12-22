@@ -320,6 +320,9 @@ pub struct SessionCatalog {
     #[serde(default)]
     #[uniffi(default = [])]
     pub modes: Vec<ModeOption>,
+    #[serde(default)]
+    #[uniffi(default = [])]
+    pub available_commands: Vec<SlashCommandItem>,
 }
 
 #[derive(Default, Clone, Debug, PartialEq, Eq, uniffi::Record)]

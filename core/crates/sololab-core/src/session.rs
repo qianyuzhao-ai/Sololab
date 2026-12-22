@@ -32,6 +32,7 @@ struct Link {
     skip_permissions: bool,
     new_session: bool,
     previous_cost: Option<super::UsageCost>,
+    pending_commands: Vec<SlashCommandItem>,
 }
 
 struct Permission {
@@ -234,6 +235,7 @@ impl Link {
             can_list: false,
             new_session: false,
             previous_cost: None,
+            pending_commands: Vec::new(),
             resources: false,
             skip_permissions,
         })
@@ -270,10 +272,21 @@ impl Link {
             if frame.get("method").is_some() {
                 if frame.get("id").is_some() {
                     self.reject_request(&frame)?
-                } else if let Some((id, state)) = replay {
+                } else {
                     let params = &frame["params"];
-                    if frame["method"] == "session/update" && params["sessionId"] == id {
-                        turn.apply(state, &params["update"]);
+                    if frame["method"] == "session/update" {
+                        let u = &params["update"];
+                        if u["sessionUpdate"] == "available_commands_update" {
+                            let parsed = parse_slash_commands(&u["availableCommands"]);
+                            if !parsed.is_empty() {
+                                self.pending_commands = parsed;
+                            }
+                        }
+                        if let Some((id, state)) = replay
+                            && params["sessionId"] == id
+                        {
+                            turn.apply(state, u);
+                        }
                     }
                 }
             } else if frame["id"] == self.request {
@@ -395,6 +408,9 @@ impl Link {
             .ok_or("缺少 ACP 会话 ID")?
             .to_owned();
         let mut catalog = parse_session_catalog_for(Some(self.provider), &session);
+        if catalog.available_commands.is_empty() && !self.pending_commands.is_empty() {
+            catalog.available_commands = self.pending_commands.clone();
+        }
         if self.skip_permissions {
             // Ensure a reloaded session previously in `plan` mode resets to `default` under full access.
             if catalog.current_mode_id.as_deref() == Some("plan")
@@ -2001,30 +2017,8 @@ impl Turn {
                 if self.is_replay {
                     return;
                 }
-                if let Some(cmds) = event.get("availableCommands").and_then(Value::as_array) {
-                    let parsed: Vec<SlashCommandItem> = cmds
-                        .iter()
-                        .filter_map(|item| {
-                            let name = item
-                                .get("name")
-                                .and_then(Value::as_str)?
-                                .trim()
-                                .trim_start_matches('/');
-                            if name.is_empty() {
-                                return None;
-                            }
-                            let description = item
-                                .get("description")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .trim()
-                                .to_owned();
-                            Some(SlashCommandItem {
-                                name: name.to_owned(),
-                                description,
-                            })
-                        })
-                        .collect();
+                if event.get("availableCommands").is_some() {
+                    let parsed = parse_slash_commands(&event["availableCommands"]);
                     update(state, |v| {
                         v.available_commands = parsed;
                     });
@@ -2196,6 +2190,9 @@ impl Catalog {
             client.send("session/new", json!({"cwd": probe_dir, "mcpServers": []}))?;
             let session = client.response().await?;
             let mut catalog = parse_session_catalog_for(Some(program.provider), &session);
+            if catalog.available_commands.is_empty() && !client.pending_commands.is_empty() {
+                catalog.available_commands = client.pending_commands.clone();
+            }
             // Antigravity returns effort options only for the active model. Switch
             // models on this disposable session, never on a user's conversation.
             if program.provider == Provider::Antigravity
@@ -2223,6 +2220,9 @@ impl Catalog {
                         }
                     };
                     model.effort = Some(effort);
+                }
+                if catalog.available_commands.is_empty() && !client.pending_commands.is_empty() {
+                    catalog.available_commands = client.pending_commands.clone();
                 }
             }
             Ok::<_, String>(catalog)
@@ -2267,6 +2267,35 @@ pub async fn read(program: &Program, native: &NativeSession) -> Result<history::
         mode_id: guard.view.mode_id.take(),
         catalog: guard.view.catalog.take(),
     })
+}
+
+fn parse_slash_commands(raw: &Value) -> Vec<SlashCommandItem> {
+    let Some(cmds) = raw.as_array() else {
+        return Vec::new();
+    };
+    let mut seen = HashSet::new();
+    cmds.iter()
+        .filter_map(|item| {
+            let name = item
+                .get("name")
+                .and_then(Value::as_str)?
+                .trim()
+                .trim_start_matches('/');
+            if name.is_empty() || !seen.insert(name.to_owned()) {
+                return None;
+            }
+            let description = item
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_owned();
+            Some(SlashCommandItem {
+                name: name.to_owned(),
+                description,
+            })
+        })
+        .collect()
 }
 
 fn parse_session_catalog(payload: &Value) -> SessionCatalog {
@@ -2381,6 +2410,9 @@ fn parse_session_catalog_for(provider: Option<Provider>, payload: &Value) -> Ses
                 .collect();
         }
     }
+    if payload.get("availableCommands").is_some() {
+        out.available_commands = parse_slash_commands(&payload["availableCommands"]);
+    }
     if provider == Some(Provider::Antigravity)
         && !out.modes.is_empty()
         && !out.modes.iter().any(|m| m.id == AGY_FULL_ACCESS_MODE_ID)
@@ -2429,6 +2461,11 @@ fn merge_catalog(base: &SessionCatalog, mut incoming: SessionCatalog) -> Session
     if incoming.modes.is_empty() {
         incoming.modes.clone_from(&base.modes);
     }
+    if incoming.available_commands.is_empty() {
+        incoming
+            .available_commands
+            .clone_from(&base.available_commands);
+    }
     incoming
 }
 
@@ -2455,9 +2492,13 @@ fn apply_catalog_to_state(state: &Shared, catalog: &SessionCatalog) {
         if let Some(mode_id) = &catalog.current_mode_id {
             v.mode_id = Some(mode_id.clone());
         }
+        if !catalog.available_commands.is_empty() && v.available_commands.is_empty() {
+            v.available_commands.clone_from(&catalog.available_commands);
+        }
         if !catalog.models.is_empty()
             || !catalog.thought_levels.is_empty()
             || !catalog.modes.is_empty()
+            || !catalog.available_commands.is_empty()
         {
             v.catalog = Some(catalog.clone());
         }
