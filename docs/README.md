@@ -33,6 +33,7 @@
 | --- | --- |
 | [产品规格](./V1/product-spec.md) | V1 功能范围、用户流程、历史恢复与数据边界 |
 | [CLI 输出与界面适配](./V1/output-and-ui.md) | Phase 0 前置调研、事件显示规则与回放样本 |
+| [消息对话流设计](./V1/conversation-stream.md) | Focus 会话阅读中轴、过程自动收束、块级 Markdown、工具 Diff 与审批卡契约 |
 | [设计系统与交互规范](./V1/design-system-and-ux.md) | 视觉语言、核心界面、动效与无障碍适配 |
 | [技术架构](./V1/architecture.md) | Swift 与 Rust 分层、UniFFI 桥接、单仓构建、进程管理与数据归属 |
 | [ACP 兼容性与权限审批](./V1/acp-compatibility.md) | 四个 CLI 的启动命令、握手记录与审批差异 |
