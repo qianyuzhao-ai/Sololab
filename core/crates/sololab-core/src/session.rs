@@ -59,6 +59,8 @@ struct Permission {
 struct Turn {
     turn_start: usize,
     is_replay: bool,
+    provider: Option<Provider>,
+    skip_permissions: bool,
     last_user_msg_id: Option<String>,
     last_agent_msg_id: Option<String>,
     permissions: VecDeque<Permission>,
@@ -682,7 +684,10 @@ impl Link {
             .catalog
             .clone()
             .unwrap_or_default();
-        if let Some(updated) = self.apply_config_against(cfg, &current).await? {
+        if let Some(mut updated) = self.apply_config_against(cfg, &current).await? {
+            if self.skip_permissions {
+                updated.current_mode_id = Some(AGY_FULL_ACCESS_MODE_ID.to_owned());
+            }
             apply_catalog_to_state(state, &updated);
         }
         Ok(())
@@ -806,6 +811,8 @@ impl Link {
         update(state, |v| v.submitted = true);
         let start_idx = state.lock().unwrap().view.blocks.len();
         let mut turn = Turn::new(start_idx);
+        turn.provider = Some(self.provider);
+        turn.skip_permissions = self.skip_permissions;
         let mut closing = false;
         loop {
             let frame = tokio::select! {
@@ -1760,6 +1767,8 @@ impl Turn {
         Self {
             turn_start,
             is_replay,
+            provider: None,
+            skip_permissions: false,
             last_user_msg_id: None,
             last_agent_msg_id: None,
             permissions: VecDeque::new(),
@@ -2300,7 +2309,11 @@ impl Turn {
                 } else {
                     event.clone()
                 };
-                let incoming = parse_session_catalog(&normalized);
+                let mut incoming = parse_session_catalog_for(self.provider, &normalized);
+                // AGY reports the native mode even when the process flag overrides it.
+                if self.skip_permissions {
+                    incoming.current_mode_id = Some(AGY_FULL_ACCESS_MODE_ID.to_owned());
+                }
                 let base = state
                     .lock()
                     .unwrap()
@@ -2312,7 +2325,7 @@ impl Turn {
                 apply_catalog_to_state(state, &merged);
             }
             Some("current_mode_update") => {
-                if self.is_replay {
+                if self.is_replay || self.skip_permissions {
                     return;
                 }
                 if let Some(mode_id) = event["currentModeId"].as_str().filter(|s| !s.is_empty()) {

@@ -149,6 +149,7 @@ import SololabCore
 
 /// The provider owns its ACP catalog, revision cache, turn observers and approval tokens.
 @MainActor private final class AgentConnection {
+    private static let agyFullAccess = "dangerously-skip-permissions"
     private let agent: Agent
     private var refreshing = false
     private let core: Engine
@@ -351,7 +352,11 @@ import SololabCore
                         chat.blocks = replay.map(Block.init)
                         start = chat.blocks.count
                     }
-                    if let catalog = view.catalog {
+                    if var catalog = view.catalog {
+                        // A process flag belongs to this chat, never to new chats.
+                        if agent == .agy, catalog.currentModeId == Self.agyFullAccess {
+                            catalog.currentModeId = catalog.modes.first { $0.id == "default" }?.id
+                        }
                         store?.updateCatalog(catalog, for: agent)
                     }
                     if let model = view.model { chat.model = model }
@@ -630,7 +635,8 @@ import SololabCore
                 chat.thoughtLevel = result.thoughtLevel
                 chat.thoughtLevelName = result.catalog?.thoughtLevels.first { $0.value == result.thoughtLevel }?.name ?? result.thoughtLevel
             }
-            if let modeId = result.modeId {
+            // History runs in a separate ACP process without the full-access flag.
+            if let modeId = result.modeId, !(agent == .agy && chat.modeId == Self.agyFullAccess) {
                 let modes = result.catalog?.modes ?? store?.agentCatalogs[agent]?.modes ?? []
                 chat.modeId = modeId
                 chat.modeName = modes.first { $0.id == modeId }?.name ?? modeId

@@ -204,6 +204,12 @@ struct AgentPickerTests {
                 printf '%s' "$sess_cwd" > has_session
                 result='{"sessionId":"sess-agy-1","configOptions":'"$(config_json)"'}' ;;
             *session/load*)
+                for msg in "first turn" "keep full access"; do
+                    if grep -Fq "\"text\":\"$msg\"" frames; then
+                        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-agy-1","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"'"$msg"'"}}}}'
+                        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-agy-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}'
+                    fi
+                done
                 result='{"sessionId":"sess-agy-1","configOptions":'"$(config_json)"'}' ;;
             *session/set_config_option*)
                 cfg=$(printf '%s' "$line" | sed -E 's/.*"configId":"([^"]+)".*/\1/')
@@ -216,6 +222,8 @@ struct AgentPickerTests {
                 if [ "$cfg" = "mode" ]; then mode="$val"; fi
                 result='{"configOptions":'"$(config_json)"'}' ;;
             *session/prompt*)
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-agy-1","update":{"sessionUpdate":"config_option_update","configOptions":'"$(config_json)"'}}}'
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-agy-1","update":{"sessionUpdate":"current_mode_update","currentModeId":"'"$mode"'"}}}'
                 echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-agy-1","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"ok"}}}}'
                 result='{"stopReason":"end_turn"}' ;;
             *) exit 1 ;;
@@ -254,7 +262,22 @@ struct AgentPickerTests {
         #expect(!chat.running)
         #expect(chat.modeId == "dangerously-skip-permissions")
 
-        // Turn 2: Switch back to Auto -> should launch `agy acp` without skip flag and set mode=auto
+        #expect(store.agentCatalogs[.agy]?.currentModeId == "default")
+        #expect(store.agentCatalogs[.agy]?.modes.last?.id == "dangerously-skip-permissions")
+
+        await engine.sync(chat)
+        try #require(chat.syncError == nil)
+        #expect(chat.modeId == "dangerously-skip-permissions")
+        chat.draft = "keep full access"
+        engine.send(chat)
+        let deadline = Date().addingTimeInterval(5)
+        while chat.running && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(!chat.running)
+        #expect(chat.modeId == "dangerously-skip-permissions")
+
+        // Turn 3: Switch back to Auto -> should launch `agy acp` without skip flag and set mode=auto
         target.selectMode(menu.items[2])
         #expect(chat.modeId == "auto")
         chat.draft = "second turn"
@@ -269,13 +292,12 @@ struct AgentPickerTests {
         let invocations = try String(contentsOf: root.appendingPathComponent("invocations"), encoding: .utf8)
             .split(separator: "\n")
             .map(String.init)
-        // 1st invocation: read-only catalog probe (`ARGS:acp`)
-        // 2nd invocation: turn 1 with full access (`ARGS:acp --dangerously-skip-permissions`)
-        // 3rd invocation: turn 2 with auto (`ARGS:acp`)
         #expect(invocations == [
-            "ARGS:acp",
+            "ARGS:acp", // Catalog probe
             "ARGS:acp --dangerously-skip-permissions",
-            "ARGS:acp"
+            "ARGS:acp", // History sync
+            "ARGS:acp --dangerously-skip-permissions",
+            "ARGS:acp" // Auto
         ])
 
         let frames = try String(contentsOf: root.appendingPathComponent("frames"), encoding: .utf8)
