@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct Sidebar: View {
@@ -128,6 +129,7 @@ struct Sidebar: View {
 }
 
 private struct ProjectFolderGroup: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let project: WorkspaceProject
     @Bindable var store: WorkbenchStore
@@ -141,22 +143,16 @@ private struct ProjectFolderGroup: View {
         !store.current.isPinned && store.current.project == project.name
     }
 
+    private var isRenaming: Bool {
+        store.renamingProjectOriginalName == project.name
+    }
+
     private var sessions: [Conversation] {
         store.folderSessions(in: project.name)
     }
 
     private var waitingCount: Int {
         sessions.filter(\.waiting).count
-    }
-
-    private var folderTintColor: Color {
-        switch project.folderTint {
-        case .neutral: DS.Color.contentSecondary
-        case .pine: DS.Color.agentCodex
-        case .iris: DS.Color.agentPi
-        case .terracotta: DS.Color.agentAntigravity
-        case .cobalt: DS.Color.agentGrok
-        }
     }
 
     private var containerBackground: Color {
@@ -195,63 +191,63 @@ private struct ProjectFolderGroup: View {
     }
 
     private var projectHeaderRow: some View {
-        HStack(spacing: DS.Space.xxs) {
-            Button {
+        SidebarRow(
+            project.name,
+            selected: false,
+            density: .regular,
+            selectionAppearance: .headerOnly,
+            isEditing: isRenaming,
+            editingText: $store.renamingProjectDraft,
+            onCommitEdit: { store.commitRenamingProject() },
+            onCancelEdit: { store.cancelRenamingProject() },
+            onHoverChange: { headerHovered = $0 },
+            action: {
                 withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
                     store.toggleProject(project.name)
                 }
-            } label: {
-                HStack(spacing: DS.Space.md) {
-                    Image(systemName: project.directoryMissing ? "exclamationmark.triangle.fill" : "folder")
-                        .font(DS.Typography.controlMedium)
-                        .foregroundStyle(project.directoryMissing ? DS.Color.statusWarning : folderTintColor)
-                        .frame(width: DS.Size.iconLg)
+            },
+            leading: {
+                Image(systemName: project.directoryMissing ? "exclamationmark.triangle.fill" : "folder")
+                    .font(DS.Typography.controlMedium)
+                    .foregroundStyle(project.directoryMissing ? DS.Color.statusWarning : project.folderTint.swiftUIColor)
+                    .frame(width: DS.Size.iconLg)
+            },
+            trailing: {
+                HStack(spacing: DS.Space.xxs) {
+                    if !isExpanded && waitingCount > 0 && !headerHovered {
+                        Image(systemName: "hand.raised.fill")
+                            .font(DS.Typography.caption)
+                            .foregroundStyle(DS.Color.statusWarning)
+                            .help("\(waitingCount) 项等待审批")
+                    }
 
-                    Text(project.name)
-                        .font(DS.Typography.controlMedium)
-                        .foregroundStyle(DS.Color.contentPrimary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-
-                    Spacer(minLength: DS.Space.xxs)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(project.path)
-
-            if !isExpanded && waitingCount > 0 && !headerHovered {
-                Image(systemName: "hand.raised.fill")
-                    .font(DS.Typography.caption)
-                    .foregroundStyle(DS.Color.statusWarning)
-                    .help("\(waitingCount) 项等待审批")
-            }
-
-            if headerHovered {
-                IconButton(
-                    project.isPinned ? "pin.fill" : "pin",
-                    label: project.isPinned ? "取消置顶文件夹" : "置顶文件夹",
-                    size: .mini
-                ) {
-                    withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
-                        store.toggleProjectPin(project.name)
+                    if !project.directoryMissing && (isExpanded || headerHovered || isCurrentProject) {
+                        IconButton("square.and.pencil", label: "在 \(project.name) 中新建聊天", size: .mini) {
+                            withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                                store.newChat(in: project.name)
+                            }
+                        }
                     }
                 }
             }
-
-            if !project.directoryMissing && (isExpanded || headerHovered || isCurrentProject) {
-                IconButton("square.and.pencil", label: "在 \(project.name) 中新建聊天", size: .mini) {
-                    withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
-                        store.newChat(in: project.name)
-                    }
-                }
+        )
+        .help("\(project.path)（右键可切换文件夹颜色与操作）")
+        .onSecondaryClick { screenPoint, window in
+            let targetName = project.name
+            let activeStore = store
+            let scheme = colorScheme
+            FloatingContextMenuPresenter.shared.present(
+                at: screenPoint,
+                parentWindow: window,
+                colorScheme: scheme
+            ) { dismiss in
+                FolderContextMenuCard(
+                    projectName: targetName,
+                    store: activeStore,
+                    onDismiss: dismiss
+                )
             }
         }
-        .padding(.leading, DS.Space.md)
-        .padding(.trailing, DS.Space.xs)
-        .frame(height: DS.Size.rowSidebar)
-        .onHover { headerHovered = $0 }
     }
 
     private var missingDirectoryBanner: some View {
@@ -271,6 +267,7 @@ private struct ProjectFolderGroup: View {
 }
 
 private struct SidebarChatTabRow: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let chat: Conversation
     @Bindable var store: WorkbenchStore
@@ -281,6 +278,10 @@ private struct SidebarChatTabRow: View {
         store.current.id == chat.id
     }
 
+    private var isRenaming: Bool {
+        store.renamingChatID == chat.id
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             SidebarRow(
@@ -289,6 +290,10 @@ private struct SidebarChatTabRow: View {
                 density: .regular,
                 selectionAppearance: inRootPinnedZone ? .subtle : .elevatedCard,
                 fadesOverflow: true,
+                isEditing: isRenaming,
+                editingText: $store.renamingChatDraft,
+                onCommitEdit: { store.commitRenamingChat() },
+                onCancelEdit: { store.cancelRenamingChat() },
                 onHoverChange: { rowHovered = $0 },
                 action: {
                     store.current = chat
@@ -303,6 +308,22 @@ private struct SidebarChatTabRow: View {
             .help("\(chat.agent.rawValue) (\(chat.model)) · \(chat.project) · \(chat.title)")
         }
         .padding(.horizontal, inRootPinnedZone ? DS.Space.xs : 0)
+        .onSecondaryClick { screenPoint, window in
+            let targetChat = chat
+            let activeStore = store
+            let scheme = colorScheme
+            FloatingContextMenuPresenter.shared.present(
+                at: screenPoint,
+                parentWindow: window,
+                colorScheme: scheme
+            ) { dismiss in
+                ChatContextMenuCard(
+                    chat: targetChat,
+                    store: activeStore,
+                    onDismiss: dismiss
+                )
+            }
+        }
     }
 
     @ViewBuilder

@@ -29,27 +29,40 @@ import Testing
         #expect(store.chats.count == 1 && chat.agent == .agy)
     }
 
-    @Test func pinnedFoldersAndPinnedChatTabs() {
-        let project = WorkspaceProject(name: "Sololab-Swift", folderTint: .neutral, directoryMissing: true)
+    @Test func folderColorsContextMenuActionsAndRenaming() {
+        let project = WorkspaceProject(name: "Sololab-Swift", folderTint: .gray, directoryMissing: true)
         let first = Conversation("第一条会话", .agy, project: "Sololab-Swift")
         let second = Conversation("第二条会话", .codex, project: "Sololab-Swift")
-        let store = WorkbenchStore(chats: [first, second], projects: [project])
+        let other = Conversation("其他项目会话", .pi, project: "Orbit")
+        let store = WorkbenchStore(chats: [first, second, other], projects: [project, WorkspaceProject(name: "Orbit")])
 
-        #expect(store.pinnedProjects.isEmpty)
+        // 1. Switch folder color across macOS system tints
+        store.setProjectTint("Sololab-Swift", tint: .blue)
+        #expect(store.allWorkspaceProjects.first { $0.name == "Sololab-Swift" }?.folderTint == .blue)
+
+        // 2. Pin folder & pin chat
         store.toggleProjectPin("Sololab-Swift")
         #expect(store.pinnedProjects.count == 1)
-
         store.togglePin(second)
-        #expect(store.pinnedChats.count == 1 && store.pinnedChats.first === second)
-        #expect(store.folderSessions(in: "Sololab-Swift").count == 1)
+        #expect(store.pinnedChats.count == 1 && store.folderSessions(in: "Sololab-Swift").count == 1)
 
-        store.togglePin(second)
-        #expect(store.pinnedChats.isEmpty && store.folderSessions(in: "Sololab-Swift").count == 2)
+        // 3. Rename folder & verify child chats follow
+        store.beginRenamingProject("Sololab-Swift")
+        store.renamingProjectDraft = "Sololab-macOS"
+        store.commitRenamingProject()
+        #expect(first.project == "Sololab-macOS" && second.project == "Sololab-macOS")
+        #expect(store.isProjectExpanded("Sololab-macOS"))
 
-        store.archiveChat(first)
-        #expect(store.chats.count == 1)
+        // 4. Rename chat
+        store.beginRenamingChat(first)
+        store.renamingChatDraft = "重命名后的会话"
+        store.commitRenamingChat()
+        #expect(first.title == "重命名后的会话")
 
-        store.relocateProject("Sololab-Swift")
-        #expect(store.allWorkspaceProjects[0].directoryMissing == false)
+        // 5. Archive all chats in folder & remove project
+        store.archiveAllChats(in: "Sololab-macOS")
+        #expect(store.allSessionsCount(in: "Sololab-macOS") == 0)
+        store.removeProject("Sololab-macOS")
+        #expect(!store.projects.contains("Sololab-macOS"))
     }
 }

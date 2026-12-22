@@ -9,6 +9,7 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
     enum SelectionAppearance: Sendable {
         case subtle
         case elevatedCard
+        case headerOnly
     }
 
     let title: String
@@ -18,11 +19,16 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
     let fadesOverflow: Bool
     let indentation: Int
     let truncation: Text.TruncationMode
+    let isEditing: Bool
+    let editingText: Binding<String>?
+    let onCommitEdit: (() -> Void)?
+    let onCancelEdit: (() -> Void)?
     let onHoverChange: ((Bool) -> Void)?
     let action: () -> Void
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let trailing: () -> Trailing
     @State private var hovered = false
+    @FocusState private var fieldFocused: Bool
     @Environment(\.isEnabled) private var isEnabled
 
     init(
@@ -33,6 +39,10 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
         fadesOverflow: Bool = false,
         indentation: Int = 0,
         truncation: Text.TruncationMode = .tail,
+        isEditing: Bool = false,
+        editingText: Binding<String>? = nil,
+        onCommitEdit: (() -> Void)? = nil,
+        onCancelEdit: (() -> Void)? = nil,
         onHoverChange: ((Bool) -> Void)? = nil,
         action: @escaping () -> Void,
         @ViewBuilder leading: @escaping () -> Leading,
@@ -45,6 +55,10 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
         self.fadesOverflow = fadesOverflow
         self.indentation = max(0, indentation)
         self.truncation = truncation
+        self.isEditing = isEditing
+        self.editingText = editingText
+        self.onCommitEdit = onCommitEdit
+        self.onCancelEdit = onCancelEdit
         self.onHoverChange = onHoverChange
         self.action = action
         self.leading = leading
@@ -59,6 +73,10 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
         fadesOverflow: Bool = false,
         indentation: Int = 0,
         truncation: Text.TruncationMode = .tail,
+        isEditing: Bool = false,
+        editingText: Binding<String>? = nil,
+        onCommitEdit: (() -> Void)? = nil,
+        onCancelEdit: (() -> Void)? = nil,
         onHoverChange: ((Bool) -> Void)? = nil,
         action: @escaping () -> Void,
         @ViewBuilder leading: @escaping () -> Leading
@@ -71,6 +89,10 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
             fadesOverflow: fadesOverflow,
             indentation: indentation,
             truncation: truncation,
+            isEditing: isEditing,
+            editingText: editingText,
+            onCommitEdit: onCommitEdit,
+            onCancelEdit: onCancelEdit,
             onHoverChange: onHoverChange,
             action: action,
             leading: leading,
@@ -80,10 +102,6 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
 
     private var rowHeight: CGFloat {
         density == .compact ? DS.Size.controlSm : DS.Size.rowSidebar
-    }
-
-    private var horizontalPadding: CGFloat {
-        density == .compact ? DS.Space.md : DS.Space.md
     }
 
     private var itemSpacing: CGFloat {
@@ -105,6 +123,8 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
     private var backgroundFill: Color {
         guard isEnabled else { return Color.clear }
         switch selectionAppearance {
+        case .headerOnly:
+            return Color.clear
         case .subtle:
             if selected { return DS.Color.surfaceSelected }
             if hovered { return DS.Color.surfaceHover }
@@ -118,22 +138,54 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
 
     var body: some View {
         HStack(spacing: itemSpacing) {
-            Button(action: action) {
+            if isEditing, let editingText {
                 HStack(spacing: itemSpacing) {
                     leading()
                         .fixedSize()
                         .padding(.leading, indentOffset)
-                    titleLabel
+                    TextField("", text: editingText)
+                        .textFieldStyle(.plain)
+                        .font(DS.Typography.controlMedium)
+                        .foregroundStyle(DS.Color.contentPrimary)
+                        .focused($fieldFocused)
+                        .onSubmit { onCommitEdit?() }
+                        .onExitCommand { onCancelEdit?() }
+                        .padding(.horizontal, DS.Space.xs)
+                        .padding(.vertical, DS.Space.xxs)
+                        .background(DS.Color.surfaceCanvas, in: .rect(cornerRadius: DS.Radius.xs, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
+                                .strokeBorder(DS.Color.accent, lineWidth: 1)
+                        )
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+                .onAppear {
+                    fieldFocused = true
+                }
+                .onChange(of: fieldFocused) { _, focused in
+                    if !focused && isEditing {
+                        onCommitEdit?()
+                    }
+                }
+            } else {
+                Button(action: action) {
+                    HStack(spacing: itemSpacing) {
+                        leading()
+                            .fixedSize()
+                            .padding(.leading, indentOffset)
+                        titleLabel
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
 
-            trailing()
-                .fixedSize()
+            if !isEditing {
+                trailing()
+                    .fixedSize()
+            }
         }
-        .padding(.horizontal, horizontalPadding)
+        .padding(.horizontal, DS.Space.md)
         .frame(height: rowHeight)
         .background(backgroundFill, in: .rect(cornerRadius: DS.Radius.sm, style: .continuous))
         .overlay {
@@ -174,7 +226,7 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
                 )
         } else {
             Text(title)
-                .font(DS.Typography.control)
+                .font(selectionAppearance == .headerOnly ? DS.Typography.controlMedium : DS.Typography.control)
                 .foregroundStyle(titleForeground)
                 .lineLimit(1)
                 .truncationMode(truncation)

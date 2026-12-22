@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 
@@ -7,6 +8,12 @@ import Observation
     var current: Conversation
     var query = ""
     var expandedProjects: Set<String>
+
+    // Inline rename state for folders and chats
+    var renamingProjectOriginalName: String?
+    var renamingProjectDraft = ""
+    var renamingChatID: UUID?
+    var renamingChatDraft = ""
 
     init(
         chats: [Conversation],
@@ -77,6 +84,10 @@ import Observation
         results.filter { $0.project == project && !$0.isPinned }
     }
 
+    func allSessionsCount(in project: String) -> Int {
+        chats.filter { $0.project == project }.count
+    }
+
     func isProjectExpanded(_ name: String) -> Bool {
         if !query.isEmpty { return true }
         return expandedProjects.contains(name)
@@ -90,12 +101,80 @@ import Observation
         }
     }
 
+    func setProjectTint(_ name: String, tint: ProjectFolderTint) {
+        if let idx = workspaceProjects.firstIndex(where: { $0.name == name }) {
+            workspaceProjects[idx].folderTint = tint
+        } else {
+            workspaceProjects.append(WorkspaceProject(name: name, folderTint: tint))
+        }
+    }
+
     func toggleProjectPin(_ name: String) {
         if let idx = workspaceProjects.firstIndex(where: { $0.name == name }) {
             workspaceProjects[idx].isPinned.toggle()
         } else {
             workspaceProjects.append(WorkspaceProject(name: name, isPinned: true))
         }
+    }
+
+    func beginRenamingProject(_ name: String) {
+        renamingChatID = nil
+        renamingProjectOriginalName = name
+        renamingProjectDraft = name
+    }
+
+    func commitRenamingProject() {
+        guard let original = renamingProjectOriginalName else { return }
+        let trimmed = renamingProjectDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        renamingProjectOriginalName = nil
+        guard !trimmed.isEmpty, trimmed != original, !projects.contains(trimmed) else { return }
+
+        if let idx = workspaceProjects.firstIndex(where: { $0.name == original }) {
+            workspaceProjects[idx].name = trimmed
+        } else {
+            workspaceProjects.append(WorkspaceProject(name: trimmed))
+        }
+        for chat in chats where chat.project == original {
+            chat.project = trimmed
+        }
+        if expandedProjects.remove(original) != nil {
+            expandedProjects.insert(trimmed)
+        }
+    }
+
+    func cancelRenamingProject() {
+        renamingProjectOriginalName = nil
+    }
+
+    func beginRenamingChat(_ chat: Conversation) {
+        renamingProjectOriginalName = nil
+        renamingChatID = chat.id
+        renamingChatDraft = chat.title
+    }
+
+    func commitRenamingChat() {
+        guard let id = renamingChatID else { return }
+        let trimmed = renamingChatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        renamingChatID = nil
+        guard !trimmed.isEmpty, let chat = chats.first(where: { $0.id == id }) else { return }
+        chat.title = trimmed
+    }
+
+    func cancelRenamingChat() {
+        renamingChatID = nil
+    }
+
+    func canRevealInFinder(_ project: WorkspaceProject) -> Bool {
+        guard !project.directoryMissing else { return false }
+        let expanded = (project.path as NSString).expandingTildeInPath
+        return FileManager.default.fileExists(atPath: expanded)
+    }
+
+    func revealInFinder(_ project: WorkspaceProject) {
+        guard canRevealInFinder(project) else { return }
+        let expanded = (project.path as NSString).expandingTildeInPath
+        let url = URL(fileURLWithPath: expanded)
+        NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
     func togglePin(_ chat: Conversation) {
@@ -118,6 +197,41 @@ import Observation
         }
     }
 
+    func archiveAllChats(in project: String) {
+        let remaining = chats.filter { $0.project != project }
+        if remaining.isEmpty {
+            let fallback = Conversation("新聊天", current.agent, project: project)
+            chats = [fallback]
+            current = fallback
+        } else {
+            chats = remaining
+            if current.project == project {
+                current = remaining[0]
+            }
+        }
+    }
+
+    func removeProject(_ name: String) {
+        workspaceProjects.removeAll { $0.name == name }
+        expandedProjects.remove(name)
+        let remainingChats = chats.filter { $0.project != name }
+        if remainingChats.isEmpty {
+            let fallbackProject = workspaceProjects.first?.name ?? "Sololab"
+            if workspaceProjects.isEmpty {
+                workspaceProjects.append(WorkspaceProject(name: fallbackProject))
+            }
+            let fallbackChat = Conversation("新聊天", current.agent, project: fallbackProject)
+            chats = [fallbackChat]
+            current = fallbackChat
+            expandedProjects.insert(fallbackProject)
+        } else {
+            chats = remainingChats
+            if current.project == name {
+                current = remainingChats[0]
+            }
+        }
+    }
+
     func addDemoProject() {
         let base = "New-Project"
         var index = 1
@@ -127,7 +241,7 @@ import Observation
             index += 1
             candidate = "\(base)-\(index)"
         }
-        let tints: [ProjectFolderTint] = [.neutral, .pine, .iris, .terracotta, .cobalt]
+        let tints = ProjectFolderTint.allCases
         workspaceProjects.append(
             WorkspaceProject(name: candidate, folderTint: tints[workspaceProjects.count % tints.count])
         )

@@ -15,6 +15,13 @@ primitives:
     appkit.tertiaryLabel: nsColor:tertiaryLabelColor
     appkit.separator: nsColor:separatorColor
     appkit.accent: swiftui:accentColor
+    appkit.gray: nsColor:systemGray
+    appkit.green: nsColor:systemGreen
+    appkit.blue: nsColor:systemBlue
+    appkit.indigo: nsColor:systemIndigo
+    appkit.yellow: nsColor:systemYellow
+    rose.light: "#DE6B8A"
+    rose.dark: "#ED7E9C"
     appkit.orange: nsColor:systemOrange
     appkit.red: nsColor:systemRed
     neutral.white: "#FFFFFF"
@@ -89,6 +96,30 @@ roles:
     agent-pi:
       light: iris.light
       dark: iris.dark
+    folder-gray:
+      light: appkit.gray
+      dark: appkit.gray
+    folder-green:
+      light: appkit.green
+      dark: appkit.green
+    folder-blue:
+      light: appkit.blue
+      dark: appkit.blue
+    folder-purple:
+      light: appkit.indigo
+      dark: appkit.indigo
+    folder-yellow:
+      light: appkit.yellow
+      dark: appkit.yellow
+    folder-pink:
+      light: rose.light
+      dark: rose.dark
+    folder-red:
+      light: appkit.red
+      dark: appkit.red
+    folder-orange:
+      light: appkit.orange
+      dark: appkit.orange
   typography:
     type-title:
       size: 15
@@ -151,6 +182,9 @@ roles:
     editor-min-height: 24
     editor-max-height: 112
     accent-bar-width: 3
+    swatch-dot: 18
+    swatch-ring: 24
+    menu-width: 244
   shadow:
     shadow-canvas:
       lightOpacity1: 0.06
@@ -237,7 +271,9 @@ Native macOS design tokens built on AppKit dynamic semantic colors, SwiftUI mate
 - **status-danger**: Destructive or error signal (`NSColor.systemRed`).
   - Use: Destructive actions, failed write-backs, and error badges.
 - **agent-codex** / **agent-antigravity** / **agent-grok** / **agent-pi**: Calibrated low-saturation agent identity tints.
-  - Use: `7pt` agent identity dots paired with visible agent names or VoiceOver labels.
+  - Use: `7pt` agent identity dots and `16pt` geometric CLI marks paired with visible agent names or VoiceOver labels.
+- **folder-gray** / **folder-green** / **folder-blue** / **folder-purple** / **folder-yellow** / **folder-pink** / **folder-red** / **folder-orange**: Native macOS system accent tints (`NSColor.system*`).
+  - Use: User-selectable project folder icon tints and right-click folder color picker swatches.
 
 ## Typography Roles (`DS.Typography`)
 

@@ -14,12 +14,17 @@ enum Agent: String, CaseIterable, Sendable {
     }
 }
 
-enum ProjectFolderTint: String, CaseIterable, Sendable {
-    case neutral
-    case pine
-    case iris
-    case terracotta
-    case cobalt
+enum ProjectFolderTint: String, CaseIterable, Identifiable, Sendable {
+    case gray = "石墨灰"
+    case green = "绿色"
+    case blue = "蓝色"
+    case purple = "紫色"
+    case yellow = "黄色"
+    case pink = "粉色"
+    case red = "红色"
+    case orange = "橙色"
+
+    var id: String { rawValue }
 }
 
 enum SessionOrigin: Equatable, Sendable {
@@ -39,7 +44,7 @@ enum Block: Equatable {
 
 struct WorkspaceProject: Identifiable, Equatable, Sendable {
     var id: String { name }
-    let name: String
+    var name: String
     var folderTint: ProjectFolderTint
     var isPinned: Bool
     var path: String
@@ -47,7 +52,7 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable {
 
     init(
         name: String,
-        folderTint: ProjectFolderTint = .neutral,
+        folderTint: ProjectFolderTint = .gray,
         isPinned: Bool = false,
         path: String = "",
         directoryMissing: Bool = false
@@ -62,7 +67,7 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable {
 
 @Observable @MainActor final class Conversation: Identifiable {
     let id = UUID()
-    let project: String
+    var project: String
     var title: String
     var agent: Agent
     var model: String

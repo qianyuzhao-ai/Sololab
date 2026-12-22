@@ -1,3 +1,5 @@
+import Foundation
+
 @MainActor enum Samples {
     static func store() -> WorkbenchStore {
         WorkbenchStore(
@@ -9,12 +11,16 @@
 
     static func projects() -> [WorkspaceProject] {
         [
-            WorkspaceProject(name: "Agent OS", folderTint: .pine, isPinned: true),
-            WorkspaceProject(name: "Labs", folderTint: .iris),
-            WorkspaceProject(name: "Sololab-Swift", folderTint: .neutral),
-            WorkspaceProject(name: "Sololab-Rust", folderTint: .terracotta),
-            WorkspaceProject(name: "qianyu-website", folderTint: .neutral),
-            WorkspaceProject(name: "一缺抱憾亭", folderTint: .neutral)
+            WorkspaceProject(name: "Agent OS", folderTint: .green, isPinned: true),
+            WorkspaceProject(name: "Labs", folderTint: .purple),
+            WorkspaceProject(
+                name: "Sololab-Swift",
+                folderTint: .gray,
+                path: FileManager.default.currentDirectoryPath
+            ),
+            WorkspaceProject(name: "Sololab-Rust", folderTint: .orange),
+            WorkspaceProject(name: "qianyu-website", folderTint: .gray),
+            WorkspaceProject(name: "一缺抱憾亭", folderTint: .gray)
         ]
     }
 
@@ -42,8 +48,8 @@
             ], project: "Sololab-Swift"),
             Conversation("macOS Native Multi-Agent Workbench", .agy, [
                 .prompt("整理侧边栏的交互细节。", []),
-                .activity("checklist", "执行计划 · 2 项", "完成", "✓ 检查项目文件夹卡片收折\n✓ 验证悬停归档与置顶操作"),
-                .prose("项目文件夹展开后包裹为一个柔和凹陷卡片，当前选中的会话以抬起白卡片承载。")
+                .activity("checklist", "执行计划 · 2 项", "完成", "✓ 检查项目文件夹卡片收折\n✓ 验证右键切换 macOS 八色主题与菜单"),
+                .prose("右键任意项目文件夹即可实时切换 macOS 系统主题色、置顶、重命名、在 Finder 中显示或归档。")
             ], project: "Sololab-Swift"),
             Conversation("Run Project And Open Browser", .agy, [
                 .prompt("启动本地站点预览。", []),

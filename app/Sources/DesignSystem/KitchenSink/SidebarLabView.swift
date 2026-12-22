@@ -3,8 +3,8 @@ import SwiftUI
 struct SidebarLabView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var theme: ColorScheme?
-    @State private var preset: SidebarLabPreset = .mixedPinned
-    @State private var store = SidebarLabPreset.mixedPinned.makeStore()
+    @State private var preset: SidebarLabPreset = .reference
+    @State private var store = SidebarLabPreset.reference.makeStore()
     @State private var engine = PreviewMockEngine()
     @State private var widthOption = 1
     @State private var sidebarVisible = true
@@ -43,8 +43,12 @@ struct SidebarLabView: View {
 
                 VStack(spacing: 0) {
                     canvasTopBar
-                    ConversationView(chat: store.current, engine: engine, selectAgent: store.selectAgent)
-                        .id(store.current.id)
+                    if preset == .contextMenus {
+                        contextMenuShowcaseStage
+                    } else {
+                        ConversationView(chat: store.current, engine: engine, selectAgent: store.selectAgent)
+                            .id(store.current.id)
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(DS.Color.surfaceCanvas)
@@ -63,6 +67,48 @@ struct SidebarLabView: View {
         }
     }
 
+    private var contextMenuShowcaseStage: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: DS.Space.xl) {
+                VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                    Text("文件夹右键菜单 & 聊天右键菜单实时交互对照")
+                        .font(DS.Typography.title)
+                        .tracking(DS.Typography.titleTracking)
+                        .foregroundStyle(DS.Color.contentPrimary)
+                    Text("在左侧栏任意文件夹或聊天行上直接点击鼠标右键即可弹出原生浮层菜单；也可直接在下方点击八色圆点实时查看左侧文件夹变色")
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(DS.Color.contentSecondary)
+                }
+
+                HStack(alignment: .top, spacing: DS.Space.xxxl) {
+                    VStack(alignment: .leading, spacing: DS.Space.md) {
+                        Text("项目文件夹右键菜单（Sololab-Swift）")
+                            .font(DS.Typography.captionMedium)
+                            .foregroundStyle(DS.Color.contentSecondary)
+                        FolderContextMenuCard(
+                            projectName: store.current.project,
+                            store: store,
+                            onDismiss: {}
+                        )
+                    }
+
+                    VStack(alignment: .leading, spacing: DS.Space.md) {
+                        Text("单条聊天右键菜单（\(store.current.title)）")
+                            .font(DS.Typography.captionMedium)
+                            .foregroundStyle(DS.Color.contentSecondary)
+                        ChatContextMenuCard(
+                            chat: store.current,
+                            store: store,
+                            onDismiss: {}
+                        )
+                    }
+                }
+            }
+            .padding(DS.Space.xxxl)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
     private var controlToolbar: some View {
         HStack(spacing: DS.Space.lg) {
             HStack(spacing: DS.Space.sm) {
@@ -78,6 +124,7 @@ struct SidebarLabView: View {
                 .pickerStyle(.segmented)
                 .fixedSize()
                 .onChange(of: preset) { _, next in
+                    FloatingContextMenuPresenter.shared.dismiss()
                     engine.stop(store.current)
                     store = next.makeStore()
                 }

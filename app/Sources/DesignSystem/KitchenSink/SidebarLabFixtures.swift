@@ -3,14 +3,14 @@ import Foundation
 enum SidebarLabPreset: String, CaseIterable, Identifiable, Sendable {
     case reference = "默认置顶文件夹"
     case mixedPinned = "文件夹 + 单聊混排置顶"
+    case contextMenus = "右键菜单卡片对照"
     case worstCase = "四类 CLI 与长标题压力"
-    case missingDir = "目录失效恢复"
 
     var id: String { rawValue }
 
     @MainActor func makeStore() -> WorkbenchStore {
         switch self {
-        case .reference:
+        case .reference, .contextMenus:
             return Samples.store()
         case .mixedPinned:
             let store = Samples.store()
@@ -24,17 +24,15 @@ enum SidebarLabPreset: String, CaseIterable, Identifiable, Sendable {
             return store
         case .worstCase:
             return makeWorstCaseStore()
-        case .missingDir:
-            return makeMissingDirectoryStore()
         }
     }
 
     @MainActor private func makeWorstCaseStore() -> WorkbenchStore {
         let projects = [
-            WorkspaceProject(name: "Agent OS", folderTint: .pine, isPinned: true),
-            WorkspaceProject(name: "Sololab-Enterprise-Workspace-macOS", folderTint: .iris),
-            WorkspaceProject(name: "Sololab-Rust", folderTint: .terracotta),
-            WorkspaceProject(name: "π", folderTint: .cobalt)
+            WorkspaceProject(name: "Agent OS", folderTint: .green, isPinned: true),
+            WorkspaceProject(name: "Sololab-Enterprise-Workspace-macOS", folderTint: .purple),
+            WorkspaceProject(name: "Sololab-Rust", folderTint: .orange),
+            WorkspaceProject(name: "π", folderTint: .blue)
         ]
 
         let chats: [Conversation] = [
@@ -71,33 +69,6 @@ enum SidebarLabPreset: String, CaseIterable, Identifiable, Sendable {
             chats: chats,
             projects: projects,
             expandedProjects: ["Sololab-Enterprise-Workspace-macOS", "π"]
-        )
-    }
-
-    @MainActor private func makeMissingDirectoryStore() -> WorkbenchStore {
-        let projects = [
-            WorkspaceProject(name: "Agent OS", folderTint: .pine, isPinned: true),
-            WorkspaceProject(name: "Legacy-Moved-Repo", folderTint: .terracotta, directoryMissing: true),
-            WorkspaceProject(name: "Sololab-Swift", folderTint: .neutral)
-        ]
-        let chats = [
-            Conversation(
-                "移动目录前的历史架构评审记录",
-                .codex,
-                [.prose("本地目录移动后保留历史会话，点击左侧文件夹内的「定位」即可恢复绑定。")],
-                project: "Legacy-Moved-Repo"
-            ),
-            Conversation(
-                "Swift macOS Design System Setup",
-                .agy,
-                [.prose("正常项目文件夹会话。")],
-                project: "Sololab-Swift"
-            )
-        ]
-        return WorkbenchStore(
-            chats: chats,
-            projects: projects,
-            expandedProjects: ["Legacy-Moved-Repo", "Sololab-Swift"]
         )
     }
 }
