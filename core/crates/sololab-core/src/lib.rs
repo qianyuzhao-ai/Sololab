@@ -58,6 +58,65 @@ pub struct FileDiff {
     Default, Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize,
 )]
 #[serde(rename_all = "snake_case")]
+pub enum MediaKind {
+    Image,
+    Audio,
+    Resource,
+    ResourceLink,
+    #[default]
+    #[serde(other)]
+    Unsupported,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+pub struct MediaPayload {
+    #[serde(default)]
+    pub kind: MediaKind,
+    #[serde(default)]
+    pub mime_type: String,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub name: Option<String>,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub uri: Option<String>,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub data_base64: Option<String>,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub text_preview: Option<String>,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub byte_size: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+pub struct QuestionPromptItem {
+    pub question: String,
+    #[serde(default)]
+    #[uniffi(default = [])]
+    pub options: Vec<String>,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub answer: Option<String>,
+    #[serde(default)]
+    #[uniffi(default = false)]
+    pub multi_select: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+pub struct SlashCommandItem {
+    pub name: String,
+    #[serde(default)]
+    #[uniffi(default = "")]
+    pub description: String,
+}
+
+#[derive(
+    Default, Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum PlanStatus {
     #[default]
     Pending,
@@ -93,6 +152,7 @@ pub enum DecisionOutcomeState {
     Selected,
     Cancelled,
     Expired,
+    Failed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
@@ -131,6 +191,20 @@ pub enum Output {
         #[uniffi(default = [])]
         entries: Vec<PlanEntry>,
     },
+    Media {
+        payload: MediaPayload,
+    },
+    QuestionSummary {
+        #[serde(default)]
+        #[uniffi(default = "")]
+        id: String,
+        title: String,
+        #[serde(default)]
+        status: ToolStatus,
+        #[serde(default)]
+        #[uniffi(default = [])]
+        items: Vec<QuestionPromptItem>,
+    },
     Code {
         language: String,
         source: String,
@@ -156,6 +230,15 @@ pub enum Output {
         #[serde(default)]
         #[uniffi(default = None)]
         terminal_output: Option<String>,
+        #[serde(default)]
+        #[uniffi(default = [])]
+        media: Vec<MediaPayload>,
+        #[serde(skip)]
+        #[uniffi(default = None)]
+        raw_input_json: Option<String>,
+        #[serde(skip)]
+        #[uniffi(default = None)]
+        raw_output_json: Option<String>,
         // Raw tool arguments and output are for live display only.
         #[serde(skip)]
         #[uniffi(default = "")]
@@ -265,8 +348,16 @@ pub struct TurnView {
     pub catalog: Option<SessionCatalog>,
     pub context_usage: Option<ContextUsage>,
     pub turn_usage: Option<TurnUsage>,
+    pub session_title: Option<String>,
+    pub available_commands: Vec<SlashCommandItem>,
+    pub diagnostic: Option<String>,
     pub blocks: Vec<Output>,
     pub decision: Option<Decision>,
+}
+
+#[uniffi::export]
+pub fn replay_acp_frames(session_id: String, lines: Vec<String>, as_history: bool) -> TurnView {
+    session::replay_frames(&session_id, &lines, as_history)
 }
 
 #[derive(Default)]

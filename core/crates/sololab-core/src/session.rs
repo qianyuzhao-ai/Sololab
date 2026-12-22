@@ -1,8 +1,9 @@
 use super::{
     Command, ConfigOptionChoice, ContextUsage, Decision, DecisionCategory, DecisionChoice,
-    DecisionOutcomeState, FileDiff, HistoryEntry, ModeOption, ModelOption, NativeSession, Output,
-    PlanEntry, PlanStatus, Program, Provider, SessionCatalog, Shared, ToolKind, ToolStatus,
-    TurnConfig, history, prompt, update,
+    DecisionOutcomeState, FileDiff, HistoryEntry, MediaKind, MediaPayload, ModeOption, ModelOption,
+    NativeSession, Output, PlanEntry, PlanStatus, Program, Provider, QuestionPromptItem,
+    SessionCatalog, Shared, SlashCommandItem, ToolKind, ToolStatus, TurnConfig, TurnView, history,
+    prompt, update,
 };
 use serde_json::{Value, json};
 use sololab_acp::Connection;
@@ -41,20 +42,34 @@ struct Permission {
 
 struct Turn {
     turn_start: usize,
+    is_replay: bool,
+    last_user_msg_id: Option<String>,
+    last_agent_msg_id: Option<String>,
     permissions: VecDeque<Permission>,
     cancel_deadline: Option<Instant>,
 }
 
-fn finish(state: &Shared, message: Option<String>) {
+fn finish(state: &Shared, message: Option<String>, diagnostic: Option<String>) {
     update(state, |v| {
         v.running = false;
-        v.decision = None;
+        if let Some(pending) = v.decision.take() {
+            v.blocks.push(Output::DecisionRecord {
+                category: pending.category,
+                title: pending.title,
+                choice: None,
+                outcome: DecisionOutcomeState::Expired,
+            });
+        }
+        if let Some(diag) = diagnostic {
+            v.diagnostic = Some(diag);
+        }
         if let Some(text) = message {
             v.blocks.push(Output::Note { text });
         } else if v.submitted
             && v.blocks.iter().any(|block| match block {
                 Output::Text { text } => !text.trim().is_empty(),
                 Output::Code { source, .. } => !source.trim().is_empty(),
+                Output::Media { .. } => true,
                 _ => false,
             })
         {
@@ -147,36 +162,48 @@ pub async fn run(
         let blocks = match result {
             Ok(blocks) => blocks,
             Err(message) => {
+                let diag = link
+                    .as_ref()
+                    .and_then(|l| l.io.stderr_tail())
+                    .and_then(|raw| redact_diagnostic(&raw));
                 if link
                     .as_ref()
                     .is_some_and(|l| l.session.is_empty() || l.can_load)
                 {
                     link.take().unwrap().io.close().await;
                 }
-                finish(&state, Some(message));
+                finish(&state, Some(message), diag);
                 continue;
             }
         };
         let client = link.as_mut().unwrap();
         if blocks.len() > 1 && !client.resources {
-            finish(&state, Some("当前 ACP 入口 不支持文本附件。".into()));
+            finish(&state, Some("当前 ACP 入口 不支持文本附件。".into()), None);
             continue;
         }
         let result = client.prompt(blocks, &mut rx, &state, &mut token).await;
+        let stderr_diag = if result.is_err() {
+            client
+                .io
+                .stderr_tail()
+                .and_then(|raw| redact_diagnostic(&raw))
+        } else {
+            None
+        };
         // Release the native session between turns so a terminal can append to it.
         let client_can_reload = client.can_load;
         if client_can_reload {
             link.take().unwrap().io.close().await;
         }
         match result {
-            Ok(reason) => finish(&state, reason),
+            Ok(reason) => finish(&state, reason, None),
             Err(message) => {
                 if client_can_reload {
-                    finish(&state, Some(message));
+                    finish(&state, Some(message), stderr_diag);
                     continue;
                 }
                 rx.close();
-                finish(&state, Some(message));
+                finish(&state, Some(message), stderr_diag);
                 break;
             }
         }
@@ -237,7 +264,7 @@ impl Link {
         self.receive_result(None).await
     }
     async fn receive_result(&mut self, replay: Option<(&str, &Shared)>) -> Result<Value> {
-        let mut turn = Turn::new(0);
+        let mut turn = Turn::new_with_mode(0, true);
         loop {
             let mut frame = self.io.receive().await?;
             if frame.get("method").is_some() {
@@ -246,20 +273,7 @@ impl Link {
                 } else if let Some((id, state)) = replay {
                     let params = &frame["params"];
                     if frame["method"] == "session/update" && params["sessionId"] == id {
-                        let u = &params["update"];
-                        if u["sessionUpdate"] == "user_message_chunk" {
-                            if let Some(text) = extract_message_text(&u["content"]) {
-                                update(state, |v| {
-                                    v.blocks.push(Output::Prompt {
-                                        text,
-                                        files: vec![],
-                                    });
-                                    turn.turn_start = v.blocks.len();
-                                });
-                            }
-                        } else {
-                            turn.apply(state, u)
-                        }
+                        turn.apply(state, &params["update"]);
                     }
                 }
             } else if frame["id"] == self.request {
@@ -277,7 +291,7 @@ impl Link {
     async fn handshake(&mut self) -> Result<()> {
         self.send(
             "initialize",
-            json!({"protocolVersion":1,"clientCapabilities":{}}),
+            json!({"protocolVersion":1,"clientCapabilities":{"plan":{}}}),
         )?;
         let init = self.response().await?;
         if init["protocolVersion"] != 1 {
@@ -571,14 +585,23 @@ impl Link {
                     }
                     continue;
                 }
-                frame = self.io.receive() => frame?,
+                frame = self.io.receive() => match frame {
+                    Ok(f) => f,
+                    Err(err) => {
+                        turn.expire_pending_permissions(state);
+                        return Err(err);
+                    }
+                },
                 _ = async {
                     if let Some(end) = turn.cancel_deadline {
                         sleep_until(end).await
                     } else {
                         std::future::pending().await
                     }
-                } => return Err("停止超时，已断开会话。".into()),
+                } => {
+                    turn.expire_pending_permissions(state);
+                    return Err("停止超时，已断开会话。".into());
+                },
             };
             if let Some(method) = frame["method"].as_str() {
                 let params = &frame["params"];
@@ -800,9 +823,272 @@ fn parse_locations(call: &Value) -> Vec<String> {
     out
 }
 
+const MAX_INLINE_MEDIA_BASE64_LEN: usize = 4 * 1024 * 1024;
+const MAX_RESOURCE_TEXT_PREVIEW_LEN: usize = 64 * 1024;
+
+fn redact_diagnostic(raw: &str) -> Option<String> {
+    let cleaned = strip_ansi(raw);
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let home = std::env::var("HOME").ok().filter(|h| !h.is_empty());
+    let mut lines_out = Vec::new();
+    for line in trimmed.lines() {
+        let mut s = line.to_owned();
+        if let Some(h) = &home {
+            s = s.replace(h, "~");
+        }
+        // Mask common bearer/API tokens and key=value secrets in diagnostic lines.
+        let tokens: Vec<String> = s
+            .split_whitespace()
+            .map(|word| {
+                let lower = word.to_ascii_lowercase();
+                if lower.starts_with("sk-")
+                    || lower.starts_with("aiza")
+                    || lower.starts_with("ghp_")
+                    || lower.starts_with("xai-")
+                {
+                    "[已脱敏凭据]".into()
+                } else if let Some((k, _)) = word.split_once('=')
+                    && is_sensitive_key(k.trim_matches(|c: char| !c.is_alphanumeric() && c != '_'))
+                {
+                    format!("{k}=[已脱敏]")
+                } else {
+                    word.to_owned()
+                }
+            })
+            .collect();
+        if !tokens.is_empty() {
+            lines_out.push(tokens.join(" "));
+        }
+    }
+    let joined = lines_out.join("\n");
+    (!joined.is_empty()).then_some(joined)
+}
+
+fn approx_base64_bytes(b64: &str) -> u64 {
+    let clean_len = b64.trim().len() as u64;
+    (clean_len * 3) / 4
+}
+
+fn is_safe_image_mime(mime: &str) -> bool {
+    matches!(
+        mime.to_ascii_lowercase().as_str(),
+        "image/png"
+            | "image/jpeg"
+            | "image/jpg"
+            | "image/webp"
+            | "image/gif"
+            | "image/heic"
+            | "image/bmp"
+    )
+}
+
+fn is_safe_audio_mime(mime: &str) -> bool {
+    matches!(
+        mime.to_ascii_lowercase().as_str(),
+        "audio/wav"
+            | "audio/x-wav"
+            | "audio/wave"
+            | "audio/mpeg"
+            | "audio/mp3"
+            | "audio/mp4"
+            | "audio/m4a"
+            | "audio/x-m4a"
+            | "audio/aac"
+            | "audio/ogg"
+    )
+}
+
+enum ParsedMessageContent {
+    Text(String),
+    Media(MediaPayload),
+    Unsupported(String),
+    Empty,
+}
+
+fn parse_message_content(content: &Value) -> ParsedMessageContent {
+    let kind = content.get("type").and_then(Value::as_str);
+    match kind {
+        Some("text") | None => {
+            if let Some(text) = content.get("text").and_then(Value::as_str) {
+                if text.is_empty() {
+                    ParsedMessageContent::Empty
+                } else {
+                    ParsedMessageContent::Text(text.to_owned())
+                }
+            } else {
+                ParsedMessageContent::Empty
+            }
+        }
+        Some("image") => {
+            let mime = content
+                .get("mimeType")
+                .and_then(Value::as_str)
+                .unwrap_or("image/unknown")
+                .to_owned();
+            let name = content
+                .get("name")
+                .or_else(|| content.get("uri"))
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned);
+            let uri = content
+                .get("uri")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned);
+            let raw_b64 = content.get("data").and_then(Value::as_str).map(str::trim);
+            let byte_size = raw_b64.map(approx_base64_bytes);
+            let data_base64 = match raw_b64 {
+                Some(data)
+                    if !data.is_empty()
+                        && data.len() <= MAX_INLINE_MEDIA_BASE64_LEN
+                        && is_safe_image_mime(&mime) =>
+                {
+                    Some(data.to_owned())
+                }
+                _ => None,
+            };
+            ParsedMessageContent::Media(MediaPayload {
+                kind: MediaKind::Image,
+                mime_type: mime,
+                name,
+                uri,
+                data_base64,
+                text_preview: None,
+                byte_size,
+            })
+        }
+        Some("audio") => {
+            let mime = content
+                .get("mimeType")
+                .and_then(Value::as_str)
+                .unwrap_or("audio/unknown")
+                .to_owned();
+            let name = content
+                .get("name")
+                .or_else(|| content.get("uri"))
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned);
+            let uri = content
+                .get("uri")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned);
+            let raw_b64 = content.get("data").and_then(Value::as_str).map(str::trim);
+            let byte_size = raw_b64.map(approx_base64_bytes);
+            let data_base64 = match raw_b64 {
+                Some(data)
+                    if !data.is_empty()
+                        && data.len() <= MAX_INLINE_MEDIA_BASE64_LEN
+                        && is_safe_audio_mime(&mime) =>
+                {
+                    Some(data.to_owned())
+                }
+                _ => None,
+            };
+            ParsedMessageContent::Media(MediaPayload {
+                kind: MediaKind::Audio,
+                mime_type: mime,
+                name,
+                uri,
+                data_base64,
+                text_preview: None,
+                byte_size,
+            })
+        }
+        Some("resource") => {
+            let Some(res) = content.get("resource") else {
+                return ParsedMessageContent::Unsupported("resource".into());
+            };
+            let uri = res
+                .get("uri")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned);
+            let name = res
+                .get("name")
+                .or_else(|| res.get("title"))
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned)
+                .or_else(|| {
+                    uri.as_deref()
+                        .and_then(|u| u.rsplit('/').next())
+                        .filter(|s| !s.is_empty())
+                        .map(ToOwned::to_owned)
+                });
+            let mime = res
+                .get("mimeType")
+                .and_then(Value::as_str)
+                .unwrap_or("application/octet-stream")
+                .to_owned();
+            let text_preview = res.get("text").and_then(Value::as_str).map(|t| {
+                let clean = strip_ansi(t);
+                if clean.len() > MAX_RESOURCE_TEXT_PREVIEW_LEN {
+                    let mut end = MAX_RESOURCE_TEXT_PREVIEW_LEN;
+                    while !clean.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    format!("{}\n…（已截断）", &clean[..end])
+                } else {
+                    clean
+                }
+            });
+            let byte_size = res
+                .get("text")
+                .and_then(Value::as_str)
+                .map(|t| t.len() as u64)
+                .or_else(|| {
+                    res.get("blob")
+                        .and_then(Value::as_str)
+                        .map(approx_base64_bytes)
+                });
+            ParsedMessageContent::Media(MediaPayload {
+                kind: MediaKind::Resource,
+                mime_type: mime,
+                name,
+                uri,
+                data_base64: None,
+                text_preview,
+                byte_size,
+            })
+        }
+        Some("resource_link") => {
+            let uri = content
+                .get("uri")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned);
+            let name = content
+                .get("name")
+                .or_else(|| content.get("title"))
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned)
+                .or_else(|| uri.clone());
+            let mime = content
+                .get("mimeType")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let byte_size = content.get("size").and_then(Value::as_u64);
+            ParsedMessageContent::Media(MediaPayload {
+                kind: MediaKind::ResourceLink,
+                mime_type: mime,
+                name,
+                uri,
+                data_base64: None,
+                text_preview: content
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned),
+                byte_size,
+            })
+        }
+        Some(other) => ParsedMessageContent::Unsupported(other.to_owned()),
+    }
+}
+
 struct ParsedToolContent {
     diffs: Vec<FileDiff>,
     terminal_output: Option<String>,
+    media: Vec<MediaPayload>,
     text_detail: String,
 }
 
@@ -810,6 +1096,7 @@ fn parse_tool_content_array(parts: &[Value]) -> ParsedToolContent {
     let mut diffs = Vec::new();
     let mut terminals: Vec<String> = Vec::new();
     let mut terminal_unavailable = false;
+    let mut media = Vec::new();
     let mut texts: Vec<String> = Vec::new();
 
     for part in parts {
@@ -853,11 +1140,19 @@ fn parse_tool_content_array(parts: &[Value]) -> ParsedToolContent {
             }
             Some("content") => {
                 if let Some(inner) = part.get("content") {
-                    if let Some(text) = extract_message_text(inner) {
-                        texts.push(strip_ansi(&text));
-                    } else if let Some(kind) = inner.get("type").and_then(Value::as_str) {
-                        texts.push(format!("暂不支持的内容（{kind}）"));
+                    match parse_message_content(inner) {
+                        ParsedMessageContent::Text(t) => texts.push(strip_ansi(&t)),
+                        ParsedMessageContent::Media(m) => media.push(m),
+                        ParsedMessageContent::Unsupported(kind) => {
+                            texts.push(format!("暂不支持的内容（{kind}）"))
+                        }
+                        ParsedMessageContent::Empty => {}
                     }
+                }
+            }
+            Some("image" | "audio" | "resource" | "resource_link") => {
+                if let ParsedMessageContent::Media(m) = parse_message_content(part) {
+                    media.push(m);
                 }
             }
             Some("text") | None => {
@@ -886,41 +1181,16 @@ fn parse_tool_content_array(parts: &[Value]) -> ParsedToolContent {
     ParsedToolContent {
         diffs,
         terminal_output,
+        media,
         text_detail: texts.join("\n"),
     }
 }
 
-fn extract_message_text(content: &Value) -> Option<String> {
-    let kind = content.get("type").and_then(Value::as_str);
-    match kind {
-        Some("text") | None => content
-            .get("text")
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned),
-        Some("resource") => {
-            let res = content.get("resource")?;
-            if let Some(text) = res.get("text").and_then(Value::as_str) {
-                let label = res.get("uri").and_then(Value::as_str).unwrap_or("嵌入资源");
-                Some(format!("`{label}`\n{text}"))
-            } else {
-                let label = res.get("uri").and_then(Value::as_str).unwrap_or("未知资源");
-                let mime = res
-                    .get("mimeType")
-                    .and_then(Value::as_str)
-                    .unwrap_or("未知类型");
-                Some(format!("资源：{label}（{mime}）"))
-            }
-        }
-        Some("resource_link") => {
-            let name = content
-                .get("name")
-                .or_else(|| content.get("title"))
-                .or_else(|| content.get("uri"))
-                .and_then(Value::as_str)
-                .unwrap_or("资源引用");
-            Some(format!("资源引用：`{name}`"))
-        }
-        Some(_) => None,
+fn extract_plain_text(content: &Value) -> Option<String> {
+    match parse_message_content(content) {
+        ParsedMessageContent::Text(t) => Some(t),
+        ParsedMessageContent::Media(m) => m.text_preview.or(m.name).or(m.uri),
+        ParsedMessageContent::Unsupported(_) | ParsedMessageContent::Empty => None,
     }
 }
 
@@ -935,17 +1205,152 @@ fn fallback_raw_detail(call: &Value) -> Option<String> {
     }
 }
 
+fn extract_question_items(raw_input: &Value) -> Option<Vec<QuestionPromptItem>> {
+    if let Some(questions) = raw_input.get("questions").and_then(Value::as_array) {
+        let items: Vec<QuestionPromptItem> = questions
+            .iter()
+            .filter_map(|q| {
+                let prompt = q
+                    .get("question")
+                    .or_else(|| q.get("header"))
+                    .or_else(|| q.get("title"))
+                    .and_then(Value::as_str)?
+                    .trim();
+                if prompt.is_empty() {
+                    return None;
+                }
+                let options = q
+                    .get("options")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|opt| {
+                                opt.as_str()
+                                    .or_else(|| opt.get("label").and_then(Value::as_str))
+                                    .or_else(|| opt.get("name").and_then(Value::as_str))
+                                    .map(|s| s.trim().to_owned())
+                                    .filter(|s| !s.is_empty())
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let multi_select = q
+                    .get("is_multi_select")
+                    .or_else(|| q.get("multiSelect"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                Some(QuestionPromptItem {
+                    question: prompt.to_owned(),
+                    options,
+                    answer: None,
+                    multi_select,
+                })
+            })
+            .collect();
+        if !items.is_empty() {
+            return Some(items);
+        }
+    }
+    None
+}
+
+fn apply_answers_to_questions(items: &mut [QuestionPromptItem], event: &Value, text_detail: &str) {
+    // 1. Structured answers map or array in rawOutput
+    if let Some(raw_out) = event.get("rawOutput")
+        && let Some(ans_obj) = raw_out
+            .get("answers")
+            .and_then(Value::as_object)
+            .or_else(|| raw_out.as_object())
+    {
+        for (idx, item) in items.iter_mut().enumerate() {
+            let key_a = format!("A{}", idx + 1);
+            let key_num = idx.to_string();
+            if let Some(val) = ans_obj
+                .get(&item.question)
+                .or_else(|| ans_obj.get(&key_a))
+                .or_else(|| ans_obj.get(&key_num))
+            {
+                let rendered = match val {
+                    Value::String(s) => Some(s.trim().to_owned()),
+                    Value::Array(arr) => {
+                        let joined: Vec<_> = arr.iter().filter_map(Value::as_str).collect();
+                        (!joined.is_empty()).then(|| joined.join(", "))
+                    }
+                    _ => val.get("answers").and_then(Value::as_array).map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    }),
+                };
+                if let Some(ans) = rendered.filter(|s| !s.is_empty()) {
+                    item.answer = Some(ans);
+                }
+            }
+        }
+    }
+
+    // 2. Plain text answers (e.g. Antigravity "A1: ...\nA2: ..." or single answer string)
+    let candidate = if !text_detail.trim().is_empty() {
+        Some(text_detail.trim().to_owned())
+    } else {
+        event
+            .get("rawOutput")
+            .and_then(Value::as_str)
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+    };
+    let Some(raw_text) = candidate else {
+        return;
+    };
+
+    let mut matched_numbered = false;
+    for line in raw_text.lines() {
+        let trimmed = line.trim();
+        for (idx, item) in items.iter_mut().enumerate() {
+            let prefix = format!("A{}:", idx + 1);
+            if let Some(rest) = trimmed.strip_prefix(&prefix) {
+                let clean = rest.trim();
+                if !clean.is_empty() {
+                    item.answer = Some(clean.to_owned());
+                    matched_numbered = true;
+                }
+            }
+        }
+    }
+    if !matched_numbered && items.len() == 1 && items[0].answer.is_none() {
+        let non_duration: Vec<&str> = raw_text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with("Duration:"))
+            .collect();
+        if !non_duration.is_empty() {
+            items[0].answer = Some(non_duration.join(" "));
+        }
+    }
+}
+
 fn detect_decision_category(call: &Value) -> DecisionCategory {
-    let method = call
-        .get("rawInput")
-        .and_then(|r| r.get("method"))
-        .and_then(Value::as_str);
-    if matches!(method, Some("select" | "confirm"))
+    let raw_in = call.get("rawInput");
+    let method = raw_in.and_then(|r| r.get("method")).and_then(Value::as_str);
+    let has_questions = raw_in
+        .and_then(|r| r.get("questions"))
+        .is_some_and(Value::is_array);
+    if matches!(method, Some("select" | "confirm" | "input" | "editor"))
+        || has_questions
         || call.get("kind").and_then(Value::as_str) == Some("question")
     {
         DecisionCategory::ExtensionQuestion
     } else {
         DecisionCategory::Permission
+    }
+}
+
+fn can_merge_chunk(prev_id: Option<&str>, next_id: Option<&str>) -> bool {
+    match (prev_id, next_id) {
+        (Some(a), Some(b)) => a == b,
+        (None, None) => true,
+        _ => false,
     }
 }
 
@@ -973,7 +1378,14 @@ impl Permission {
             .as_ref()
             .map(|p| p.diffs.clone())
             .unwrap_or_default();
-        let detail = if let Some(parsed) = &parsed_content {
+        let method = call_val
+            .get("rawInput")
+            .and_then(|r| r.get("method"))
+            .and_then(Value::as_str);
+        let unsupported_free_input_hint = matches!(method, Some("input" | "editor"))
+            .then_some("当前适配器版本暂不支持自由文本输入，请从可用项中选择或取消。");
+
+        let mut detail = if let Some(parsed) = &parsed_content {
             if let Some(term) = &parsed.terminal_output {
                 Some(term.clone())
             } else if !parsed.text_detail.trim().is_empty() {
@@ -986,13 +1398,25 @@ impl Permission {
         } else if category == DecisionCategory::ExtensionQuestion {
             call_val
                 .get("rawInput")
-                .and_then(|r| r.get("description").or_else(|| r.get("message")))
+                .and_then(|r| {
+                    r.get("description")
+                        .or_else(|| r.get("message"))
+                        .or_else(|| r.get("hint"))
+                        .or_else(|| r.get("placeholder"))
+                })
                 .and_then(Value::as_str)
                 .filter(|s| !s.trim().is_empty())
                 .map(ToOwned::to_owned)
         } else {
             fallback_raw_detail(call_val)
         };
+
+        if let Some(hint) = unsupported_free_input_hint {
+            detail = Some(match detail {
+                Some(existing) => format!("{existing}\n{hint}"),
+                None => hint.to_owned(),
+            });
+        }
 
         let mut tool_kind =
             parse_tool_kind(call.get("kind").and_then(Value::as_str)).unwrap_or(ToolKind::Other);
@@ -1051,11 +1475,36 @@ impl Permission {
 
 impl Turn {
     fn new(turn_start: usize) -> Self {
+        Self::new_with_mode(turn_start, false)
+    }
+
+    fn new_with_mode(turn_start: usize, is_replay: bool) -> Self {
         Self {
             turn_start,
+            is_replay,
+            last_user_msg_id: None,
+            last_agent_msg_id: None,
             permissions: VecDeque::new(),
             cancel_deadline: None,
         }
+    }
+
+    fn expire_pending_permissions(&mut self, state: &Shared) {
+        let expired: Vec<_> = self.permissions.drain(..).collect();
+        if expired.is_empty() {
+            return;
+        }
+        update(state, |v| {
+            v.decision = None;
+            for p in expired {
+                v.blocks.push(Output::DecisionRecord {
+                    category: p.decision.category,
+                    title: p.decision.title,
+                    choice: None,
+                    outcome: DecisionOutcomeState::Expired,
+                });
+            }
+        });
     }
 
     fn answer(&mut self, link: &Link, state: &Shared, token: u64, choice: &str) -> Result<()> {
@@ -1069,13 +1518,26 @@ impl Turn {
         let Some(i) = p.decision.choices.iter().position(|label| label == choice) else {
             return Ok(());
         };
-        link.io.send(
-            json!({"id":p.id,"result":{"outcome":{"outcome":"selected","optionId":p.keys[i]}}}),
-        )?;
         let category = p.decision.category;
         let title = p.decision.title.clone();
         let selected = choice.to_owned();
+        let send_res = link.io.send(
+            json!({"id":p.id,"result":{"outcome":{"outcome":"selected","optionId":p.keys[i]}}}),
+        );
         self.permissions.pop_front();
+        self.last_agent_msg_id = None;
+        if let Err(err) = send_res {
+            update(state, |v| {
+                v.blocks.push(Output::DecisionRecord {
+                    category,
+                    title,
+                    choice: Some(selected),
+                    outcome: DecisionOutcomeState::Failed,
+                });
+                v.decision = self.permissions.front().map(|p| p.decision.clone());
+            });
+            return Err(err);
+        }
         update(state, |v| {
             v.blocks.push(Output::DecisionRecord {
                 category,
@@ -1090,45 +1552,133 @@ impl Turn {
 
     fn apply(&mut self, state: &Shared, event: &Value) {
         match event["sessionUpdate"].as_str() {
-            Some("agent_message_chunk") => {
-                let content = &event["content"];
-                if let Some(chunk) = extract_message_text(content) {
-                    if chunk.is_empty() {
-                        return;
-                    }
-                    update(state, |v| match v.blocks.last_mut() {
-                        Some(Output::Text { text }) => text.push_str(&chunk),
-                        _ => v.blocks.push(Output::Text { text: chunk }),
-                    });
-                } else if let Some(kind) = content.get("type").and_then(Value::as_str) {
-                    update(state, |v| {
-                        v.blocks.push(Output::Note {
-                            text: format!("暂不支持的内容（{kind}）"),
+            Some("user_message_chunk") => {
+                let msg_id = event
+                    .get("messageId")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned);
+                let merge_ok = can_merge_chunk(self.last_user_msg_id.as_deref(), msg_id.as_deref());
+                match parse_message_content(&event["content"]) {
+                    ParsedMessageContent::Text(chunk) => {
+                        let mut new_floor = None;
+                        update(state, |v| {
+                            if merge_ok
+                                && let Some(Output::Prompt { text, .. }) = v.blocks.last_mut()
+                            {
+                                text.push_str(&chunk);
+                            } else {
+                                v.blocks.push(Output::Prompt {
+                                    text: chunk,
+                                    files: Vec::new(),
+                                });
+                            }
+                            new_floor = Some(v.blocks.len());
                         });
-                    });
+                        if let Some(f) = new_floor {
+                            self.turn_start = f;
+                        }
+                        self.last_user_msg_id = msg_id;
+                        self.last_agent_msg_id = None;
+                    }
+                    ParsedMessageContent::Media(media) => {
+                        let file_label = media
+                            .name
+                            .or(media.uri)
+                            .unwrap_or_else(|| media.mime_type.clone());
+                        let mut new_floor = None;
+                        update(state, |v| {
+                            if merge_ok
+                                && let Some(Output::Prompt { files, .. }) = v.blocks.last_mut()
+                            {
+                                if !file_label.is_empty() && !files.contains(&file_label) {
+                                    files.push(file_label);
+                                }
+                            } else {
+                                v.blocks.push(Output::Prompt {
+                                    text: String::new(),
+                                    files: if file_label.is_empty() {
+                                        Vec::new()
+                                    } else {
+                                        vec![file_label]
+                                    },
+                                });
+                            }
+                            new_floor = Some(v.blocks.len());
+                        });
+                        if let Some(f) = new_floor {
+                            self.turn_start = f;
+                        }
+                        self.last_user_msg_id = msg_id;
+                        self.last_agent_msg_id = None;
+                    }
+                    ParsedMessageContent::Unsupported(_) | ParsedMessageContent::Empty => {}
+                }
+            }
+            Some("agent_message_chunk") => {
+                let msg_id = event
+                    .get("messageId")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned);
+                let merge_ok =
+                    can_merge_chunk(self.last_agent_msg_id.as_deref(), msg_id.as_deref());
+                match parse_message_content(&event["content"]) {
+                    ParsedMessageContent::Text(chunk) => {
+                        update(state, |v| {
+                            if merge_ok && let Some(Output::Text { text }) = v.blocks.last_mut() {
+                                text.push_str(&chunk);
+                            } else {
+                                v.blocks.push(Output::Text { text: chunk });
+                            }
+                        });
+                        self.last_agent_msg_id = msg_id;
+                    }
+                    ParsedMessageContent::Media(payload) => {
+                        self.last_agent_msg_id = None;
+                        update(state, |v| {
+                            v.blocks.push(Output::Media { payload });
+                        });
+                    }
+                    ParsedMessageContent::Unsupported(kind) => {
+                        self.last_agent_msg_id = None;
+                        update(state, |v| {
+                            v.blocks.push(Output::Note {
+                                text: format!("暂不支持的内容（{kind}）"),
+                            });
+                        });
+                    }
+                    ParsedMessageContent::Empty => {}
                 }
             }
             Some("agent_thought_chunk") => {
-                let Some(chunk) = extract_message_text(&event["content"]) else {
+                let Some(chunk) = extract_plain_text(&event["content"]) else {
                     return;
                 };
                 if chunk.is_empty() {
                     return;
                 }
                 let floor = self.turn_start;
+                let mut kept_trailing_text = false;
                 update(state, |v| {
                     let start = floor.min(v.blocks.len());
                     if let Some(Output::Thought { text }) = v.blocks.last_mut() {
                         text.push_str(&chunk);
                         return;
                     }
-                    // Late thinking deltas during prose streaming append to the active
-                    // post-tool thought block rather than fracturing or overwriting prose.
+                    // Late thinking deltas during prose streaming append or insert right
+                    // before trailing prose rather than fracturing or overwriting prose.
                     if matches!(v.blocks.last(), Some(Output::Text { .. })) {
+                        kept_trailing_text = true;
                         let last_boundary = v.blocks[start..]
                             .iter()
                             .rposition(|b| {
-                                matches!(b, Output::Tool { .. } | Output::DecisionRecord { .. })
+                                matches!(
+                                    b,
+                                    Output::Tool { .. }
+                                        | Output::DecisionRecord { .. }
+                                        | Output::QuestionSummary { .. }
+                                )
                             })
                             .map(|rel| start + rel + 1)
                             .unwrap_or(start);
@@ -1140,14 +1690,21 @@ impl Turn {
                             text.push_str(&chunk);
                             return;
                         }
+                        let text_pos = v.blocks.len() - 1;
+                        v.blocks.insert(text_pos, Output::Thought { text: chunk });
+                        return;
                     }
                     v.blocks.push(Output::Thought { text: chunk });
                 });
+                if !kept_trailing_text {
+                    self.last_agent_msg_id = None;
+                }
             }
             Some("tool_call" | "tool_call_update") => {
                 let Some(tool_id) = event["toolCallId"].as_str().filter(|s| !s.is_empty()) else {
                     return;
                 };
+                self.last_agent_msg_id = None;
                 let parsed_kind = parse_tool_kind(event.get("kind").and_then(Value::as_str));
                 let parsed_status = event
                     .get("status")
@@ -1164,11 +1721,96 @@ impl Turn {
                     .get("content")
                     .and_then(Value::as_array)
                     .map(|parts| parse_tool_content_array(parts));
+                let parsed_raw_in = event.get("rawInput").and_then(format_raw_payload);
+                let parsed_raw_out = event.get("rawOutput").and_then(format_raw_payload);
                 let raw_fallback = fallback_raw_detail(event);
+                let parsed_questions = event.get("rawInput").and_then(extract_question_items);
                 let floor = self.turn_start;
 
                 update(state, |v| {
                     let start = floor.min(v.blocks.len());
+
+                    // Check if this tool call is an interactive Question/Answer summary
+                    let existing_qa_pos = v.blocks[start..]
+                        .iter()
+                        .rposition(
+                            |b| matches!(b, Output::QuestionSummary { id, .. } if id == tool_id),
+                        )
+                        .map(|rel| start + rel);
+
+                    if existing_qa_pos.is_some() || parsed_questions.is_some() {
+                        let qa_pos = existing_qa_pos.unwrap_or_else(|| {
+                            // Upgrade an earlier placeholder Tool slot with the same ID if one existed
+                            if let Some(tool_pos) = v.blocks[start..]
+                                .iter()
+                                .rposition(
+                                    |b| matches!(b, Output::Tool { id, .. } if id == tool_id),
+                                )
+                                .map(|rel| start + rel)
+                            {
+                                let prev_title = match &v.blocks[tool_pos] {
+                                    Output::Tool { title, .. } if title != "工具调用" => {
+                                        title.clone()
+                                    }
+                                    _ => "交互问答".into(),
+                                };
+                                let prev_status = match &v.blocks[tool_pos] {
+                                    Output::Tool { status, .. } => *status,
+                                    _ => ToolStatus::Pending,
+                                };
+                                v.blocks[tool_pos] = Output::QuestionSummary {
+                                    id: tool_id.to_owned(),
+                                    title: prev_title,
+                                    status: prev_status,
+                                    items: Vec::new(),
+                                };
+                                tool_pos
+                            } else {
+                                v.blocks.push(Output::QuestionSummary {
+                                    id: tool_id.to_owned(),
+                                    title: "交互问答".into(),
+                                    status: ToolStatus::Pending,
+                                    items: Vec::new(),
+                                });
+                                v.blocks.len() - 1
+                            }
+                        });
+
+                        if let Output::QuestionSummary {
+                            title,
+                            status,
+                            items,
+                            ..
+                        } = &mut v.blocks[qa_pos]
+                        {
+                            if let Some(t) = parsed_title {
+                                *title = t;
+                            }
+                            if let Some(s) = parsed_status {
+                                *status = s;
+                            }
+                            if let Some(new_items) = parsed_questions {
+                                // Preserve already recorded answers if items refresh
+                                let old_answers: Vec<Option<String>> =
+                                    items.iter().map(|i| i.answer.clone()).collect();
+                                *items = new_items;
+                                for (idx, item) in items.iter_mut().enumerate() {
+                                    if item.answer.is_none()
+                                        && let Some(Some(prev)) = old_answers.get(idx)
+                                    {
+                                        item.answer = Some(prev.clone());
+                                    }
+                                }
+                            }
+                            let text_det = parsed_content
+                                .as_ref()
+                                .map(|c| c.text_detail.as_str())
+                                .unwrap_or("");
+                            apply_answers_to_questions(items, event, text_det);
+                        }
+                        return;
+                    }
+
                     let existing_pos = v.blocks[start..]
                         .iter()
                         .rposition(|b| matches!(b, Output::Tool { id, .. } if id == tool_id))
@@ -1182,6 +1824,9 @@ impl Turn {
                             locations: Vec::new(),
                             diffs: Vec::new(),
                             terminal_output: None,
+                            media: Vec::new(),
+                            raw_input_json: None,
+                            raw_output_json: None,
                             detail: String::new(),
                         });
                         v.blocks.len() - 1
@@ -1194,6 +1839,9 @@ impl Turn {
                         locations,
                         diffs,
                         terminal_output,
+                        media,
+                        raw_input_json,
+                        raw_output_json,
                         detail,
                         ..
                     } = &mut v.blocks[pos]
@@ -1210,14 +1858,28 @@ impl Turn {
                         if has_locations_field {
                             *locations = parsed_locs;
                         }
+                        if let Some(rin) = parsed_raw_in {
+                            *raw_input_json = Some(rin);
+                        }
+                        if let Some(rout) = parsed_raw_out {
+                            *raw_output_json = Some(rout);
+                        }
                         if let Some(content) = parsed_content {
                             *diffs = content.diffs;
                             *terminal_output = content.terminal_output;
+                            *media = content.media;
                             *detail = content.text_detail;
                         }
-                        if diffs.is_empty()
-                            && terminal_output.is_none()
-                            && detail.is_empty()
+                        // Avoid duplicating already-rendered structured output
+                        let has_structured_output = !diffs.is_empty()
+                            || terminal_output.is_some()
+                            || !media.is_empty()
+                            || !detail.is_empty();
+                        if has_structured_output {
+                            *raw_output_json = None;
+                        } else if detail.is_empty()
+                            && raw_input_json.is_none()
+                            && raw_output_json.is_none()
                             && let Some(raw) = raw_fallback
                         {
                             *detail = raw;
@@ -1233,6 +1895,7 @@ impl Turn {
                 });
             }
             Some("plan" | "plan_update") => {
+                self.last_agent_msg_id = None;
                 let container = event.get("plan").unwrap_or(event);
                 let plan_id = container
                     .get("planId")
@@ -1322,7 +1985,78 @@ impl Turn {
                     });
                 }
             }
+            Some("session_info_update") => {
+                if let Some(title) = event
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    update(state, |v| {
+                        v.session_title = Some(title.to_owned());
+                    });
+                }
+            }
+            Some("available_commands_update") => {
+                if self.is_replay {
+                    return;
+                }
+                if let Some(cmds) = event.get("availableCommands").and_then(Value::as_array) {
+                    let parsed: Vec<SlashCommandItem> = cmds
+                        .iter()
+                        .filter_map(|item| {
+                            let name = item
+                                .get("name")
+                                .and_then(Value::as_str)?
+                                .trim()
+                                .trim_start_matches('/');
+                            if name.is_empty() {
+                                return None;
+                            }
+                            let description = item
+                                .get("description")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .trim()
+                                .to_owned();
+                            Some(SlashCommandItem {
+                                name: name.to_owned(),
+                                description,
+                            })
+                        })
+                        .collect();
+                    update(state, |v| {
+                        v.available_commands = parsed;
+                    });
+                }
+            }
+            Some("config_option_update") => {
+                // Historical session/load replay must not overwrite active connection config.
+                if self.is_replay {
+                    return;
+                }
+                let normalized = if event.get("configOptions").is_some() {
+                    event.clone()
+                } else if let Some(single) = event.get("configOption") {
+                    json!({ "configOptions": [single] })
+                } else {
+                    event.clone()
+                };
+                let incoming = parse_session_catalog(&normalized);
+                let base = state
+                    .lock()
+                    .unwrap()
+                    .view
+                    .catalog
+                    .clone()
+                    .unwrap_or_default();
+                let merged = merge_catalog(&base, incoming);
+                apply_catalog_to_state(state, &merged);
+            }
             Some("current_mode_update") => {
+                if self.is_replay {
+                    return;
+                }
                 if let Some(mode_id) = event["currentModeId"].as_str().filter(|s| !s.is_empty()) {
                     update(state, |v| {
                         v.mode_id = Some(mode_id.to_owned());
@@ -1332,10 +2066,65 @@ impl Turn {
                     });
                 }
             }
-            Some("session_info_update" | "available_commands_update" | "config_option_update") => {}
             _ => {}
         }
     }
+}
+
+pub(super) fn replay_frames(session_id: &str, lines: &[String], as_history: bool) -> TurnView {
+    let state = Shared::default();
+    let mut turn = Turn::new_with_mode(0, as_history);
+    let mut token: u64 = 0;
+
+    for raw in lines {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(frame) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        let Some(method) = frame.get("method").and_then(Value::as_str) else {
+            if let Some(result) = frame.get("result")
+                && let Some(reason) = result.get("stopReason").and_then(Value::as_str)
+            {
+                let note = match reason {
+                    "end_turn" => None,
+                    "cancelled" => Some("已停止".to_owned()),
+                    "max_tokens" | "max_turn_requests" => Some("已达到本轮输出限制。".to_owned()),
+                    other => Some(format!("Agent 已结束本轮：{other}")),
+                };
+                finish(&state, note, None);
+            }
+            continue;
+        };
+        let params = &frame["params"];
+        let Some(sid) = params.get("sessionId").and_then(Value::as_str) else {
+            // Connection-level notification (e.g. Grok _x.ai/settings/update)
+            continue;
+        };
+        if !session_id.is_empty() && sid != session_id {
+            continue;
+        }
+        if frame.get("id").is_some() {
+            // History replay never restores live approval buttons.
+            if !as_history && method == "session/request_permission" {
+                token += 1;
+                if let Some(perm) = Permission::parse(&frame["id"], params, token) {
+                    if turn.permissions.is_empty() {
+                        update(&state, |v| v.decision = Some(perm.decision.clone()));
+                    }
+                    turn.permissions.push_back(perm);
+                }
+            }
+        } else if method == "session/update" {
+            turn.apply(&state, &params["update"]);
+        }
+    }
+
+    let mut view = state.lock().unwrap().view.clone();
+    view.running = !as_history;
+    view
 }
 
 // A warm, read-only ACP connection handles discovery. It never owns a prompt
@@ -1821,6 +2610,60 @@ mod tests {
         assert_eq!(parsed.diffs[0].old_text.as_deref(), Some(""));
         assert_eq!(parsed.diffs[1].old_text, None);
         assert_eq!(parsed.terminal_output.as_deref(), Some("输出不可用"));
+    }
+
+    #[test]
+    fn handles_message_ids_late_thoughts_media_questions_and_history_isolation() {
+        let frames: Vec<String> = vec![
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"user_message_chunk","messageId":"u1","content":{"type":"text","text":"你好，"}}}}).to_string(),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"user_message_chunk","messageId":"u1","content":{"type":"text","text":"请看图"}}}}).to_string(),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"user_message_chunk","messageId":"u1","content":{"type":"resource_link","name":"diagram.png","uri":"file:///tmp/diagram.png"}}}}).to_string(),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"qa1","title":"提问确认","status":"in_progress","rawInput":{"questions":[{"question":"选择方案？","options":["方案 A","方案 B"]}]}}}}).to_string(),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","toolCallId":"qa1","status":"completed","rawOutput":"Duration: 2s\nA1: 方案 A"}}}).to_string(),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"第一段"}}}}).to_string(),
+            // First late thought arrives after prose already started: must not split m1 prose!
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"迟到的思考"}}}}).to_string(),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"继续。"}}}}).to_string(),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","messageId":"m2","content":{"type":"text","text":"独立第二条"}}}}).to_string(),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"image","mimeType":"image/png","data":"aGVsbG8="}}}}).to_string(),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"session_info_update","title":"动态标题"}}}).to_string(),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"/compact","description":"压缩上下文"}]}}}).to_string(),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"config_option_update","configOption":{"id":"mode","category":"mode","currentValue":"plan","options":[{"value":"plan","name":"Plan"}]}}}}).to_string(),
+            json!({"jsonrpc":"2.0","method":"session/request_permission","id":9,"params":{"sessionId":"s1","toolCall":{"title":"选择格式","rawInput":{"method":"select"}},"options":[{"optionId":"0","name":"JSON","kind":"allow_once"}]}}).to_string(),
+        ];
+
+        let live = replay_frames("s1", &frames, false);
+        assert_eq!(live.session_title.as_deref(), Some("动态标题"));
+        assert_eq!(live.available_commands.len(), 1);
+        assert_eq!(live.available_commands[0].name, "compact");
+        assert_eq!(live.mode_id.as_deref(), Some("plan"));
+        assert!(live.decision.is_some());
+
+        assert!(matches!(
+            &live.blocks[0],
+            Output::Prompt { text, files } if text == "你好，请看图" && files == &["diagram.png"]
+        ));
+        assert!(matches!(
+            &live.blocks[1],
+            Output::QuestionSummary { items, status: ToolStatus::Completed, .. }
+            if items.len() == 1 && items[0].answer.as_deref() == Some("方案 A")
+        ));
+        assert!(matches!(&live.blocks[2], Output::Thought { text } if text == "迟到的思考"));
+        assert!(matches!(&live.blocks[3], Output::Text { text } if text == "第一段继续。"));
+        assert!(matches!(&live.blocks[4], Output::Text { text } if text == "独立第二条"));
+        assert!(matches!(
+            &live.blocks[5],
+            Output::Media { payload } if payload.kind == MediaKind::Image && payload.data_base64.as_deref() == Some("aGVsbG8=")
+        ));
+
+        // History replay must not restore approval buttons or overwrite mode/commands
+        let hist = replay_frames("s1", &frames, true);
+        assert!(hist.decision.is_none());
+        assert!(hist.mode_id.is_none());
+        assert!(hist.available_commands.is_empty());
+
+        let diag = redact_diagnostic("error token=secret123 sk-abcdef123456").unwrap();
+        assert!(!diag.contains("secret123") && !diag.contains("sk-abcdef"));
     }
 
     #[test]

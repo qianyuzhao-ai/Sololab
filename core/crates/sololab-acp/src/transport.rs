@@ -1,6 +1,12 @@
 use crate::Decoder;
 use serde_json::Value;
-use std::{collections::VecDeque, path::Path, process::Stdio, time::Duration};
+use std::{
+    collections::VecDeque,
+    path::Path,
+    process::Stdio,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::{Child, ChildStdout, Command},
@@ -10,11 +16,14 @@ use tokio::{
 };
 
 const MAX_FRAME: usize = 8 * 1024 * 1024;
+const MAX_STDERR_BYTES: usize = 16 * 1024;
 
 pub struct Connection {
     child: Child,
     output: ChildStdout,
     writer: JoinHandle<()>,
+    stderr_reader: JoinHandle<()>,
+    stderr_buf: Arc<Mutex<Vec<u8>>>,
     tx: mpsc::Sender<Vec<u8>>,
     decoder: Decoder,
     frames: VecDeque<Value>,
@@ -27,13 +36,14 @@ impl Connection {
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .process_group(0)
             .kill_on_drop(true)
             .spawn()
             .map_err(|e| format!("无法启动 CLI：{e}"))?;
         let mut input = child.stdin.take().unwrap();
         let output = child.stdout.take().unwrap();
+        let mut err_stream = child.stderr.take().unwrap();
         let (tx, mut rx) = mpsc::channel::<Vec<u8>>(32);
         let writer = tokio::spawn(async move {
             while let Some(bytes) = rx.recv().await {
@@ -42,14 +52,47 @@ impl Connection {
                 }
             }
         });
+        let stderr_buf = Arc::new(Mutex::new(Vec::new()));
+        let stderr_target = stderr_buf.clone();
+        let stderr_reader = tokio::spawn(async move {
+            let mut chunk = [0u8; 2048];
+            while let Ok(n) = err_stream.read(&mut chunk).await {
+                if n == 0 {
+                    break;
+                }
+                let mut guard = stderr_target.lock().unwrap();
+                let incoming = &chunk[..n];
+                if incoming.len() >= MAX_STDERR_BYTES {
+                    guard.clear();
+                    guard.extend_from_slice(&incoming[incoming.len() - MAX_STDERR_BYTES..]);
+                } else {
+                    let overflow = (guard.len() + incoming.len()).saturating_sub(MAX_STDERR_BYTES);
+                    if overflow > 0 {
+                        guard.drain(..overflow);
+                    }
+                    guard.extend_from_slice(incoming);
+                }
+            }
+        });
         Ok(Self {
             child,
             output,
             writer,
+            stderr_reader,
+            stderr_buf,
             tx,
             decoder: Decoder::new(MAX_FRAME),
             frames: VecDeque::new(),
         })
+    }
+
+    pub fn stderr_tail(&self) -> Option<String> {
+        let guard = self.stderr_buf.lock().unwrap();
+        if guard.is_empty() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&guard).trim().to_owned();
+        (!text.is_empty()).then_some(text)
     }
 
     pub fn send(&self, mut frame: Value) -> Result<(), String> {
@@ -89,6 +132,7 @@ impl Connection {
 
     pub async fn close(mut self) {
         self.writer.abort();
+        self.stderr_reader.abort();
         if let Some(pid) = self.child.id() {
             // SAFETY: the child is unreaped and was spawned as its own group leader.
             unsafe {
