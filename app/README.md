@@ -27,13 +27,13 @@
 
 ## 打包供本机安装的 Release 版
 
-在仓库根目录运行以下命令，版本号可省略，默认使用 `0.1.0`。
+在仓库根目录运行以下命令，版本号可省略，默认使用 `0.1.1`。
 
 ```bash
-./scripts/run-app.sh --release 0.1.0
+./scripts/run-app.sh --release 0.1.1
 ```
 
-脚本以 Release 配置编译 Rust 和 Swift，打包应用图标，使用本机临时签名并校验磁盘映像。Apple Silicon 上的输出默认位于 `~/Downloads/Sololab-Swift-0.1.0-arm64.dmg`（可通过环境变量 `SOLOLAB_PACKAGE_DIR` 指定其他输出目录）。重复构建同一版本会替换输出目录内的同名安装包。
+脚本以 Release 配置编译 Rust 和 Swift，打包应用图标，使用本机临时签名并校验磁盘映像。Apple Silicon 上的输出默认位于 `~/Downloads/Sololab-Swift-0.1.1-arm64.dmg`（可通过环境变量 `SOLOLAB_PACKAGE_DIR` 指定其他输出目录）。重复构建同一版本会替换输出目录内的同名安装包。
 
 1. 退出正在运行的 Swift 开发版。开发版和本机 Release 版共用偏好设置及 `~/Library/Application Support/Sololab/sololab.db`。
 2. 打开 DMG，将 `Sololab Swift.app` 拖到 `Applications`。可与已有的 `SoloLab.app` 并存。

@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../app"
 profile=debug
 name=Sololab
 bundle="$PWD/.build/$name.app"
-version=0.1.0
+version=0.1.1
 build="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 usage() {
   echo "Usage: $0 [--build-only | --release [X.Y.Z]]" >&2
