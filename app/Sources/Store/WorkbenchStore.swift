@@ -6,7 +6,13 @@ import SololabCore
 @Observable @MainActor final class WorkbenchStore {
     private(set) var chats: [Conversation]
     var workspaceProjects: [WorkspaceProject]
-    var current: Conversation
+    var current: Conversation {
+        didSet {
+            persist(oldValue)
+            do { try database?.selectChat(id: current.id.uuidString) }
+            catch { storageError = "无法保存当前会话。\(error)" }
+        }
+    }
     var query = ""
     private var database: WorkspaceDb?
     var storageError: String?
@@ -42,7 +48,26 @@ import SololabCore
         database: WorkspaceDb? = nil
     ) {
         self.database = database
-        let initial = chats.first ?? Conversation("新聊天", .agy, project: nil)
+        var chats = chats
+        if chats.isEmpty, let database {
+            do {
+                chats = try database.loadChats().compactMap { record in
+                    guard let id = UUID(uuidString: record.id) else { return nil }
+                    let chat = Conversation(record.title, .agy, record.blocks.map(Block.init),
+                        project: record.project, model: record.model,
+                        origin: record.interrupted ? .interrupted : .active, id: id)
+                    chat.native = record.native
+                    chat.draft = record.draft
+                    chat.files = record.files
+                    return chat
+                }
+            } catch {
+                self.database = nil
+                storageError = "无法读取聊天记录，已暂停保存。\(error)"
+            }
+        }
+        let selected = database?.selectedChat()
+        let initial = chats.first { $0.id.uuidString == selected } ?? chats.first ?? Conversation("新聊天", .agy, project: nil)
         let resolvedChats = chats.isEmpty ? [initial] : chats
         self.chats = resolvedChats
         self.current = initial
@@ -63,6 +88,50 @@ import SololabCore
             self.expandedProjects = []
         }
         restoreSidebarLayout()
+    }
+
+    func persist(_ chat: Conversation) {
+        guard let database, chats.contains(where: { $0 === chat }), chat.agent == .agy else { return }
+        do {
+            if chat.native == nil && chat.blocks.isEmpty && chat.draft.isEmpty && chat.files.isEmpty {
+                try database.removeChat(id: chat.id.uuidString)
+                return
+            }
+            // Until ACP accepts the prompt, restore it as editable input after a crash.
+            let pending = chat.pendingInput
+            let transcript = chat.blocks.dropLast(pending == nil ? 0 : 1)
+            try database.saveChat(chat: ChatRecord(
+                id: chat.id.uuidString, title: chat.title, project: chat.project, model: chat.model,
+                native: chat.native,
+                draft: chat.draft.isEmpty ? pending?.text ?? "" : chat.draft,
+                files: chat.files.isEmpty ? pending?.files ?? [] : chat.files,
+                blocks: transcript.compactMap(\.stored), interrupted: chat.running && pending == nil
+            ))
+        } catch { storageError = "无法保存聊天记录。\(error)" }
+    }
+
+    func importChat(_ entry: HistoryEntry, blocks: [Block]) {
+        let directory = URL(fileURLWithPath: entry.native.cwd).resolvingSymlinksInPath()
+        let project = workspaceProjects.first {
+            URL(fileURLWithPath: ($0.path as NSString).expandingTildeInPath).resolvingSymlinksInPath().path == directory.path
+        }?.name
+        let chat = Conversation(entry.title, .agy, blocks, project: project, origin: .cliHistory)
+        chat.native = entry.native
+        if let project { expandedProjects.insert(project) }
+        if chats.count == 1 && current.blocks.isEmpty && current.native == nil &&
+            current.draft.isEmpty && current.files.isEmpty && !current.isPinned && current.project == nil {
+            chats.removeAll()
+        }
+        chats.insert(chat, at: 0)
+        current = chat
+        query = ""
+        persist(chat)
+    }
+
+    private func forget(_ chat: Conversation) {
+        onRemoveChat?(chat.id)
+        do { try database?.removeChat(id: chat.id.uuidString) }
+        catch { storageError = "无法移除聊天记录。\(error)" }
     }
 
     var projects: [String] {
@@ -277,6 +346,7 @@ import SololabCore
         }
         for chat in chats where chat.project == original {
             chat.project = trimmed
+            persist(chat)
         }
         saveSidebarLayout()
         if expandedProjects.remove(original) != nil {
@@ -300,6 +370,7 @@ import SololabCore
         renamingChatID = nil
         guard !trimmed.isEmpty, let chat = chats.first(where: { $0.id == id }) else { return }
         chat.title = trimmed
+        persist(chat)
     }
 
     func cancelRenamingChat() {
@@ -325,10 +396,10 @@ import SololabCore
     }
 
     func archiveChat(_ chat: Conversation) {
-        onRemoveChat?(chat.id)
+        forget(chat)
         guard chats.count > 1 else {
-            current = Conversation("新聊天", .agy, project: chat.project)
-            chats = [current]
+            chats = [Conversation("新聊天", .agy, project: chat.project)]
+            current = chats[0]
             return
         }
         let wasCurrent = current.id == chat.id
@@ -340,7 +411,7 @@ import SololabCore
     }
 
     func archiveAllChats(in project: String) {
-        for chat in chats where chat.project == project { onRemoveChat?(chat.id) }
+        for chat in chats where chat.project == project { forget(chat) }
         let remaining = chats.filter { $0.project != project }
         if remaining.isEmpty {
             let fallback = Conversation("新聊天", current.agent, project: nil)
@@ -355,7 +426,7 @@ import SololabCore
     }
 
     func removeProject(_ name: String) {
-        for chat in chats where chat.project == name { onRemoveChat?(chat.id) }
+        for chat in chats where chat.project == name { forget(chat) }
         sidebarOrder.removeAll { $0 == .folder(name) }
         workspaceProjects.removeAll { $0.name == name }
         saveSidebarLayout()

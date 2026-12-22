@@ -1,0 +1,124 @@
+import Foundation
+import SololabCore
+import Testing
+@testable import Sololab
+
+@MainActor struct HistoryTests {
+    @Test func restoreAndArchive() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let db = root.appendingPathComponent("history.db")
+        let store = WorkbenchStore.openWorkspace(at: db, legacy: nil)
+        let chat = store.current
+        chat.title = "记录"
+        chat.native = NativeSession(sessionId: "abc", cwd: root.path)
+        chat.blocks = [.prompt("test", ["a"]), .prose("reply"), .question("Allow?", ["yes"])]
+        chat.draft = "下次继续"
+        chat.files = ["a"]
+        chat.running = true
+        store.togglePin(chat)
+        store.newUngroupedChat()
+        store.current.draft = "other"
+        store.current = chat
+        let restored = WorkbenchStore.openWorkspace(at: db, legacy: nil)
+        #expect(restored.chats.count == 2)
+        #expect(restored.current.id == chat.id)
+        #expect(restored.current.isPinned && restored.current.origin == .interrupted)
+        #expect(restored.current.native == chat.native)
+        #expect(restored.current.draft == chat.draft && restored.current.files == chat.files)
+        #expect(restored.current.blocks == Array(chat.blocks.dropLast()))
+        #expect(!restored.current.running && !restored.current.waiting)
+        restored.archiveChat(restored.current)
+        let reopened = WorkbenchStore.openWorkspace(at: db, legacy: nil)
+        #expect(reopened.chats.count == 1 && reopened.current.draft == "other")
+    }
+
+    @Test func terminalTurnsMergeBeforeSendAndMissingHistoryNeverForks() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = root.appendingPathComponent("agy")
+        let script = #"""
+        #!/bin/sh
+        cd "$(dirname "$0")"
+        while IFS= read -r line; do
+            echo "$line" >> requests
+            case "$line" in
+            *initialize*) echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}}}}' ;;
+            *session/list*)
+                if test -f gone; then echo '{"jsonrpc":"2.0","id":2,"result":{"sessions":[]}}'
+                else echo '{"jsonrpc":"2.0","id":2,"result":{"sessions":[{"sessionId":"orig","cwd":"'"$PWD"'","title":"example"}]}}'; fi ;;
+            *session/load*)
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"orig","update":{"sessionUpdate":"user_message_chunk","content":{"text":"first"}}}}'
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"orig","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"reply"}}}}'
+                if test -f extra; then
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"orig","update":{"sessionUpdate":"user_message_chunk","content":{"text":"terminal"}}}}'
+                fi
+                echo '{"jsonrpc":"2.0","id":3,"result":{"sessionId":"orig"}}' ;;
+            *session/prompt*) echo '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}' ;;
+            *) exit 1 ;;
+            esac
+        done
+        """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let store = WorkbenchStore.openWorkspace(at: root.appendingPathComponent("state.db"), legacy: nil)
+        let engine = RustCoreEngineClient(store: store, executable: executable)
+        defer { engine.shutdown() }
+        let entries = try await engine.history()
+        let entry = try #require(entries.first)
+        try await engine.openHistory(entry)
+        let chat = store.current
+        try #require(chat.blocks == [.prompt("first", []), .prose("reply")])
+        try Data().write(to: root.appendingPathComponent("extra"))
+        chat.draft = "from app"
+        engine.send(chat)
+        for _ in 0..<300 where chat.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(chat.blocks == [.prompt("first", []), .prose("reply"), .prompt("terminal", []), .prompt("from app", [])])
+        try Data().write(to: root.appendingPathComponent("gone"))
+        chat.draft = "keep this"
+        engine.send(chat)
+        for _ in 0..<300 where chat.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(chat.draft == "keep this" && chat.native == entry.native)
+        let log = try String(contentsOf: root.appendingPathComponent("requests"), encoding: .utf8)
+        #expect(!log.contains("session/new") && !log.contains("keep this"))
+    }
+
+    // Supply a disposable terminal session whose first answer was SOLOLITE-917.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SOLOLAB_TEST_ID"] != nil))
+    func liveHistory() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let id = try #require(env["SOLOLAB_TEST_ID"])
+        let cwd = try #require(env["SOLOLAB_TEST_CWD"])
+        let db = URL(fileURLWithPath: cwd).appendingPathComponent("test.db")
+        let first = WorkbenchStore.openWorkspace(at: db, legacy: nil)
+        let reader = RustCoreEngineClient(store: first)
+        let entries = try await reader.history()
+        let entry = try #require(entries.first { $0.native.sessionId == id && $0.native.cwd == cwd })
+        try await reader.openHistory(entry)
+        let localID = first.current.id
+        reader.shutdown()
+        let store = WorkbenchStore.openWorkspace(at: db, legacy: nil)
+        let engine = RustCoreEngineClient(store: store)
+        defer { engine.shutdown() }
+        let chat = store.current
+        try #require(chat.id == localID && chat.native?.sessionId == id)
+        try #require(chat.blocks.contains { if case let .prose(s) = $0 { s.contains("SOLOLITE-917") } else { false } })
+        if let count = env["SOLOLAB_EXPECT_TURNS"] {
+            try #require(chat.blocks.filter { if case .prompt = $0 { true } else { false } }.count == Int(count))
+        } else {
+            chat.draft = "Do not use tools. Repeat your exact last reply."
+            engine.send(chat)
+            for _ in 0..<900 where chat.running { try await Task.sleep(for: .milliseconds(100)) }
+            try #require(!chat.running && chat.native?.sessionId == id)
+            guard case let .prose(text) = chat.blocks.last else {
+                Issue.record("Failed to continue: \\(String(describing: chat.blocks.last))")
+                return
+            }
+            #expect(text.contains("SOLOLITE-917"))
+        }
+        let saved = chat.blocks
+        try await engine.openHistory(entry)
+        #expect(chat.syncError == nil && chat.blocks == saved && store.chats.count == 1)
+    }
+}

@@ -47,7 +47,7 @@ fn failure(e: impl std::fmt::Display) -> LayoutError {
 
 #[derive(uniffi::Object)]
 pub struct WorkspaceDb {
-    db: Mutex<Connection>,
+    pub(crate) db: Mutex<Connection>,
 }
 
 #[uniffi::export]
@@ -69,6 +69,10 @@ impl WorkspaceDb {
             .map_err(failure)?;
         db.execute_batch(
             "PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS chats (
+                id TEXT PRIMARY KEY, native_id TEXT UNIQUE, record BLOB NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS chat_selection (slot INTEGER PRIMARY KEY, id TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS workspace_layout (
                 id INTEGER PRIMARY KEY CHECK(id=1), snapshot BLOB NOT NULL
             );",

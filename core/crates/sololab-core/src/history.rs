@@ -1,0 +1,222 @@
+use super::{Engine, Output, WorkspaceDb, session};
+use serde::{Deserialize, Serialize};
+use std::{path::Path, time::Duration};
+use tokio::time::timeout;
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, Serialize, Deserialize)]
+pub struct NativeSession {
+    pub session_id: String,
+    pub cwd: String,
+}
+
+#[derive(Clone, uniffi::Record)]
+pub struct HistoryEntry {
+    pub native: NativeSession,
+    pub title: String,
+    pub updated_at: String,
+}
+
+#[derive(Clone, uniffi::Record, Serialize, Deserialize)]
+pub struct ChatRecord {
+    pub id: String,
+    pub title: String,
+    pub project: Option<String>,
+    pub model: String,
+    pub native: Option<NativeSession>,
+    pub draft: String,
+    pub files: Vec<String>,
+    pub blocks: Vec<Output>,
+    pub interrupted: bool,
+}
+
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum HistoryError {
+    #[error("{message}")]
+    Unavailable { message: String },
+}
+fn failure(e: impl std::fmt::Display) -> HistoryError {
+    HistoryError::Unavailable {
+        message: e.to_string(),
+    }
+}
+
+#[uniffi::export]
+impl WorkspaceDb {
+    pub fn save_chat(&self, chat: ChatRecord) -> Result<(), HistoryError> {
+        let bytes = serde_json::to_vec(&chat).map_err(failure)?;
+        let remote = chat.native.as_ref().map(|n| &n.session_id);
+        self.db
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO chats(id,native_id,record) VALUES(?1,?2,?3)
+             ON CONFLICT(id) DO UPDATE SET native_id=excluded.native_id, record=excluded.record",
+                rusqlite::params![chat.id, remote, bytes],
+            )
+            .map_err(failure)?;
+        Ok(())
+    }
+
+    pub fn load_chats(&self) -> Result<Vec<ChatRecord>, HistoryError> {
+        let db = self.db.lock().unwrap();
+        let mut q = db
+            .prepare("SELECT record FROM chats ORDER BY rowid DESC")
+            .map_err(failure)?;
+        let rows = q
+            .query_map([], |r| r.get::<_, Vec<u8>>(0))
+            .map_err(failure)?;
+        rows.map(|row| serde_json::from_slice(&row.map_err(failure)?).map_err(failure))
+            .collect()
+    }
+
+    pub fn remove_chat(&self, id: String) -> Result<(), HistoryError> {
+        self.db
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM chats WHERE id=?1", [id])
+            .map_err(failure)?;
+        Ok(())
+    }
+    pub fn select_chat(&self, id: String) -> Result<(), HistoryError> {
+        self.db
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT OR REPLACE INTO chat_selection(slot,id) VALUES(1,?1)",
+                [id],
+            )
+            .map_err(failure)?;
+        Ok(())
+    }
+    pub fn selected_chat(&self) -> Option<String> {
+        self.db
+            .lock()
+            .unwrap()
+            .query_row("SELECT id FROM chat_selection WHERE slot=1", [], |r| {
+                r.get(0)
+            })
+            .ok()
+    }
+}
+
+pub fn same_dir(a: &str, b: &str) -> bool {
+    match (Path::new(a).canonicalize(), Path::new(b).canonicalize()) {
+        (Ok(a), Ok(b)) => a == b && a.is_dir(),
+        _ => false,
+    }
+}
+
+#[uniffi::export]
+impl Engine {
+    // Called off the main actor. A history reader never submits a prompt or grants permission.
+    pub fn list_history(&self) -> Result<Vec<HistoryEntry>, HistoryError> {
+        let exe = self
+            .executable
+            .as_ref()
+            .ok_or_else(|| failure("未找到 agy"))?;
+        self.runtime.block_on(async {
+            timeout(Duration::from_secs(45), session::list(exe))
+                .await
+                .map_err(|_| failure("读取 CLI 会话列表超时"))?
+                .map_err(failure)
+        })
+    }
+    pub fn read_history(&self, native: NativeSession) -> Result<Vec<Output>, HistoryError> {
+        let exe = self
+            .executable
+            .as_ref()
+            .ok_or_else(|| failure("未找到 agy"))?;
+        self.runtime.block_on(async {
+            timeout(Duration::from_secs(45), session::read(exe, &native))
+                .await
+                .map_err(|_| failure("读取 CLI 历史超时"))?
+                .map_err(failure)
+        })
+    }
+}
+
+// Replay is a complete transcript. Preserve local-only details on matching turns
+// and append only new CLI turns. Never truncate the cache on an incomplete replay.
+#[uniffi::export]
+pub fn reconcile_history(
+    local: Vec<Output>,
+    remote: Vec<Output>,
+) -> Result<Vec<Output>, HistoryError> {
+    fn prompts(blocks: &[Output]) -> Vec<(usize, &str)> {
+        blocks
+            .iter()
+            .enumerate()
+            .filter_map(|(i, b)| match b {
+                Output::Prompt { text, .. } => Some((i, text.trim())),
+                _ => None,
+            })
+            .collect()
+    }
+    let old = prompts(&local);
+    let new = prompts(&remote);
+    if new.len() < old.len() || old.iter().zip(&new).any(|(a, b)| a.1 != b.1) {
+        return Err(failure("CLI 回放与本地记录不一致，已保留本地记录。"));
+    }
+    if old.is_empty() {
+        return Ok(remote);
+    }
+    let mut result = Vec::new();
+    for (i, (start, _)) in new.iter().enumerate() {
+        let end = new.get(i + 1).map_or(remote.len(), |v| v.0);
+        let incoming = &remote[*start..end];
+        if let Some((from, _)) = old.get(i) {
+            let until = old.get(i + 1).map_or(local.len(), |v| v.0);
+            let saved = &local[*from..until];
+            let text = |blocks: &[Output]| {
+                blocks
+                    .iter()
+                    .filter_map(|b| match b {
+                        Output::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<String>()
+            };
+            let before = text(saved);
+            let after = text(incoming);
+            if after.len() > before.len() && after.starts_with(&before) {
+                result.push(saved[0].clone());
+                result.extend_from_slice(&incoming[1..]);
+            } else {
+                result.extend_from_slice(saved);
+            }
+        } else {
+            result.extend_from_slice(incoming)
+        }
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn prompt(s: &str) -> Output {
+        Output::Prompt {
+            text: s.into(),
+            files: vec![],
+        }
+    }
+    fn reply(s: &str) -> Output {
+        Output::Text { text: s.into() }
+    }
+
+    #[test]
+    fn refresh_completes_partial_and_keeps_repeated_prompts_distinct() {
+        let local = vec![prompt("a"), reply("he")];
+        let replay = vec![prompt("a"), reply("hello"), prompt("a"), reply("again")];
+        let merged = reconcile_history(local, replay.clone()).unwrap();
+        assert_eq!(merged, replay);
+        assert_eq!(reconcile_history(merged, replay.clone()).unwrap(), replay);
+    }
+
+    #[test]
+    fn refuses_to_overwrite_divergent_or_incomplete_history() {
+        let local = vec![prompt("a"), reply("yes")];
+        assert!(reconcile_history(local.clone(), vec![]).is_err());
+        assert!(reconcile_history(local, vec![prompt("b")]).is_err());
+    }
+}

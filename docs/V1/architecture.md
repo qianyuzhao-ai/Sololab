@@ -44,9 +44,9 @@ cargo test --manifest-path core/Cargo.toml --workspace --locked
 
 ## 3. 一次对话如何执行
 
-1. 用户发送时，Swift 传入本地会话 UUID、可选项目路径、文本与附件路径。Rust 在 PATH、用户本地安装目录和常见 Homebrew 路径查找 agy。直接传递参数数组，使用项目 cwd 或独立临时目录。工作目录不构成文件沙箱。
+1. 用户发送时，Swift 传入本地会话 UUID、可选项目路径、文本与附件路径。Rust 在 PATH、用户本地安装目录和常见 Homebrew 路径查找 agy。直接传递参数数组，使用项目 cwd 或独立持久目录。工作目录不构成文件沙箱。
 2. 首轮启动独立进程组并协商 ACP v1。Rust 校验普通文本附件、UTF-8 和总计 256 KiB 的限制，缺少嵌入上下文能力时终止发送。准备阶段超时 30 秒。认证由 CLI 处理，握手只证明协议可用。
-3. 连接复用 ACP sessionId。单会话同一时刻只接收一个 prompt。stdout 按字节分帧，单帧上限 8 MiB，保留跨分片 UTF-8 和原始请求 ID 类型。stdin 使用独立写任务。当前 stderr 丢弃，后续诊断需先脱敏。
+3. 对于支持 loadSession 的 agy，每轮释放进程，下一轮复核目录并调用 session/load，仍使用原 sessionId。单会话同一时刻只接收一个 prompt。stdout 按字节分帧，单帧上限 8 MiB，保留跨分片 UTF-8 和原始请求 ID 类型。stdin 使用独立写任务。当前 stderr 丢弃，后续诊断需先脱敏。
 4. Rust 归约工具、文本与审批，维护当前轮最新快照。Swift 只在该轮活跃时约每 16 ms 读取变化，替换当前轮显示，已结束轮次留在画布。快照数量有界，单轮内容大小仍随输出增长。性能验收单独记录长轮次传输量与帧耗时。
 5. 取消先处理未决审批再发送取消通知。等待 2 秒仍无终态时关闭本连接，向所属进程组发送 TERM，最多等 1 秒再升级 KILL 并回收。关闭应用时等待会话释放。协议错误或异常退出不自动重发提示词。详见[引擎契约](engine-contract.md)。
 
@@ -56,4 +56,6 @@ Rust 的 [WorkspaceDb](../../core/crates/sololab-core/src/workspace.rs) 打开 `
 
 首次打开且表中无布局时，Swift 提供 `workspace.projects.v1` 与 `sidebarLayout.v2` 的旧数据。Rust 解析后执行 INSERT OR IGNORE。已保存的空布局也算有效，禁止下次启动重新导入。旧偏好保留作备份，正常写入只到 SQLite。打开或读取失败时提示用户并暂停保存，写入失败时显示错误。
 
-当前仅持久化工作区及布局。恢复时过滤不存在的行，失效路径标记为待定位。会话正文、草稿与原生续接仍未实现。后续历史表、外部会话映射、文件索引均在 Rust 中新增，遵循[产品的数据边界](product-spec.md)。
+[历史存储](../../core/crates/sololab-core/src/history.rs)使用 chats 表按本地 UUID 保存快照，原生 ID 唯一。chat_selection 保存上次选择。启动先读取本地快照，再按需同步当前聊天。快照包含工作目录、展示内容、草稿、附件引用和中断标记，排除审批令牌、交互式问题和原始工具参数及输出。
+
+Antigravity 通过 session/list 分页发现会话。独立连接调用 session/load 回放指定 ID 的内容，拒绝交互请求。按提问顺序核对本地与回放，补全截断的回复并追加终端新增轮次。回放不完整或提问分叉时保留本地内容并报错。侧栏归档不删除 CLI 历史。

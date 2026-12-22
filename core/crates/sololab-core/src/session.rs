@@ -1,4 +1,6 @@
-use super::{Command, Decision, Output, Shared, prompt, update};
+use super::{
+    Command, Decision, HistoryEntry, NativeSession, Output, Shared, history, prompt, update,
+};
 use serde_json::{Value, json};
 use sololab_acp::Connection;
 use std::{
@@ -18,6 +20,8 @@ struct Link {
     session: String,
     resources: bool,
     request: u64,
+    can_load: bool,
+    can_list: bool,
 }
 
 struct Permission {
@@ -51,18 +55,19 @@ pub async fn run(
     let mut link: Option<Link> = None;
     let mut token = 0;
     while let Some(command) = rx.recv().await {
-        let Command::Send(text, files) = command else {
+        let Command::Send(text, files, native, cached) = command else {
             continue;
         };
         let setup = async {
             let blocks = prompt::prepare(text, files).await?;
             if link.is_none() {
-                let cwd = match &directory {
+                let cwd = match native.as_ref().map(|n| &n.cwd).or(directory.as_ref()) {
                     Some(path) => PathBuf::from(path),
                     None => {
-                        let dir = std::env::temp_dir()
-                            .join("Sololab")
-                            .join(uuid::Uuid::new_v4().to_string());
+                        let dir =
+                            PathBuf::from(std::env::var_os("HOME").ok_or("无法定位用户主目录")?)
+                                .join("Library/Application Support/Sololab/Sessions")
+                                .join(uuid::Uuid::new_v4().to_string());
                         tokio::fs::create_dir_all(&dir)
                             .await
                             .map_err(|e| e.to_string())?;
@@ -70,7 +75,21 @@ pub async fn run(
                     }
                 };
                 link = Some(Link::spawn(&program, &cwd)?);
-                link.as_mut().unwrap().initialize(&cwd, &state).await?;
+                let client = link.as_mut().unwrap();
+                let replay = client.initialize(&cwd, &state, native.as_ref()).await?;
+                let target = NativeSession {
+                    session_id: client.session.clone(),
+                    cwd: cwd.to_string_lossy().into_owned(),
+                };
+                let merged = if native.is_some() {
+                    Some(history::reconcile_history(cached, replay).map_err(|e| e.to_string())?)
+                } else {
+                    None
+                };
+                update(&state, |view| {
+                    view.native = Some(target);
+                    view.replay = merged;
+                });
             }
             Ok::<_, String>(blocks)
         };
@@ -87,7 +106,10 @@ pub async fn run(
         let blocks = match result {
             Ok(blocks) => blocks,
             Err(message) => {
-                if link.as_ref().is_some_and(|l| l.session.is_empty()) {
+                if link
+                    .as_ref()
+                    .is_some_and(|l| l.session.is_empty() || l.can_load)
+                {
                     link.take().unwrap().io.close().await;
                 }
                 finish(&state, Some(message));
@@ -99,9 +121,19 @@ pub async fn run(
             finish(&state, Some("当前 agy 不支持文本附件。".into()));
             continue;
         }
-        match client.prompt(blocks, &mut rx, &state, &mut token).await {
+        let result = client.prompt(blocks, &mut rx, &state, &mut token).await;
+        // Release the native session between turns so a terminal can append to it.
+        let client_can_reload = client.can_load;
+        if client_can_reload {
+            link.take().unwrap().io.close().await;
+        }
+        match result {
             Ok(reason) => finish(&state, reason),
             Err(message) => {
+                if client_can_reload {
+                    finish(&state, Some(message));
+                    continue;
+                }
                 rx.close();
                 finish(&state, Some(message));
                 break;
@@ -120,6 +152,8 @@ impl Link {
             io,
             session: String::new(),
             request: 0,
+            can_load: false,
+            can_list: false,
             resources: false,
         })
     }
@@ -146,11 +180,37 @@ impl Link {
     }
 
     async fn response(&mut self) -> Result<Value> {
+        self.receive_result(None).await
+    }
+    async fn receive_result(&mut self, replay: Option<(&str, &Shared)>) -> Result<Value> {
+        let mut turn = Turn {
+            tools: HashMap::new(),
+            permissions: VecDeque::new(),
+            cancel_deadline: None,
+        };
         loop {
             let mut frame = self.io.receive().await?;
             if frame.get("method").is_some() {
                 if frame.get("id").is_some() {
                     self.reject_request(&frame)?
+                } else if let Some((id, state)) = replay {
+                    let params = &frame["params"];
+                    if frame["method"] == "session/update" && params["sessionId"] == id {
+                        let u = &params["update"];
+                        if u["sessionUpdate"] == "user_message_chunk" {
+                            if let Some(text) = u["content"]["text"].as_str() {
+                                turn.tools.clear();
+                                update(state, |v| {
+                                    v.blocks.push(Output::Prompt {
+                                        text: text.into(),
+                                        files: vec![],
+                                    })
+                                });
+                            }
+                        } else {
+                            turn.apply(state, u)
+                        }
+                    }
                 }
             } else if frame["id"] == self.request {
                 if !frame["error"].is_null() {
@@ -164,7 +224,7 @@ impl Link {
         }
     }
 
-    async fn initialize(&mut self, cwd: &Path, state: &Shared) -> Result<()> {
+    async fn handshake(&mut self) -> Result<()> {
         self.send(
             "initialize",
             json!({"protocolVersion":1,"clientCapabilities":{}}),
@@ -174,10 +234,94 @@ impl Link {
             return Err("需要支持 ACP v1 的 agy。".into());
         }
         self.resources = init["agentCapabilities"]["promptCapabilities"]["embeddedContext"] == true;
-        self.send("session/new", json!({"cwd":cwd,"mcpServers":[]}))?;
-        let session = self.response().await?;
+        self.can_load = init["agentCapabilities"]["loadSession"] == true;
+        self.can_list = init["agentCapabilities"]["sessionCapabilities"]["list"].is_object();
+        Ok(())
+    }
+
+    async fn entries(&mut self, cwd: Option<&str>) -> Result<Vec<HistoryEntry>> {
+        if !self.can_list {
+            return Err("当前 CLI 不支持列出历史会话。".into());
+        }
+        let mut seen = HashSet::new();
+        let mut cursors = HashSet::new();
+        let mut params = json!({});
+        if let Some(dir) = cwd {
+            params["cwd"] = dir.into();
+        }
+        let mut entries = Vec::new();
+        loop {
+            self.send("session/list", params.clone())?;
+            let page = self.response().await?;
+            for row in page["sessions"].as_array().ok_or("CLI 历史列表格式异常")? {
+                let (Some(id), Some(dir)) = (row["sessionId"].as_str(), row["cwd"].as_str()) else {
+                    continue;
+                };
+                if id.is_empty() || !Path::new(dir).is_absolute() || !seen.insert(id.to_string()) {
+                    continue;
+                }
+                entries.push(HistoryEntry {
+                    native: NativeSession {
+                        session_id: id.into(),
+                        cwd: dir.into(),
+                    },
+                    title: row["title"].as_str().unwrap_or("未命名会话").to_string(),
+                    updated_at: row["updatedAt"].as_str().unwrap_or("").into(),
+                });
+            }
+            let Some(cursor) = page["nextCursor"].as_str().filter(|s| !s.is_empty()) else {
+                break;
+            };
+            if !cursors.insert(cursor.to_owned()) {
+                return Err("CLI 历史分页重复。".into());
+            }
+            params["cursor"] = cursor.into();
+        }
+        entries.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        Ok(entries)
+    }
+
+    async fn initialize(
+        &mut self,
+        cwd: &Path,
+        state: &Shared,
+        native: Option<&NativeSession>,
+    ) -> Result<Vec<Output>> {
+        self.handshake().await?;
+        let replay = Shared::default();
+        let session = if let Some(target) = native {
+            if !self.can_load {
+                return Err("当前 agy 不支持续接，历史仍可查看。".into());
+            }
+            if self.can_list
+                && !self.entries(Some(&target.cwd)).await?.iter().any(|e| {
+                    e.native.session_id == target.session_id
+                        && history::same_dir(&e.native.cwd, &target.cwd)
+                })
+            {
+                return Err("在原目录未找到该 CLI 会话，已保留本地记录。".into());
+            }
+            self.send(
+                "session/load",
+                json!({"sessionId":target.session_id,"cwd":cwd,"mcpServers":[]}),
+            )?;
+            let session = self
+                .receive_result(Some((&target.session_id, &replay)))
+                .await?;
+            if session
+                .get("sessionId")
+                .is_some_and(|id| id != &target.session_id)
+            {
+                return Err("CLI 会话 ID 不一致，已中止续接。".into());
+            }
+            session
+        } else {
+            self.send("session/new", json!({"cwd":cwd,"mcpServers":[]}))?;
+            self.response().await?
+        };
         self.session = session["sessionId"]
             .as_str()
+            .or_else(|| native.map(|t| t.session_id.as_str()))
             .filter(|s| !s.is_empty())
             .ok_or("缺少 ACP 会话 ID")?
             .to_owned();
@@ -190,7 +334,7 @@ impl Link {
                 .unwrap_or(id);
             update(state, |v| v.model = Some(name.to_owned()));
         }
-        Ok(())
+        Ok(std::mem::take(&mut replay.lock().unwrap().view.blocks))
     }
 
     async fn prompt(
@@ -413,6 +557,27 @@ impl Turn {
             _ => {}
         }
     }
+}
+
+pub async fn list(program: &Path) -> Result<Vec<HistoryEntry>> {
+    let mut link = Link::spawn(program, &std::env::temp_dir())?;
+    let result = async {
+        link.handshake().await?;
+        link.entries(None).await
+    }
+    .await;
+    link.io.close().await;
+    result
+}
+pub async fn read(program: &Path, native: &NativeSession) -> Result<Vec<Output>> {
+    let cwd = Path::new(&native.cwd);
+    if !cwd.is_absolute() || !cwd.is_dir() {
+        return Err("原工作目录不可访问。".into());
+    }
+    let mut link = Link::spawn(program, cwd)?;
+    let result = link.initialize(cwd, &Shared::default(), Some(native)).await;
+    link.io.close().await;
+    result
 }
 
 #[cfg(test)]

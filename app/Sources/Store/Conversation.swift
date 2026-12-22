@@ -1,3 +1,4 @@
+import SololabCore
 import Foundation
 import Observation
 
@@ -77,6 +78,10 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable, Codable {
     var draft = ""
     var files: [String] = []
     var running = false
+    var native: NativeSession?
+    var pendingInput: (text: String, files: [String])?
+    var syncing = false
+    var syncError: String?
 
     var waiting: Bool {
         if case .question = blocks.last { return true }

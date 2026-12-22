@@ -6,16 +6,18 @@
 
 | 命令 | Rust 行为 | 界面处理 |
 | --- | --- | --- |
-| `submit(id, directory, text, files)` | 按本地 UUID 创建或复用会话，同会话只允许一个在途 prompt。返回空表示已接收，错误文本表示未入队 | 保留输入快照，显示本轮提问和停止按钮 |
+| `submit(id, directory, text, files, native, cached)` | 按本地 UUID 创建或复用会话，同会话只允许一个在途 prompt。返回空表示已接收，错误文本表示未入队 | 保留输入快照，显示本轮提问和停止按钮 |
+| `listHistory()` | 分页读取 Antigravity 会话元数据 | 在后台调用，按标题、目录或 ID 搜索 |
+| `readHistory(native)` | 按原 ID 及目录回放 | 后台读取，调用 reconcileHistory 合并本地快照 |
 | `takeUpdate(id)` | 状态变化时返回最新 TurnView 并清除更新标记。无变化返回空 | 按会话刷新当前轮，不重复拼接全文。结束后停止读取 |
 | `answer(id, token, choice)` | 校验当前待办及选项，按原始请求 ID 与 optionId 响应一次。同名选项加序号区分 | 显示当前问题，后续请求由 Rust 排队 |
 | `cancel(id)` | 准备阶段取消本地操作。已发送时取消待办，通知 CLI 并等待原请求结束 | 结束前维持运行态。取消不提交下一条草稿 |
 | `close(id)` | 关闭本地命令通道，回收目标进程 | 解除该会话观察，不删除 CLI 记录 |
 | `shutdown()` | 并行通知所有会话停止，等待任务和已关闭会话释放 | 退出窗口应用时调用 |
 
-`TurnView` 包含 running、submitted、model、blocks 和 decision。submitted 标记 prompt 已进入写队列，并不表示模型已经完成。提交前失败时若用户未开始新草稿，恢复文本和附件。提交后失败保留已返回内容，不自动重试。工具按 toolCallId 更新，只有匹配当前 sessionId 的权限请求可以进入待办。详见[协议说明](acp-compatibility.md)。
+`TurnView` 包含 native、一次性回放 replay、running、submitted、model、blocks 和 decision。submitted 标记 prompt 已进入写队列，并不表示模型已经完成。提交前失败时若用户未开始新草稿，恢复文本和附件。提交后失败保留已返回内容，不自动重试。工具按 toolCallId 更新，只有匹配当前 sessionId 的权限请求可以进入待办。详见[协议说明](acp-compatibility.md)。
 
-`WorkspaceDb` 在启动时打开 SQLite。load 读取完整布局，save 用一条语句保存项目与排序。reorderSidebar 校验来源与目标分区、保留另一区的行位置。Swift 只提供旧偏好数据和本次拖拽输入。
+`WorkspaceDb` 在启动时打开 SQLite。load 读取完整布局，save 用一条语句保存项目与排序。reorderSidebar 校验来源与目标分区、保留另一区的行位置。saveChat、loadChats、removeChat 管理聊天快照，selectChat 和 selectedChat 保存及读取当前选择。
 
 ## 后续历史与并行功能的契约
 

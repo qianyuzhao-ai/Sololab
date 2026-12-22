@@ -1,4 +1,6 @@
 //! The only application engine. Swift owns editor state and renders turn snapshots.
+mod history;
+pub use history::*;
 mod prompt;
 mod session;
 mod workspace;
@@ -12,14 +14,24 @@ pub use workspace::*;
 
 uniffi::setup_scaffolding!();
 
-#[derive(Clone, uniffi::Enum)]
+#[derive(Clone, Debug, PartialEq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
 pub enum Output {
+    Prompt {
+        text: String,
+        files: Vec<String>,
+    },
+    Code {
+        language: String,
+        source: String,
+    },
     Text {
         text: String,
     },
     Tool {
         title: String,
         status: String,
+        // Raw tool arguments and output are for live display only.
+        #[serde(skip)]
         detail: String,
     },
     Note {
@@ -36,6 +48,8 @@ pub struct Decision {
 
 #[derive(Default, Clone, uniffi::Record)]
 pub struct TurnView {
+    pub native: Option<NativeSession>,
+    pub replay: Option<Vec<Output>>,
     pub running: bool,
     pub submitted: bool,
     pub model: Option<String>,
@@ -59,7 +73,7 @@ fn update(state: &Shared, change: impl FnOnce(&mut TurnView)) {
 }
 
 enum Command {
-    Send(String, Vec<String>),
+    Send(String, Vec<String>, Option<NativeSession>, Vec<Output>),
     Answer(u64, String),
     Cancel,
 }
@@ -100,6 +114,8 @@ impl Engine {
         directory: Option<String>,
         text: String,
         files: Vec<String>,
+        native: Option<NativeSession>,
+        cached: Vec<Output>,
     ) -> Option<String> {
         let Some(exe) = &self.executable else {
             return Some(
@@ -111,6 +127,11 @@ impl Engine {
         }
         if text.trim().is_empty() {
             return Some("请输入消息。".into());
+        }
+        if let (Some(dir), Some(target)) = (&directory, &native)
+            && !history::same_dir(dir, &target.cwd)
+        {
+            return Some("原会话目录已改变，已阻止发送。".into());
         }
         let mut sessions = self.sessions.lock().unwrap();
         let session = sessions.entry(id).or_insert_with(|| {
@@ -131,7 +152,7 @@ impl Engine {
         }
         if session
             .commands
-            .try_send(Command::Send(text, files))
+            .try_send(Command::Send(text, files, native, cached))
             .is_err()
         {
             return Some("当前会话已断开，请新建聊天。".into());
@@ -152,7 +173,11 @@ impl Engine {
         if !std::mem::take(&mut state.dirty) {
             return None;
         }
-        Some(state.view.clone())
+        let replay = state.view.replay.take();
+        Some(TurnView {
+            replay,
+            ..state.view.clone()
+        })
     }
 
     pub fn cancel(&self, id: String) {
