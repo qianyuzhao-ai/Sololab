@@ -1,9 +1,9 @@
 import SololabCore
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct Composer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
     @Bindable var chat: Conversation
     let engine: any CoreEngineClient
     var catalog: SessionCatalog? = nil
@@ -13,12 +13,15 @@ struct Composer: View {
     @State private var height: CGFloat = DS.Size.editorMinHeight
     @State private var isFocused = false
     @State private var isDropTargeted = false
+    @State private var editorTargeted = false
+    @State private var skippedFiles: [String] = []
     @State private var selectedSkillIndex = 0
     @State private var dismissedSlashDraft: String?
 
     private var busy: Bool { chat.running || chat.waiting }
+    private var canAttach: Bool { isEnabled && chat.canAttachFiles }
     private var disabled: Bool {
-        chat.syncing || (!busy && chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        chat.syncing || (!busy && chat.files.isEmpty && chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     private var submitTooltip: String {
@@ -60,58 +63,18 @@ struct Composer: View {
                 .transition(.opacity)
             }
 
-            if !chat.files.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: DS.Space.sm) {
-                        ForEach(chat.files, id: \.self) { file in
-                            ContextPill(URL(fileURLWithPath: file).lastPathComponent, systemImage: "doc.text") {
-                                withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
-                                    chat.files.removeAll { $0 == file }
-                                }
-                            }
-                        }
-                    }
-                    .padding(.horizontal, DS.Space.xs)
-                }
-            }
+            attachmentStrip
 
-            ZStack(alignment: .topLeading) {
-                if chat.draft.isEmpty {
-                    Text("向 \(chat.agent.rawValue) 提问，输入 / 选择技能…")
-                        .font(DS.Typography.bodyReading)
-                        .lineSpacing(DS.Typography.bodyReadingLineSpacing)
-                        .foregroundStyle(DS.Color.contentTertiary)
-                        .allowsHitTesting(false)
-                }
-                Editor(
-                    text: $chat.draft,
-                    height: $height,
-                    sendShortcut: sendShortcut,
-                    onFocusChange: { focused in
-                        withAnimation(DS.Motion.resolved(DS.Motion.press, reduceMotion: reduceMotion)) {
-                            isFocused = focused
-                        }
-                    },
-                    onSlashKeyCommand: { action in
-                        handleSlashKey(action, skills: skills, currentIndex: clampedSelection)
-                    }
-                ) {
-                    engine.send(chat)
-                }
-                .frame(height: height)
-            }
-            .padding(.horizontal, DS.Space.xs)
+            editor(skills: skills, selection: clampedSelection)
 
             HStack(spacing: DS.Space.xs) {
-                IconButton("paperclip", label: "附加 UTF-8 文本文件（共 256 KB 以内）") {
+                IconButton("paperclip", label: "添加图片、视频或文件") {
                     let panel = NSOpenPanel()
                     panel.allowsMultipleSelection = true
                     guard panel.runModal() == .OK else { return }
-                    for url in panel.urls where !chat.files.contains(url.path) {
-                        chat.files.append(url.path)
-                    }
+                    attach(panel.urls)
                 }
-                .disabled(busy)
+                .disabled(!canAttach)
 
                 Rectangle()
                     .fill(DS.Color.borderSubtle)
@@ -150,9 +113,9 @@ struct Composer: View {
         .padding(.bottom, DS.Space.md)
         .dsGlass(DS.Glass.floating, in: .rect(cornerRadius: DS.Radius.xxl, style: .continuous))
         .overlay {
-            if isDropTargeted {
+            if canAttach && (isDropTargeted || editorTargeted) {
                 RoundedRectangle(cornerRadius: DS.Radius.xxl, style: .continuous)
-                    .strokeBorder(DS.Color.accent, lineWidth: 1.5)
+                    .strokeBorder(DS.Color.accent, lineWidth: DS.Size.guideLineWidth)
                     .allowsHitTesting(false)
             } else if isFocused {
                 RoundedRectangle(cornerRadius: DS.Radius.xxl, style: .continuous)
@@ -166,21 +129,78 @@ struct Composer: View {
                 dismissedSlashDraft = nil
             }
         }
-        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-            guard !busy, !chat.isExternallyLocked else { return false }
-            for provider in providers {
-                _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                    guard let url, url.isFileURL else { return }
-                    let path = url.path
-                    Task { @MainActor in
-                        if !chat.isExternallyLocked, !chat.files.contains(path) {
-                            chat.files.append(path)
+        .contentShape(Rectangle())
+        .dropDestination(for: DroppedFile.self, isEnabled: canAttach) { items, _ in
+            attach(items.map(\.url))
+        }
+        .onDropSessionUpdated { session in
+            isDropTargeted = session.phase == .entering || session.phase == .active
+        }
+        .alert("无法添加部分附件", isPresented: Binding(
+            get: { !skippedFiles.isEmpty },
+            set: { if !$0 { skippedFiles = [] } }
+        )) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text("请选择可读取的本地文件。已跳过「\(skippedFiles.joined(separator: "」、「"))」。")
+        }
+    }
+
+    @ViewBuilder private var attachmentStrip: some View {
+        if !chat.files.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: DS.Space.sm) {
+                    ForEach(chat.files, id: \.self) { file in
+                        let attachment = ComposerAttachment(file)
+                        ContextPill(attachment.label, systemImage: attachment.symbol) {
+                            withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                                chat.files.removeAll { $0 == file }
+                            }
                         }
+                        .help(file)
+                        .accessibilityLabel("移除 \(attachment.name)")
                     }
                 }
+                .padding(.horizontal, DS.Space.xs)
             }
-            return true
         }
+    }
+
+    private func editor(skills: [SlashCommandItem], selection: Int) -> some View {
+        ZStack(alignment: .topLeading) {
+            if chat.draft.isEmpty {
+                Text("向 \(chat.agent.rawValue) 提问，输入 / 选择技能，或拖入图片、视频和文件…")
+                    .font(DS.Typography.bodyReading)
+                    .lineSpacing(DS.Typography.bodyReadingLineSpacing)
+                    .foregroundStyle(DS.Color.contentTertiary)
+                    .lineLimit(1)
+                    .allowsHitTesting(false)
+            }
+            Editor(
+                text: $chat.draft,
+                height: $height,
+                sendShortcut: sendShortcut,
+                onFileDrop: canAttach ? { urls in attach(urls) } : nil,
+                onFileTargetChange: { editorTargeted = $0 },
+                onFocusChange: { focused in
+                    withAnimation(DS.Motion.resolved(DS.Motion.press, reduceMotion: reduceMotion)) {
+                        isFocused = focused
+                    }
+                },
+                onSlashKeyCommand: { action in
+                    handleSlashKey(action, skills: skills, currentIndex: selection)
+                }
+            ) {
+                engine.send(chat)
+            }
+            .frame(height: height)
+        }
+        .padding(.horizontal, DS.Space.xs)
+    }
+
+    private func attach(_ urls: [URL]) {
+        guard canAttach else { return }
+        skippedFiles = chat.attachFiles(urls)
     }
 
     private func handleSlashKey(

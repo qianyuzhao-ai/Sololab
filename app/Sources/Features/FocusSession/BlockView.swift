@@ -80,21 +80,25 @@ struct PromptBlockView: View {
             if !files.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: DS.Space.sm) {
-                        ForEach(files, id: \.self) { file in
-                            ContextPill(file, systemImage: "doc.text")
+                        ForEach(files.indices, id: \.self) { index in
+                            let attachment = ComposerAttachment(files[index])
+                            ContextPill(attachment.label, systemImage: attachment.symbol)
+                                .help(files[index])
                         }
                     }
                 }
             }
 
-            Text(text)
-                .font(DS.Typography.bodyReading)
-                .foregroundStyle(DS.Color.contentPrimary)
-                .lineSpacing(DS.Typography.bodyReadingLineSpacing)
-                .multilineTextAlignment(.leading)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.trailing, DS.Space.xxl)
+            if !text.isEmpty {
+                Text(text)
+                    .font(DS.Typography.bodyReading)
+                    .foregroundStyle(DS.Color.contentPrimary)
+                    .lineSpacing(DS.Typography.bodyReadingLineSpacing)
+                    .multilineTextAlignment(.leading)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.trailing, DS.Space.xxl)
+            }
         }
         .padding(.horizontal, DS.Space.xl)
         .padding(.vertical, DS.Space.lg)
@@ -112,7 +116,7 @@ struct PromptBlockView: View {
                 }
             }
             .padding(DS.Space.xs)
-            .opacity(hovered || copied ? 1 : 0)
+            .opacity(!text.isEmpty && (hovered || copied) ? 1 : 0)
         }
         .onHover { hovered = $0 }
     }

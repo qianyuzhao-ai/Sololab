@@ -99,7 +99,7 @@ import SololabCore
 
     func send(_ chat: Conversation) {
         let text = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !chat.running, !chat.syncing, !chat.isExternallyLocked,
+        guard !text.isEmpty || !chat.files.isEmpty, !chat.running, !chat.syncing, !chat.isExternallyLocked,
               !chat.waiting, chat.agent == agent else { return }
         var directory: String?
         if let project = chat.project {
@@ -135,7 +135,9 @@ import SololabCore
             return
         }
         var start = chat.blocks.count
-        let prompt = Block.prompt(text, files.map { URL(fileURLWithPath: $0).lastPathComponent })
+        let names = files.map { URL(fileURLWithPath: $0).lastPathComponent }
+        let prompt = Block.prompt(text, names)
+        let suggestedTitle = String((text.isEmpty ? names.first ?? "新聊天" : text).prefix(32))
         chat.origin = .active
         chat.syncedAt = nil
         if let native = chat.native { versions[native.sessionId] = nil }
@@ -185,10 +187,9 @@ import SololabCore
                         chat.lastDiagnostic = diag
                     }
                     if let remoteTitle = view.sessionTitle, !remoteTitle.isEmpty {
-                        let autoPrefix = String(text.prefix(32))
                         let followsRemote = chat.title == "新聊天"
                             || chat.title == chat.sourceTitle
-                            || chat.title == autoPrefix
+                            || chat.title == suggestedTitle
                         chat.sourceTitle = remoteTitle
                         if followsRemote {
                             chat.title = remoteTitle
@@ -200,18 +201,17 @@ import SololabCore
                         chat.usage.append(usage)
                     }
                     var blocks = view.blocks.map(Block.init)
-                    if view.sessionInUse {
-                        // The writer may have changed since the last successful replay.
-                        chat.isExternallyLocked = true
-                        chat.draft = chat.draft.isEmpty ? draft : draft + "\n" + chat.draft
-                        chat.files = files + chat.files.filter { !files.contains($0) }
-                    } else if view.running || view.submitted || !chat.draft.isEmpty || !chat.files.isEmpty {
+                    if view.sessionInUse { chat.isExternallyLocked = true }
+                    if view.running || view.submitted {
                         blocks.insert(prompt, at: 0)
                     } else {
-                        chat.draft = text
-                        chat.files = files
+                        // A failed preflight must preserve both the original input and any new edits.
+                        if !draft.isEmpty {
+                            chat.draft = chat.draft.isEmpty ? draft : draft + "\n" + chat.draft
+                        }
+                        chat.files = files + chat.files.filter { !files.contains($0) }
                     }
-                    if view.submitted && chat.title == "新聊天" { chat.title = String(text.prefix(32)) }
+                    if view.submitted && chat.title == "新聊天" { chat.title = suggestedTitle }
                     decisions[id] = view.decision?.token
                     if let decision = view.decision {
                         blocks.append(.pendingDecision(PendingDecision(

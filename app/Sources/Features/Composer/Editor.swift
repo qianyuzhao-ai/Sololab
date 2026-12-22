@@ -4,6 +4,8 @@ struct Editor: NSViewRepresentable {
     @Binding var text: String
     @Binding var height: CGFloat
     var sendShortcut: SendShortcut = .returnKey
+    var onFileDrop: (([URL]) -> Void)?
+    var onFileTargetChange: ((Bool) -> Void)?
     var onFocusChange: ((Bool) -> Void)?
     var onSlashKeyCommand: ((SlashKeyAction) -> Bool)?
     let submit: () -> Void
@@ -69,6 +71,40 @@ struct Editor: NSViewRepresentable {
     }
 
     final class ComposerTextView: NSTextView {
+        var onFileDrop: (([URL]) -> Void)?
+        var onFileTargetChange: ((Bool) -> Void)?
+
+        override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+            [.fileURL] + super.acceptableDragTypes
+        }
+
+        override func dragOperation(for dragInfo: any NSDraggingInfo, type: NSPasteboard.PasteboardType) -> NSDragOperation {
+            guard dragInfo.draggingPasteboard.types?.contains(.fileURL) == true else {
+                return super.dragOperation(for: dragInfo, type: type)
+            }
+            guard isEditable, onFileDrop != nil else { return [] }
+            onFileTargetChange?(true)
+            return .copy
+        }
+
+        override func cleanUpAfterDragOperation() {
+            onFileTargetChange?(false)
+            super.cleanUpAfterDragOperation()
+        }
+
+        override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+            let board = sender.draggingPasteboard
+            guard board.types?.contains(.fileURL) == true else {
+                return super.performDragOperation(sender)
+            }
+            defer { cleanUpAfterDragOperation() }
+            let urls = DroppedFile.urls(from: board)
+            guard isEditable, let onFileDrop, !urls.isEmpty else { return false }
+            onFileDrop(urls)
+            window?.makeFirstResponder(self)
+            return true
+        }
+
         var onCommandReturn: (() -> Void)?
         var onFocusStateChanged: ((Bool) -> Void)?
 
@@ -144,6 +180,8 @@ struct Editor: NSViewRepresentable {
         context.coordinator.owner = self
         guard let view = scroll.documentView as? ComposerTextView else { return }
         view.isEditable = context.environment.isEnabled
+        view.onFileDrop = onFileDrop
+        view.onFileTargetChange = onFileTargetChange
         view.onCommandReturn = { [weak coordinator = context.coordinator] in
             guard let coordinator, coordinator.owner.sendShortcut == .commandReturn else { return }
             if coordinator.owner.onSlashKeyCommand?(.confirm) == true { return }
