@@ -132,11 +132,12 @@ struct QuotaPanel: View {
                     VStack(spacing: 0) {
                         ForEach(agents, id: \.self) { agent in
                             ForEach(model.pools[agent] ?? [], id: \.id) { pool in
+                                let hasReset = pool.fiveHour?.resetsAt != nil || pool.weekly?.resetsAt != nil
                                 HStack(spacing: DS.Space.lg) {
                                     identity(agent, pool: pool)
                                         .frame(maxWidth: .infinity, alignment: .leading)
-                                    meter(pool.fiveHour)
-                                    meter(pool.weekly)
+                                    meter(pool.fiveHour, hasReset: hasReset)
+                                    meter(pool.weekly, hasReset: hasReset)
                                 }
                                 .frame(height: DS.Size.quotaRow)
                             }
@@ -167,37 +168,61 @@ struct QuotaPanel: View {
         }
     }
 
-    private func meter(_ window: QuotaWindow?) -> some View {
-        HStack(spacing: DS.Space.xs) {
-            if let window {
-                GeometryReader { proxy in
-                    Capsule().fill(DS.Color.notchTrack)
-                        .overlay(alignment: .leading) {
-                            Capsule().fill(DS.Color.contentPrimary)
-                                .frame(width: proxy.size.width * window.remaining)
-                        }
+    private func meter(_ window: QuotaWindow?, hasReset: Bool) -> some View {
+        let reset = QuotaReset(window?.resetsAt)
+        let percent = UsageFormat.percent(window?.remaining)
+        let summary = window == nil ? "ACP 未上报该周期额度" : "剩余 " + percent
+        return VStack(alignment: .trailing, spacing: DS.Space.xs) {
+            HStack(spacing: DS.Space.xs) {
+                if let window {
+                    GeometryReader { proxy in
+                        Capsule().fill(DS.Color.notchTrack)
+                            .overlay(alignment: .leading) {
+                                Capsule().fill(DS.Color.contentPrimary)
+                                    .frame(width: proxy.size.width * window.remaining)
+                            }
+                    }
+                    .frame(height: DS.Space.sm)
                 }
-                .frame(height: DS.Space.sm)
+                Text(percent)
+                    .frame(width: DS.Size.metricColumn, alignment: .trailing)
             }
-            Text(UsageFormat.percent(window?.remaining))
-                .frame(width: DS.Size.metricColumn, alignment: .trailing)
+            if hasReset {
+                Text(reset.map { "\($0.short) 重置" } ?? " ")
+                    .font(DS.Typography.caption.monospacedDigit())
+                    .lineLimit(1)
+                    .accessibilityHidden(reset == nil)
+            }
         }
         .foregroundStyle(DS.Color.contentSecondary)
         .frame(width: DS.Size.quotaMeterWidth, alignment: .trailing)
-        .help(resetDescription(window))
+        .help(summary + (reset.map { " · \($0.full) 重置" } ?? ""))
     }
+}
 
-    private func resetDate(_ window: QuotaWindow?) -> Date? {
-        guard let raw = window?.resetsAt else { return nil }
-        return (try? Date(raw, strategy: .iso8601))
-            ?? (try? Date(raw, strategy: .iso8601.time(includingFractionalSeconds: true)))
-    }
+/// Codex provides an absolute timestamp. Antigravity already prints the host's
+/// wall time, so preserve it instead of guessing the offset of abbreviations like CST.
+struct QuotaReset {
+    let short: String
+    let full: String
 
-    private func resetDescription(_ window: QuotaWindow?) -> String {
-        guard let window else { return "ACP 未上报该周期额度" }
-        let text = "剩余 " + UsageFormat.percent(window.remaining)
-        guard let raw = window.resetsAt, !raw.isEmpty else { return text }
-        let time = resetDate(window)?.formatted(date: .abbreviated, time: .shortened) ?? raw
-        return text + " · " + time + " 重置"
+    init?(_ value: String?, timeZone: TimeZone = .current) {
+        guard let raw = value?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        if let date = (try? Date(raw, strategy: .iso8601))
+            ?? (try? Date(raw, strategy: .iso8601.time(includingFractionalSeconds: true))) {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = timeZone
+            formatter.dateFormat = "MM/dd HH:mm"
+            short = formatter.string(from: date)
+            formatter.dateFormat = "yyyy-MM-dd HH:mm z"
+            full = formatter.string(from: date)
+        } else if let match = raw.wholeMatch(of: /\d{4}-(\d{2})-(\d{2}) (\d{2}:\d{2})(?: \S+)?/) {
+            short = "\(match.1)/\(match.2) \(match.3)"
+            full = raw
+        } else {
+            short = raw
+            full = raw
+        }
     }
 }

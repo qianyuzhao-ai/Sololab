@@ -3,6 +3,16 @@ import Testing
 @testable import Sololab
 
 @MainActor struct QuotaTests {
+    @Test func resetTimesPreserveLocalACPTimeAndConvertUTC() {
+        let zone = TimeZone(secondsFromGMT: 8 * 3600)!
+        #expect(QuotaReset("2026-12-22T16:48:00Z", timeZone: zone)?.short == "12/23 00:48")
+        #expect(QuotaReset("2026-12-22T16:48:00.123Z", timeZone: zone)?.short == "12/23 00:48")
+        let agy = QuotaReset("2026-12-27 15:24 CST", timeZone: zone)
+        #expect(agy?.short == "12/27 15:24")
+        #expect(agy?.full == "2026-12-27 15:24 CST")
+        #expect(QuotaReset(nil) == nil && QuotaReset(" ") == nil)
+    }
+
     @Test(arguments: [true, false])
     func quotaOnlyUsesNegotiatedReadOnlyACPAndReplacesSnapshots(supportsUsage: Bool) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
