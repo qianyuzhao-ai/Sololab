@@ -139,6 +139,7 @@ import SololabCore
         chat.files = []
         chat.running = true
         chat.syncError = nil
+        chat.bumpRevision()
         store?.persist(chat)
         observers[id] = Task { [weak self, weak chat] in
             var checkpoint = Date.distantPast
@@ -167,6 +168,9 @@ import SololabCore
                         chat.modeId = modeId
                         chat.modeName = modes.first { $0.id == modeId }?.name ?? modeId
                     }
+                    if let usage = view.contextUsage {
+                        chat.contextUsage = usage
+                    }
                     var blocks = view.blocks.map(Block.init)
                     if view.running || view.submitted || !chat.draft.isEmpty || !chat.files.isEmpty {
                         blocks.insert(prompt, at: 0)
@@ -177,10 +181,19 @@ import SololabCore
                     if view.submitted && chat.title == "新聊天" { chat.title = String(text.prefix(32)) }
                     decisions[id] = view.decision?.token
                     if let decision = view.decision {
-                        blocks.append(.question(decision.title, decision.choices))
+                        blocks.append(.pendingDecision(PendingDecision(
+                            token: decision.token,
+                            category: decision.category,
+                            title: decision.title,
+                            toolKind: decision.toolKind,
+                            detail: decision.detail,
+                            diffs: decision.diffs,
+                            options: decision.options
+                        )))
                     }
                     chat.blocks.replaceSubrange(start..., with: blocks)
                     chat.running = view.running
+                    chat.bumpRevision()
                     if let completedAt = view.replyCompletedAt { chat.lastReplyAt = completedAt }
                     if changed || !view.running || Date().timeIntervalSince(checkpoint) >= 1 {
                         store?.persist(chat)
@@ -247,7 +260,10 @@ import SololabCore
                 chat.modeName = modes.first { $0.id == modeId }?.name ?? modeId
             }
             let changed = chat.blocks != result.blocks
-            if changed { chat.blocks = result.blocks }
+            if changed {
+                chat.blocks = result.blocks
+                chat.bumpRevision()
+            }
             let checkpoint = version?.isEmpty == false ? version : nil
             let shouldSave = changed || modelChanged || chat.syncedAt != checkpoint || chat.origin == .interrupted
             chat.syncedAt = checkpoint
@@ -351,22 +367,73 @@ import SololabCore
 extension Block {
     var stored: SololabCore.Output? {
         switch self {
-        case let .prompt(text, files): .prompt(text: text, files: files)
-        case let .code(language, source): .code(language: language, source: source)
-        case let .prose(text): .text(text: text)
-        case let .activity(_, title, status, detail): .tool(title: title, status: status, detail: detail)
-        case let .note(text): .note(text: text)
-        case .question: nil
+        case let .prompt(text, files):
+            .prompt(text: text, files: files)
+        case let .thought(text):
+            .thought(text: text)
+        case let .plan(snapshot):
+            .plan(planId: snapshot.planId, markdown: snapshot.markdown, entries: snapshot.entries)
+        case let .code(language, source):
+            .code(language: language, source: source)
+        case let .prose(text):
+            .text(text: text)
+        case let .tool(item):
+            .tool(
+                id: item.id,
+                kind: item.kind,
+                title: item.title,
+                status: item.status,
+                locations: item.locations,
+                diffs: item.diffs,
+                terminalOutput: item.terminalOutput,
+                detail: item.detail
+            )
+        case let .decisionRecord(receipt):
+            .decisionRecord(
+                category: receipt.category,
+                title: receipt.title,
+                choice: receipt.choice,
+                outcome: receipt.outcome
+            )
+        case let .note(text):
+            .note(text: text)
+        case .pendingDecision:
+            nil
         }
     }
 
     init(_ output: SololabCore.Output) {
         switch output {
-        case let .prompt(text, files): self = .prompt(text, files)
-        case let .code(language, source): self = .code(language, source)
-        case let .text(text): self = .prose(text)
-        case let .tool(title, status, detail): self = .activity("wrench", title, status, detail)
-        case let .note(text): self = .note(text)
+        case let .prompt(text, files):
+            self = .prompt(text, files)
+        case let .thought(text):
+            self = .thought(text)
+        case let .plan(planId, markdown, entries):
+            self = .plan(PlanSnapshot(planId: planId, markdown: markdown, entries: entries))
+        case let .code(language, source):
+            self = .code(language, source)
+        case let .text(text):
+            self = .prose(text)
+        case let .tool(id, kind, title, status, locations, diffs, terminalOutput, detail):
+            self = .tool(ToolItem(
+                id: id,
+                kind: kind,
+                title: title,
+                status: status,
+                locations: locations,
+                diffs: diffs,
+                terminalOutput: terminalOutput,
+                detail: detail
+            ))
+        case let .decisionRecord(category, title, choice, outcome):
+            self = .decisionRecord(DecisionReceipt(
+                category: category,
+                title: title,
+                choice: choice,
+                outcome: outcome
+            ))
+        case let .note(text):
+            self = .note(text)
         }
     }
 }

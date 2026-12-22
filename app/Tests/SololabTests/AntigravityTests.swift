@@ -70,8 +70,12 @@ import Testing
         engine.answer("Once", in: chat)
         engine.answer("No", in: chat)
         try await waitUntil { !chat.running }
-        #expect(chat.blocks == [.prompt("read", ["context.txt"]), .activity("wrench", "Read", "completed", ""),
-                                .note("Read · Once"), .prose("你好")])
+        #expect(chat.blocks == [
+            .prompt("read", ["context.txt"]),
+            .tool(ToolItem(id: "t", kind: .other, title: "Read", status: .completed)),
+            .decisionRecord(DecisionReceipt(category: .permission, title: "Read", choice: "Once", outcome: .selected)),
+            .prose("你好")
+        ])
         let completedAt = try #require(chat.lastReplyAt)
         chat.draft = "next"
         engine.send(chat)

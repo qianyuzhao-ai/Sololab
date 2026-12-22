@@ -30,51 +30,36 @@ struct BlockView: View {
             .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.md, style: .continuous))
             .padding(.vertical, DS.Space.lg)
 
-        case let .activity(icon, title, duration, detail):
-            Button {
-                withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
-                    expanded.toggle()
-                }
-            } label: {
-                HStack(spacing: DS.Space.md) {
-                    Image(systemName: icon)
-                        .font(DS.Typography.caption)
-                        .frame(width: DS.Size.iconLg)
-                    Text(title)
-                        .font(DS.Typography.control)
-                    Image(systemName: "chevron.right")
-                        .font(DS.Typography.captionMedium)
-                        .rotationEffect(.degrees(expanded ? 90 : 0))
-                    Spacer()
-                    Text(duration)
-                        .font(DS.Typography.caption)
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                }
-                .foregroundStyle(DS.Color.contentSecondary)
-                .padding(.horizontal, DS.Space.md)
-                .frame(height: DS.Size.controlSm)
-                .background(
-                    activityHovered ? DS.Color.surfaceHover : Color.clear,
-                    in: .rect(cornerRadius: DS.Radius.sm, style: .continuous)
-                )
-                .contentShape(Rectangle())
+        case let .tool(item):
+            HStack(spacing: DS.Space.md) {
+                Image(systemName: item.symbolName)
+                    .font(DS.Typography.caption)
+                    .frame(width: DS.Size.iconLg)
+                Text(item.title)
+                    .font(DS.Typography.control)
+                Spacer()
             }
-            .buttonStyle(.plain)
-            .onHover { activityHovered = $0 }
+            .foregroundStyle(DS.Color.contentSecondary)
+            .padding(.horizontal, DS.Space.md)
+            .frame(height: DS.Size.controlSm)
 
-            if expanded {
-                Text(detail)
-                    .font(DS.Typography.code)
-                    .foregroundStyle(DS.Color.contentSecondary)
-                    .lineSpacing(DS.Typography.codeLineSpacing)
-                    .textSelection(.enabled)
-                    .padding(DS.Space.lg)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.sm, style: .continuous))
-                    .padding(.leading, DS.Space.xxl)
-                    .padding(.vertical, DS.Space.sm)
-            }
+        case let .thought(text):
+            Text(text)
+                .font(DS.Typography.control)
+                .foregroundStyle(DS.Color.contentSecondary)
+                .padding(.top, DS.Space.sm)
+
+        case let .plan(snapshot):
+            Text(snapshot.markdown ?? snapshot.entries.map(\.content).joined(separator: "\n"))
+                .font(DS.Typography.control)
+                .foregroundStyle(DS.Color.contentPrimary)
+                .padding(.top, DS.Space.sm)
+
+        case let .decisionRecord(receipt):
+            Text("\(receipt.title) · \(receipt.choice ?? "已取消")")
+                .font(DS.Typography.caption)
+                .foregroundStyle(DS.Color.contentSecondary)
+                .padding(.top, DS.Space.sm)
 
         case let .prose(text):
             Text(
@@ -119,19 +104,19 @@ struct BlockView: View {
             .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.md, style: .continuous))
             .padding(.top, DS.Space.lg)
 
-        case let .question(title, choices):
+        case let .pendingDecision(decision):
             VStack(alignment: .leading, spacing: DS.Space.lg) {
                 HStack(spacing: DS.Space.md) {
                     Image(systemName: "hand.raised.fill")
                         .font(DS.Typography.controlMedium)
                         .foregroundStyle(DS.Color.statusWarning)
-                    Text(title)
+                    Text(decision.title)
                         .font(DS.Typography.controlSemibold)
                         .foregroundStyle(DS.Color.contentPrimary)
                 }
                 GlassEffectContainer(spacing: DS.Space.md) {
                     HStack(spacing: DS.Space.md) {
-                        ForEach(Array(choices.enumerated()), id: \.offset) { index, choice in
+                        ForEach(Array(decision.choices.enumerated()), id: \.offset) { index, choice in
                             ActionButton(choice, variant: index == 0 ? .primary : .secondary) {
                                 answer(choice)
                             }

@@ -1,6 +1,6 @@
-import SololabCore
 import Foundation
 import Observation
+import SololabCore
 
 enum Agent: String, CaseIterable, Sendable {
     case codex = "Codex", agy = "Antigravity", grok = "Grok Build", pi = "Pi"
@@ -41,13 +41,330 @@ enum SessionOrigin: Equatable, Sendable {
     case interrupted
 }
 
-enum Block: Equatable {
+struct ToolItem: Equatable, Sendable {
+    var id: String
+    var kind: ToolKind
+    var title: String
+    var status: ToolStatus
+    var locations: [String]
+    var diffs: [FileDiff]
+    var terminalOutput: String?
+    var detail: String
+
+    init(
+        id: String = "",
+        kind: ToolKind = .other,
+        title: String,
+        status: ToolStatus = .completed,
+        locations: [String] = [],
+        diffs: [FileDiff] = [],
+        terminalOutput: String? = nil,
+        detail: String = ""
+    ) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.status = status
+        self.locations = locations
+        self.diffs = diffs
+        self.terminalOutput = terminalOutput
+        self.detail = detail
+    }
+
+    var symbolName: String {
+        switch kind {
+        case .read: "doc.text"
+        case .edit: "pencil.line"
+        case .execute: "terminal"
+        case .search: "magnifyingglass"
+        case .mcp: "puzzlepiece.extension"
+        case .other: "wrench"
+        }
+    }
+
+    var isRunning: Bool {
+        status == .pending || status == .inProgress
+    }
+
+    var hasExpandableContent: Bool {
+        !diffs.isEmpty
+            || !(terminalOutput?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            || !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !locations.isEmpty
+    }
+
+    var primaryFileName: String? {
+        if let firstDiff = diffs.first {
+            return URL(fileURLWithPath: firstDiff.path).lastPathComponent
+        }
+        if let firstLoc = locations.first {
+            return URL(fileURLWithPath: firstLoc).lastPathComponent
+        }
+        return nil
+    }
+
+    var diffStats: (added: Int, removed: Int)? {
+        guard !diffs.isEmpty else { return nil }
+        var totalAdded = 0
+        var totalRemoved = 0
+        for diff in diffs {
+            let stats = UnifiedDiffBuilder.lineStats(oldText: diff.oldText, newText: diff.newText)
+            totalAdded += stats.added
+            totalRemoved += stats.removed
+        }
+        return (totalAdded, totalRemoved)
+    }
+}
+
+struct PlanSnapshot: Equatable, Sendable {
+    var planId: String?
+    var markdown: String?
+    var entries: [PlanEntry]
+
+    init(planId: String? = nil, markdown: String? = nil, entries: [PlanEntry] = []) {
+        self.planId = planId
+        self.markdown = markdown
+        self.entries = entries
+    }
+
+    var completedCount: Int {
+        entries.filter { $0.status == .completed }.count
+    }
+}
+
+struct PendingDecision: Equatable, Sendable {
+    var token: UInt64
+    var category: DecisionCategory
+    var title: String
+    var toolKind: ToolKind
+    var detail: String?
+    var diffs: [FileDiff]
+    var options: [DecisionChoice]
+
+    init(
+        token: UInt64 = 0,
+        category: DecisionCategory = .permission,
+        title: String,
+        toolKind: ToolKind = .other,
+        detail: String? = nil,
+        diffs: [FileDiff] = [],
+        options: [DecisionChoice]
+    ) {
+        self.token = token
+        self.category = category
+        self.title = title
+        self.toolKind = toolKind
+        self.detail = detail
+        self.diffs = diffs
+        self.options = options
+    }
+
+    var choices: [String] {
+        options.map(\.label)
+    }
+}
+
+struct DecisionReceipt: Equatable, Sendable {
+    var category: DecisionCategory
+    var title: String
+    var choice: String?
+    var outcome: DecisionOutcomeState
+
+    init(
+        category: DecisionCategory = .permission,
+        title: String,
+        choice: String? = nil,
+        outcome: DecisionOutcomeState = .selected
+    ) {
+        self.category = category
+        self.title = title
+        self.choice = choice
+        self.outcome = outcome
+    }
+}
+
+enum Block: Equatable, Sendable {
     case prompt(String, [String])
-    case activity(String, String, String, String)
+    case thought(String)
+    case plan(PlanSnapshot)
+    case tool(ToolItem)
     case prose(String)
     case code(String, String)
-    case question(String, [String])
+    case pendingDecision(PendingDecision)
+    case decisionRecord(DecisionReceipt)
     case note(String)
+
+    static func question(_ title: String, _ choices: [String]) -> Block {
+        let options = choices.enumerated().map { idx, label in
+            DecisionChoice(
+                optionId: "\(idx)",
+                label: label,
+                kind: idx == 0 ? "allow_once" : "reject_once"
+            )
+        }
+        return .pendingDecision(PendingDecision(title: title, options: options))
+    }
+}
+
+/// Fast line-level diff utility shared by tool stats and unified diff panels.
+enum UnifiedDiffBuilder {
+    enum LineKind: Equatable, Sendable {
+        case context
+        case added
+        case removed
+    }
+
+    struct DiffLine: Equatable, Identifiable, Sendable {
+        let id: Int
+        let kind: LineKind
+        let oldLineNumber: Int?
+        let newLineNumber: Int?
+        let text: String
+    }
+
+    static func splitLines(_ text: String) -> [String] {
+        guard !text.isEmpty else { return [] }
+        var lines = text.components(separatedBy: "\n")
+        if lines.last == "" {
+            lines.removeLast()
+        }
+        return lines.map { line in
+            line.hasSuffix("\r") ? String(line.dropLast()) : line
+        }
+    }
+
+    static func lineStats(oldText: String?, newText: String) -> (added: Int, removed: Int) {
+        let lines = buildLines(oldText: oldText, newText: newText, contextRadius: nil)
+        var added = 0
+        var removed = 0
+        for line in lines {
+            switch line.kind {
+            case .added: added += 1
+            case .removed: removed += 1
+            case .context: break
+            }
+        }
+        return (added, removed)
+    }
+
+    static func buildLines(
+        oldText: String?,
+        newText: String,
+        contextRadius: Int? = 3
+    ) -> [DiffLine] {
+        let newLines = splitLines(newText)
+        guard let oldText else {
+            return newLines.enumerated().map { idx, text in
+                DiffLine(id: idx, kind: .added, oldLineNumber: nil, newLineNumber: idx + 1, text: text)
+            }
+        }
+        let oldLines = splitLines(oldText)
+        if oldLines == newLines {
+            return []
+        }
+
+        // Guard LCS table memory on large files (> 600 lines) with prefix/suffix anchor trimming.
+        var prefix = 0
+        let minCount = min(oldLines.count, newLines.count)
+        while prefix < minCount && oldLines[prefix] == newLines[prefix] {
+            prefix += 1
+        }
+        var oldEnd = oldLines.count
+        var newEnd = newLines.count
+        while oldEnd > prefix && newEnd > prefix && oldLines[oldEnd - 1] == newLines[newEnd - 1] {
+            oldEnd -= 1
+            newEnd -= 1
+        }
+
+        let midOld = Array(oldLines[prefix..<oldEnd])
+        let midNew = Array(newLines[prefix..<newEnd])
+        var raw: [(kind: LineKind, oldNo: Int?, newNo: Int?, text: String)] = []
+        raw.reserveCapacity(oldLines.count + newLines.count)
+
+        for i in 0..<prefix {
+            raw.append((.context, i + 1, i + 1, oldLines[i]))
+        }
+
+        if midOld.count * midNew.count <= 160_000 {
+            let m = midOld.count
+            let n = midNew.count
+            var dp = Array(repeating: Array(repeating: 0, count: n + 1), count: m + 1)
+            if m > 0 && n > 0 {
+                for i in stride(from: m - 1, through: 0, by: -1) {
+                    for j in stride(from: n - 1, through: 0, by: -1) {
+                        if midOld[i] == midNew[j] {
+                            dp[i][j] = dp[i + 1][j + 1] + 1
+                        } else {
+                            dp[i][j] = max(dp[i + 1][j], dp[i][j + 1])
+                        }
+                    }
+                }
+            }
+            var i = 0, j = 0
+            while i < m && j < n {
+                if midOld[i] == midNew[j] {
+                    raw.append((.context, prefix + i + 1, prefix + j + 1, midOld[i]))
+                    i += 1
+                    j += 1
+                } else if dp[i + 1][j] >= dp[i][j + 1] {
+                    raw.append((.removed, prefix + i + 1, nil, midOld[i]))
+                    i += 1
+                } else {
+                    raw.append((.added, nil, prefix + j + 1, midNew[j]))
+                    j += 1
+                }
+            }
+            while i < m {
+                raw.append((.removed, prefix + i + 1, nil, midOld[i]))
+                i += 1
+            }
+            while j < n {
+                raw.append((.added, nil, prefix + j + 1, midNew[j]))
+                j += 1
+            }
+        } else {
+            for (i, line) in midOld.enumerated() {
+                raw.append((.removed, prefix + i + 1, nil, line))
+            }
+            for (j, line) in midNew.enumerated() {
+                raw.append((.added, nil, prefix + j + 1, line))
+            }
+        }
+
+        let suffixCount = oldLines.count - oldEnd
+        for k in 0..<suffixCount {
+            raw.append((.context, oldEnd + k + 1, newEnd + k + 1, oldLines[oldEnd + k]))
+        }
+
+        guard let radius = contextRadius, !raw.isEmpty else {
+            return raw.enumerated().map { idx, item in
+                DiffLine(id: idx, kind: item.kind, oldLineNumber: item.oldNo, newLineNumber: item.newNo, text: item.text)
+            }
+        }
+
+        var keep = Array(repeating: false, count: raw.count)
+        for idx in raw.indices where raw[idx].kind != .context {
+            let low = max(0, idx - radius)
+            let high = min(raw.count - 1, idx + radius)
+            for c in low...high { keep[c] = true }
+        }
+
+        var result: [DiffLine] = []
+        var skipped = false
+        for idx in raw.indices {
+            if keep[idx] {
+                if skipped && !result.isEmpty {
+                    result.append(DiffLine(id: result.count, kind: .context, oldLineNumber: nil, newLineNumber: nil, text: "⋯"))
+                }
+                skipped = false
+                let item = raw[idx]
+                result.append(DiffLine(id: result.count, kind: item.kind, oldLineNumber: item.oldNo, newLineNumber: item.newNo, text: item.text))
+            } else {
+                skipped = true
+            }
+        }
+        return result
+    }
 }
 
 struct WorkspaceProject: Identifiable, Equatable, Sendable, Codable {
@@ -97,10 +414,18 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable, Codable {
     var sourceTitle: String?
     var syncing = false
     var syncError: String?
+    var contextUsage: ContextUsage?
+    var streamRevision: UInt64 = 0
 
     var waiting: Bool {
-        if case .question = blocks.last { return true }
-        return false
+        blocks.contains {
+            if case .pendingDecision = $0 { return true }
+            return false
+        }
+    }
+
+    func bumpRevision() {
+        streamRevision &+= 1
     }
 
     init(
@@ -159,7 +484,7 @@ struct WorkspaceProject: Identifiable, Equatable, Sendable, Codable {
             thoughtLevelName = effort.levels.first { $0.value == effort.current }?.name ?? effort.current
         }
         if let defaultModeId = catalog.currentModeId,
-           (!onlyIfUnset || modeId == nil || !catalog.modes.contains(where: { $0.id == modeId })) {
+           (!onlyIfUnset || modeId == nil || !catalog.modes.contains(where: { $0.id == defaultModeId })) {
             modeId = defaultModeId
             modeName = catalog.modes.first { $0.id == defaultModeId }?.name ?? defaultModeId
         }
