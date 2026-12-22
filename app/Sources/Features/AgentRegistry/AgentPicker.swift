@@ -172,22 +172,12 @@ struct ModelEffortPicker: View {
         let menu = NSMenu()
         menu.autoenablesItems = false
 
-        let target = ModelConfigActionTarget(
-            onSelectModel: { option in
-                chat.modelId = option.id
-                chat.model = option.name
-            },
-            onSelectThought: { choice in
-                chat.thoughtLevel = choice.value
-                chat.thoughtLevelName = choice.name
-            }
-        )
-
-        if chat.agent == .codex {
-            populateCodexMenu(menu, target: target)
-        } else {
-            populateStandardMenu(menu, target: target)
+        let target = ModelConfigActionTarget { option in
+            chat.modelId = option.id
+            chat.model = option.name
         }
+
+        populateModelAndThoughtMenu(menu, target: target)
 
         withExtendedLifetime(target) {
             _ = menu.popUp(
@@ -198,7 +188,7 @@ struct ModelEffortPicker: View {
         }
     }
 
-    private func populateCodexMenu(_ menu: NSMenu, target: ModelConfigActionTarget) {
+    private func populateModelAndThoughtMenu(_ menu: NSMenu, target: ModelConfigActionTarget) {
         menu.addItem(.sectionHeader(title: "模型"))
         if let models = catalog?.models, !models.isEmpty {
             let activeId = chat.modelId ?? catalog?.currentModelId
@@ -229,7 +219,7 @@ struct ModelEffortPicker: View {
             menu.addItem(currentItem)
 
             let hint = NSMenuItem(
-                title: "正在等待 Codex 通过 ACP 返回模型列表",
+                title: "正在等待 \(chat.agent.rawValue) 通过 ACP 返回模型列表",
                 action: nil,
                 keyEquivalent: ""
             )
@@ -250,56 +240,6 @@ struct ModelEffortPicker: View {
             hosting.frame = NSRect(origin: .zero, size: hosting.fittingSize)
             sliderItem.view = hosting
             menu.addItem(sliderItem)
-        }
-    }
-
-    private func populateStandardMenu(_ menu: NSMenu, target: ModelConfigActionTarget) {
-        menu.addItem(.sectionHeader(title: "模型"))
-        if let models = catalog?.models, !models.isEmpty {
-            let activeId = chat.modelId ?? catalog?.currentModelId
-            for option in models {
-                let item = NSMenuItem(
-                    title: option.name,
-                    action: #selector(ModelConfigActionTarget.selectModel(_:)),
-                    keyEquivalent: ""
-                )
-                item.target = target
-                item.representedObject = option
-                item.state = (activeId == option.id || (activeId == nil && chat.model == option.name)) ? .on : .off
-                item.isEnabled = true
-                menu.addItem(item)
-            }
-        } else {
-            let currentItem = NSMenuItem(title: chat.model, action: nil, keyEquivalent: "")
-            currentItem.state = .on
-            currentItem.isEnabled = false
-            menu.addItem(currentItem)
-
-            let hint = NSMenuItem(
-                title: "正在等待 \(chat.agent.rawValue) 通过 ACP 返回模型列表",
-                action: nil,
-                keyEquivalent: ""
-            )
-            hint.isEnabled = false
-            menu.addItem(hint)
-        }
-
-        if let levels = catalog?.thoughtLevels, !levels.isEmpty {
-            menu.addItem(.separator())
-            menu.addItem(.sectionHeader(title: "思考强度"))
-            let activeLevel = chat.thoughtLevel ?? catalog?.currentThoughtLevel
-            for choice in levels {
-                let item = NSMenuItem(
-                    title: choice.name,
-                    action: #selector(ModelConfigActionTarget.selectThought(_:)),
-                    keyEquivalent: ""
-                )
-                item.target = target
-                item.representedObject = choice
-                item.state = activeLevel == choice.value ? .on : .off
-                item.isEnabled = true
-                menu.addItem(item)
-            }
         }
     }
 }
@@ -370,25 +310,14 @@ private struct ThoughtLevelSliderView: View {
 @MainActor
 private final class ModelConfigActionTarget: NSObject {
     private let onSelectModel: (ModelOption) -> Void
-    private let onSelectThought: (ConfigOptionChoice) -> Void
 
-    init(
-        onSelectModel: @escaping (ModelOption) -> Void,
-        onSelectThought: @escaping (ConfigOptionChoice) -> Void
-    ) {
+    init(onSelectModel: @escaping (ModelOption) -> Void) {
         self.onSelectModel = onSelectModel
-        self.onSelectThought = onSelectThought
     }
 
     @objc func selectModel(_ sender: NSMenuItem) {
         if let option = sender.representedObject as? ModelOption {
             onSelectModel(option)
-        }
-    }
-
-    @objc func selectThought(_ sender: NSMenuItem) {
-        if let choice = sender.representedObject as? ConfigOptionChoice {
-            onSelectThought(choice)
         }
     }
 }
