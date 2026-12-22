@@ -80,6 +80,126 @@ import Testing
         #expect(log.contains("session/set_config_option"))
         #expect(log.contains("claude-opus-5-5"))
         #expect(log.contains("\"value\":\"medium\""))
+
+        // Live turn catalog updates must never wipe probed per-model efforts or hijack CLI defaults.
+        let catalogAfterSend = try #require(store.agentCatalogs[.agy])
+        #expect(catalogAfterSend.currentModelId == "gemini-4-neon")
+        #expect(catalogAfterSend.models.allSatisfy { $0.effort != nil })
+        let menuAfterSend = ModelMenu(chat: chat, catalog: catalogAfterSend)
+        #expect(menuAfterSend.main.map { $0.choices.count } == [3, 3])
+    }
+
+    @Test func codexAndPiProbeDistinctPerModelEffortsViaACP() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let codexExec = root.appendingPathComponent("codex-acp")
+        let codexScript = #"""
+        #!/bin/sh
+        cd "$(dirname "$0")"
+        model="gpt-6.3-astra"
+        effort="high"
+        config_json() {
+            if [ "$model" = "gpt-6-luna" ]; then
+                printf '[{"id":"model","category":"model","currentValue":"%s","options":[{"value":"gpt-6.3-astra","name":"6.3 Astra"},{"value":"gpt-6-luna","name":"6 Luna"}]},{"id":"reasoning_effort","category":"thought_level","currentValue":"%s","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"}]}]' "$model" "$effort"
+            else
+                printf '[{"id":"model","category":"model","currentValue":"%s","options":[{"value":"gpt-6.3-astra","name":"6.3 Astra"},{"value":"gpt-6-luna","name":"6 Luna"}]},{"id":"reasoning_effort","category":"thought_level","currentValue":"%s","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"},{"value":"persistent","name":"Persistent"}]}]' "$model" "$effort"
+            fi
+        }
+        while IFS= read -r line; do
+            printf '%s\n' "$line" >> codex_frames
+            id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+            case "$line" in
+            *initialize*) result='{"protocolVersion":1,"agentCapabilities":{"loadSession":false}}' ;;
+            *session/new*) result='{"sessionId":"cx-1","configOptions":'"$(config_json)"'}' ;;
+            *session/set_config_option*)
+                cfg=$(printf '%s' "$line" | sed -E 's/.*"configId":"([^"]+)".*/\1/')
+                val=$(printf '%s' "$line" | sed -E 's/.*"value":"([^"]+)".*/\1/')
+                if [ "$cfg" = "model" ]; then model="$val"; fi
+                if [ "$cfg" = "reasoning_effort" ]; then
+                    if [ "$model" = "gpt-6-luna" ] && [ "$val" = "persistent" ]; then
+                        echo '{"jsonrpc":"2.0","id":'"$id"',"error":{"code":-32602,"message":"Invalid params"}}'
+                        continue
+                    fi
+                    effort="$val"
+                fi
+                result='{"configOptions":'"$(config_json)"'}' ;;
+            *session/prompt*)
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-1","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"ok"}}}}'
+                result='{"stopReason":"end_turn"}' ;;
+            *) exit 1 ;;
+            esac
+            echo '{"jsonrpc":"2.0","id":'"$id"',"result":'"$result"'}'
+        done
+        """#
+        try codexScript.write(to: codexExec, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: codexExec.path)
+
+        let piExec = root.appendingPathComponent("pi-acp")
+        let piScript = #"""
+        #!/bin/sh
+        model="deepseek/deepseek-v4-pro"
+        effort="high"
+        config_json() {
+            if [ "$model" = "deepseek/deepseek-flash" ]; then
+                printf '[{"id":"model","category":"model","currentValue":"%s","options":[{"value":"deepseek/deepseek-flash","name":"DeepSeek Flash"},{"value":"deepseek/deepseek-v4-pro","name":"DeepSeek Pro"}]},{"id":"thought_level","category":"thought_level","currentValue":"%s","options":[{"value":"off","name":"Thinking: off"},{"value":"low","name":"Thinking: low"},{"value":"high","name":"Thinking: high"}]}]' "$model" "$effort"
+            else
+                printf '[{"id":"model","category":"model","currentValue":"%s","options":[{"value":"deepseek/deepseek-flash","name":"DeepSeek Flash"},{"value":"deepseek/deepseek-v4-pro","name":"DeepSeek Pro"}]},{"id":"thought_level","category":"thought_level","currentValue":"%s","options":[{"value":"off","name":"Thinking: off"},{"value":"high","name":"Thinking: high"}]}]' "$model" "$effort"
+            fi
+        }
+        while IFS= read -r line; do
+            id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+            case "$line" in
+            *initialize*) result='{"protocolVersion":1,"agentCapabilities":{"loadSession":false}}' ;;
+            *session/new*) result='{"sessionId":"pi-1","configOptions":'"$(config_json)"'}' ;;
+            *session/set_config_option*)
+                cfg=$(printf '%s' "$line" | sed -E 's/.*"configId":"([^"]+)".*/\1/')
+                val=$(printf '%s' "$line" | sed -E 's/.*"value":"([^"]+)".*/\1/')
+                if [ "$cfg" = "model" ]; then model="$val"; fi
+                if [ "$cfg" = "thought_level" ]; then effort="$val"; fi
+                result='{"configOptions":'"$(config_json)"'}' ;;
+            *) exit 1 ;;
+            esac
+            echo '{"jsonrpc":"2.0","id":'"$id"',"result":'"$result"'}'
+        done
+        """#
+        try piScript.write(to: piExec, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: piExec.path)
+
+        let store = WorkbenchStore(chats: [Conversation("新聊天", .codex, project: nil)])
+        let engine = RustCoreEngineClient(store: store, endpoints: [.codex: codexExec, .pi: piExec])
+        defer { engine.shutdown() }
+
+        await engine.start(autoSync: false)
+
+        let codexCatalog = try #require(store.agentCatalogs[.codex])
+        #expect(codexCatalog.effort(for: "gpt-6.3-astra", agent: .codex).levels.map(\.value) == ["low", "high", "persistent"])
+        #expect(codexCatalog.effort(for: "gpt-6-luna", agent: .codex).levels.map(\.value) == ["low", "high"])
+        let codexMenu = ModelMenu(chat: store.current, catalog: codexCatalog)
+        #expect(codexMenu.main.map { $0.choices.map(\.title) } == [["Low", "High", "Persistent"], ["Low", "High"]])
+
+        // Sending an unsupported effort on 6 Luna must be filtered out instead of failing with -32602.
+        let chat = store.current
+        chat.modelId = "gpt-6-luna"
+        chat.model = "6 Luna"
+        chat.thoughtLevel = "persistent"
+        chat.draft = "hi"
+        engine.send(chat)
+        let deadline = Date().addingTimeInterval(5)
+        while chat.running && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(!chat.running)
+        #expect(chat.blocks.contains(.prose("ok")))
+        // Probed per-model efforts on Codex must survive after sending a turn on 6 Luna.
+        let codexAfter = try #require(store.agentCatalogs[.codex])
+        #expect(codexAfter.effort(for: "gpt-6.3-astra", agent: .codex).levels.map(\.value) == ["low", "high", "persistent"])
+        #expect(codexAfter.effort(for: "gpt-6-luna", agent: .codex).levels.map(\.value) == ["low", "high"])
+
+        let piCatalog = try #require(store.agentCatalogs[.pi])
+        #expect(piCatalog.effort(for: "deepseek/deepseek-flash", agent: .pi).levels.map(\.value) == ["off", "low", "high"])
+        #expect(piCatalog.effort(for: "deepseek/deepseek-v4-pro", agent: .pi).levels.map(\.value) == ["off", "high"])
     }
 
     @Test func codexOverflowSeparatesSelectionFromDefault() throws {

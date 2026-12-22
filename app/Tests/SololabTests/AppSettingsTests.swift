@@ -18,6 +18,7 @@ struct AppSettingsTests {
         #expect(settings.autoRefreshHistory == true)
         #expect(settings.customExecutablePath(for: .agy) == nil)
         #expect(settings.defaultModelId(for: .codex) == nil)
+        #expect(settings.defaultThoughtLevel(for: .codex) == nil)
 
         settings.appearance = .dark
         settings.defaultAgent = .codex
@@ -26,6 +27,7 @@ struct AppSettingsTests {
         settings.autoRefreshHistory = false
         settings.setCustomExecutablePath("/usr/bin/env", for: .agy)
         settings.setDefaultModelId("gpt-6.2-sol", for: .codex)
+        settings.setDefaultThoughtLevel("high", for: .codex)
 
         let reloaded = AppSettings(defaults: defaults)
         #expect(reloaded.appearance == .dark)
@@ -37,6 +39,7 @@ struct AppSettingsTests {
         #expect(reloaded.customExecutablePath(for: .agy) == "/usr/bin/env")
         #expect(reloaded.executableURL(for: .agy)?.path == "/usr/bin/env")
         #expect(reloaded.defaultModelId(for: .codex) == "gpt-6.2-sol")
+        #expect(reloaded.defaultThoughtLevel(for: .codex) == "high")
 
         let probe = reloaded.locateExecutable(for: .agy)
         #expect(probe.isCustom == true)
@@ -44,9 +47,11 @@ struct AppSettingsTests {
 
         reloaded.setCustomExecutablePath(nil, for: .agy)
         reloaded.setDefaultModelId(nil, for: .codex)
+        reloaded.setDefaultThoughtLevel(nil, for: .codex)
         #expect(reloaded.customExecutablePath(for: .agy) == nil)
         #expect(reloaded.executableURL(for: .agy) == nil)
         #expect(reloaded.defaultModelId(for: .codex) == nil)
+        #expect(reloaded.defaultThoughtLevel(for: .codex) == nil)
     }
 
     @Test func storeAppliesPreferredDefaultAgentAndPerCLIDefaultModelToNewChats() {
@@ -57,25 +62,38 @@ struct AppSettingsTests {
         let settings = AppSettings(defaults: defaults)
         settings.defaultAgent = .codex
         settings.setDefaultModelId("gpt-6.2-sol", for: .codex)
+        settings.setDefaultThoughtLevel("high", for: .codex)
 
         let store = WorkbenchStore(chats: [])
         store.preferredDefaultAgent = { settings.defaultAgent }
         store.preferredDefaultModelId = { settings.defaultModelId(for: $0) }
+        store.preferredDefaultThoughtLevel = { settings.defaultThoughtLevel(for: $0) }
+        let fullLevels = [
+            ConfigOptionChoice(value: "low", name: "Low"),
+            ConfigOptionChoice(value: "medium", name: "Medium"),
+            ConfigOptionChoice(value: "high", name: "High"),
+            ConfigOptionChoice(value: "persistent", name: "Persistent")
+        ]
+        let lunaLevels = Array(fullLevels.prefix(3))
         store.updateCatalog(
             SessionCatalog(
                 modelConfigId: "model",
                 currentModelId: "gpt-6.3-astra",
                 models: [
-                    ModelOption(id: "gpt-6.3-astra", name: "6.3 Astra"),
-                    ModelOption(id: "gpt-6.2-sol", name: "6.2 Sol")
+                    ModelOption(
+                        id: "gpt-6.3-astra",
+                        name: "6.3 Astra",
+                        effort: ModelEffort(current: "medium", levels: fullLevels)
+                    ),
+                    ModelOption(
+                        id: "gpt-6.2-sol",
+                        name: "6.2 Sol",
+                        effort: ModelEffort(current: "medium", levels: lunaLevels)
+                    )
                 ],
                 thoughtConfigId: "reasoning_effort",
                 currentThoughtLevel: "medium",
-                thoughtLevels: [
-                    ConfigOptionChoice(value: "low", name: "Low"),
-                    ConfigOptionChoice(value: "medium", name: "Medium"),
-                    ConfigOptionChoice(value: "high", name: "High")
-                ]
+                thoughtLevels: fullLevels
             ),
             for: .codex
         )
@@ -84,7 +102,14 @@ struct AppSettingsTests {
         #expect(store.current.agent == .codex)
         #expect(store.current.modelId == "gpt-6.2-sol")
         #expect(store.current.model == "6.2 Sol")
+        #expect(store.current.thoughtLevel == "high")
+        #expect(store.current.thoughtLevelName == "High")
+
+        // Unsupported preferred thought level falls back to the selected model's default.
+        settings.setDefaultThoughtLevel("persistent", for: .codex)
+        store.applyPreferredDefaultModel(for: .codex)
         #expect(store.current.thoughtLevel == "medium")
+        #expect(store.current.thoughtLevelName == "Medium")
     }
 
     @Test func userAvatarAndMessageColorPreferencesPersistAndImportCleanly() throws {

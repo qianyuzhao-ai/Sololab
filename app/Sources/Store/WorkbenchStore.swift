@@ -31,6 +31,7 @@ import SololabCore
     var agentCatalogs: [Agent: SessionCatalog] = [:]
     var preferredDefaultAgent: (() -> Agent)?
     var preferredDefaultModelId: ((Agent) -> String?)?
+    var preferredDefaultThoughtLevel: ((Agent) -> String?)?
     var historyError: String? {
         let errors = Agent.allCases.flatMap { agent in
             [historyErrors[agent], catalogErrors[agent]].compactMap { message in
@@ -832,24 +833,99 @@ import SololabCore
         saveSidebarLayout()
     }
 
-    func updateCatalog(_ catalog: SessionCatalog, for agent: Agent) {
+    func updateCatalog(_ catalog: SessionCatalog, for agent: Agent, isAuthoritative: Bool = true) {
         guard !catalog.models.isEmpty
             || !catalog.thoughtLevels.isEmpty
             || !catalog.modes.isEmpty
             || !catalog.availableCommands.isEmpty else { return }
         catalogErrors[agent] = nil
-        agentCatalogs[agent] = catalog
-        let preferredModel = preferredDefaultModelId?(agent)
-        for chat in chats where chat.agent == agent && chat.native == nil && chat.blocks.isEmpty {
-            chat.applyCatalogDefaults(catalog, preferredModelId: preferredModel, onlyIfUnset: true)
+        let resolved: SessionCatalog
+        if isAuthoritative || agentCatalogs[agent] == nil {
+            var next = catalog
+            if !isAuthoritative,
+               let activeId = next.currentModelId,
+               let idx = next.models.firstIndex(where: { $0.id == activeId }),
+               next.models[idx].effort == nil,
+               !next.thoughtLevels.isEmpty {
+                next.models[idx].effort = ModelEffort(
+                    current: next.currentThoughtLevel,
+                    levels: next.thoughtLevels
+                )
+            }
+            resolved = next
+        } else {
+            resolved = Self.mergeSessionCatalog(existing: agentCatalogs[agent]!, incoming: catalog)
         }
+        agentCatalogs[agent] = resolved
+        let preferredModel = preferredDefaultModelId?(agent)
+        let preferredThought = preferredDefaultThoughtLevel?(agent)
+        for chat in chats where chat.agent == agent && chat.native == nil && chat.blocks.isEmpty {
+            chat.applyCatalogDefaults(
+                resolved,
+                preferredModelId: preferredModel,
+                preferredThoughtLevel: preferredThought,
+                onlyIfUnset: true
+            )
+        }
+    }
+
+    private static func mergeSessionCatalog(
+        existing: SessionCatalog,
+        incoming: SessionCatalog
+    ) -> SessionCatalog {
+        var merged = existing
+        if merged.modelConfigId == nil { merged.modelConfigId = incoming.modelConfigId }
+        if merged.currentModelId == nil { merged.currentModelId = incoming.currentModelId }
+        if merged.thoughtConfigId == nil { merged.thoughtConfigId = incoming.thoughtConfigId }
+        if merged.currentThoughtLevel == nil && merged.thoughtLevels.isEmpty {
+            merged.currentThoughtLevel = incoming.currentThoughtLevel
+            merged.thoughtLevels = incoming.thoughtLevels
+        }
+        if merged.modeConfigId == nil { merged.modeConfigId = incoming.modeConfigId }
+        if merged.currentModeId == nil { merged.currentModeId = incoming.currentModeId }
+        if merged.modes.isEmpty && !incoming.modes.isEmpty {
+            merged.modes = incoming.modes
+        }
+        if merged.availableCommands.isEmpty && !incoming.availableCommands.isEmpty {
+            merged.availableCommands = incoming.availableCommands
+        }
+        if merged.models.isEmpty {
+            merged.models = incoming.models
+        } else if !incoming.models.isEmpty {
+            let existingIndex = Dictionary(uniqueKeysWithValues: merged.models.enumerated().map { ($1.id, $0) })
+            for model in incoming.models {
+                if let idx = existingIndex[model.id] {
+                    if merged.models[idx].effort == nil, let effort = model.effort {
+                        merged.models[idx].effort = effort
+                    }
+                } else {
+                    merged.models.append(model)
+                }
+            }
+        }
+        if let activeId = incoming.currentModelId,
+           let idx = merged.models.firstIndex(where: { $0.id == activeId }),
+           merged.models[idx].effort == nil,
+           !incoming.thoughtLevels.isEmpty {
+            merged.models[idx].effort = ModelEffort(
+                current: incoming.currentThoughtLevel,
+                levels: incoming.thoughtLevels
+            )
+        }
+        return merged
     }
 
     func applyPreferredDefaultModel(for agent: Agent) {
         guard let catalog = agentCatalogs[agent] else { return }
         let preferredModel = preferredDefaultModelId?(agent)
+        let preferredThought = preferredDefaultThoughtLevel?(agent)
         for chat in chats where chat.agent == agent && chat.native == nil && chat.blocks.isEmpty {
-            chat.applyCatalogDefaults(catalog, preferredModelId: preferredModel, onlyIfUnset: false)
+            chat.applyCatalogDefaults(
+                catalog,
+                preferredModelId: preferredModel,
+                preferredThoughtLevel: preferredThought,
+                onlyIfUnset: false
+            )
         }
     }
 
@@ -868,6 +944,7 @@ import SololabCore
                 current.applyCatalogDefaults(
                     catalog,
                     preferredModelId: preferredDefaultModelId?(agent),
+                    preferredThoughtLevel: preferredDefaultThoughtLevel?(agent),
                     onlyIfUnset: false
                 )
             }
@@ -906,6 +983,7 @@ import SololabCore
             created.applyCatalogDefaults(
                 catalog,
                 preferredModelId: preferredDefaultModelId?(chosenAgent),
+                preferredThoughtLevel: preferredDefaultThoughtLevel?(chosenAgent),
                 onlyIfUnset: false
             )
         }

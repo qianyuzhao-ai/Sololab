@@ -294,9 +294,16 @@ import SololabCore
         let id = chat.id
         let submittedModel = chat.modelId ?? chat.model
         let activeCatalog = store?.agentCatalogs[agent]
-        let level = chat.thoughtLevel.flatMap { value in
-            guard let activeCatalog, agent == .agy else { return value }
-            return activeCatalog.effort(for: chat.modelId, agent: agent).levels.contains { $0.value == value } ? value : nil
+        let level = chat.thoughtLevel.flatMap { value -> String? in
+            guard let activeCatalog else { return value }
+            let effort = activeCatalog.effort(for: chat.modelId, agent: agent)
+            if !effort.levels.isEmpty {
+                return effort.levels.contains { $0.value == value } ? value : nil
+            }
+            if activeCatalog.models.first(where: { $0.id == chat.modelId })?.effort != nil || agent == .agy {
+                return nil
+            }
+            return value
         }
         let turnConfig: TurnConfig? = (chat.modelId != nil || chat.thoughtLevel != nil || chat.modeId != nil)
             ? TurnConfig(
@@ -357,13 +364,16 @@ import SololabCore
                         if agent == .agy, catalog.currentModeId == Self.agyFullAccess {
                             catalog.currentModeId = catalog.modes.first { $0.id == "default" }?.id
                         }
-                        store?.updateCatalog(catalog, for: agent)
+                        store?.updateCatalog(catalog, for: agent, isAuthoritative: false)
                     }
                     if let model = view.model { chat.model = model }
                     if let modelId = view.modelId { chat.modelId = modelId }
                     if view.thoughtLevel != nil || view.catalog != nil {
+                        let levels = (view.catalog?.thoughtLevels.isEmpty == false)
+                            ? (view.catalog?.thoughtLevels ?? [])
+                            : (store?.agentCatalogs[agent]?.effort(for: chat.modelId, agent: agent).levels ?? [])
                         chat.thoughtLevel = view.thoughtLevel
-                        chat.thoughtLevelName = view.catalog?.thoughtLevels.first { $0.value == view.thoughtLevel }?.name ?? view.thoughtLevel
+                        chat.thoughtLevelName = levels.first { $0.value == view.thoughtLevel }?.name ?? view.thoughtLevel
                     }
                     if let modeId = view.modeId {
                         let modes = view.catalog?.modes ?? store?.agentCatalogs[agent]?.modes ?? []
@@ -626,14 +636,17 @@ import SololabCore
             let result = try await read(native, local: chat.blocks.compactMap(\.stored))
             guard !closed, chat.native == native, !chat.running else { return }
             if let catalog = result.catalog, store?.launchStatus == nil, store?.agentCatalogs[agent] == nil {
-                store?.updateCatalog(catalog, for: agent)
+                store?.updateCatalog(catalog, for: agent, isAuthoritative: false)
             }
             let modelChanged = result.model != nil && chat.model != result.model
             if let model = result.model, modelChanged { chat.model = model }
             if let modelId = result.modelId { chat.modelId = modelId }
             if result.thoughtLevel != nil || result.catalog != nil {
+                let levels = (result.catalog?.thoughtLevels.isEmpty == false)
+                    ? (result.catalog?.thoughtLevels ?? [])
+                    : (store?.agentCatalogs[agent]?.effort(for: chat.modelId, agent: agent).levels ?? [])
                 chat.thoughtLevel = result.thoughtLevel
-                chat.thoughtLevelName = result.catalog?.thoughtLevels.first { $0.value == result.thoughtLevel }?.name ?? result.thoughtLevel
+                chat.thoughtLevelName = levels.first { $0.value == result.thoughtLevel }?.name ?? result.thoughtLevel
             }
             // History runs in a separate ACP process without the full-access flag.
             if let modeId = result.modeId, !(agent == .agy && chat.modeId == Self.agyFullAccess) {

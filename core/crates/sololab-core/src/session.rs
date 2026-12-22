@@ -716,36 +716,46 @@ impl Link {
                     json!({"sessionId": self.session, "configId": config_id, "value": model_id}),
                 )?;
                 let res = self.response().await?;
+                let full_options = res.get("configOptions").and_then(Value::as_array).is_some();
                 let parsed = merge_catalog(
                     latest.as_ref().unwrap_or(current),
                     parse_session_catalog_for(Some(self.provider), &res),
+                    full_options,
                 );
                 if !parsed.models.is_empty() || parsed.current_model_id.is_some() {
                     latest = Some(parsed);
                 }
             }
         }
-        if let (Some(config_id), Some(level)) = (
-            cfg.thought_config_id.as_deref().or(latest
-                .as_ref()
-                .and_then(|c| c.thought_config_id.as_deref())
-                .or(current.thought_config_id.as_deref())),
-            cfg.thought_level.as_deref().filter(|s| !s.is_empty()),
-        ) {
-            let active_level = latest
-                .as_ref()
-                .unwrap_or(current)
-                .current_thought_level
-                .as_deref();
-            if active_level != Some(level) {
+        let active_for_thought = latest.as_ref().unwrap_or(current);
+        let thought_available =
+            !active_for_thought.thought_levels.is_empty() || active_for_thought.thought_config_id.is_some();
+        if thought_available
+            && let (Some(config_id), Some(level)) = (
+                active_for_thought
+                    .thought_config_id
+                    .as_deref()
+                    .or(cfg.thought_config_id.as_deref()),
+                cfg.thought_level.as_deref().filter(|s| !s.is_empty()),
+            )
+        {
+            let level_supported = active_for_thought.thought_levels.is_empty()
+                || active_for_thought
+                    .thought_levels
+                    .iter()
+                    .any(|item| item.value == level);
+            let active_level = active_for_thought.current_thought_level.as_deref();
+            if level_supported && active_level != Some(level) {
                 self.send(
                     "session/set_config_option",
                     json!({"sessionId": self.session, "configId": config_id, "value": level}),
                 )?;
                 let res = self.response().await?;
+                let full_options = res.get("configOptions").and_then(Value::as_array).is_some();
                 let parsed = merge_catalog(
                     latest.as_ref().unwrap_or(current),
                     parse_session_catalog_for(Some(self.provider), &res),
+                    full_options,
                 );
                 if !parsed.models.is_empty() || parsed.current_thought_level.is_some() {
                     latest = Some(parsed);
@@ -772,9 +782,11 @@ impl Link {
                         json!({"sessionId": self.session, "configId": config_id, "value": mode_id}),
                     )?;
                     let res = self.response().await?;
+                    let full_options = res.get("configOptions").and_then(Value::as_array).is_some();
                     let mut parsed = merge_catalog(
                         latest.as_ref().unwrap_or(current),
                         parse_session_catalog_for(Some(self.provider), &res),
+                        full_options,
                     );
                     if parsed.current_mode_id.is_none() {
                         parsed.current_mode_id = Some(mode_id.to_owned());
@@ -2302,7 +2314,8 @@ impl Turn {
                 if self.is_replay {
                     return;
                 }
-                let normalized = if event.get("configOptions").is_some() {
+                let full_options = event.get("configOptions").and_then(Value::as_array).is_some();
+                let normalized = if full_options {
                     event.clone()
                 } else if let Some(single) = event.get("configOption") {
                     json!({ "configOptions": [single] })
@@ -2321,7 +2334,7 @@ impl Turn {
                     .catalog
                     .clone()
                     .unwrap_or_default();
-                let merged = merge_catalog(&base, incoming);
+                let merged = merge_catalog(&base, incoming, full_options);
                 apply_catalog_to_state(state, &merged);
             }
             Some("current_mode_update") => {
@@ -2588,10 +2601,10 @@ impl Catalog {
             if catalog.available_commands.is_empty() && !client.pending_commands.is_empty() {
                 catalog.available_commands = client.pending_commands.clone();
             }
-            // Antigravity returns effort options only for the active model. Switch
-            // models on this disposable session, never on a user's conversation.
-            if program.provider == Provider::Antigravity
-                && let Some(key) = catalog.model_config_id.as_deref()
+            // ACP only reports effort options for the currently active model. Switch
+            // models on this disposable probe session so every provider gets exact
+            // per-model effort levels without touching any user conversation.
+            if let Some(key) = catalog.model_config_id.as_deref()
                 && let Some(id) = session["sessionId"].as_str()
             {
                 for model in &mut catalog.models {
@@ -2605,9 +2618,13 @@ impl Catalog {
                             "session/set_config_option",
                             json!({"sessionId":id,"configId":key,"value":model.id}),
                         )?;
-                        let selected = parse_session_catalog(&client.response().await?);
+                        let selected =
+                            parse_session_catalog_for(Some(program.provider), &client.response().await?);
                         if selected.current_model_id.as_ref() != Some(&model.id) {
                             return Err(format!("ACP 未确认切换至 {}", model.name));
+                        }
+                        if catalog.thought_config_id.is_none() {
+                            catalog.thought_config_id = selected.thought_config_id;
                         }
                         super::ModelEffort {
                             current: selected.current_thought_level,
@@ -2759,6 +2776,7 @@ fn parse_slash_commands(raw: &Value) -> Vec<SlashCommandItem> {
         .collect()
 }
 
+#[cfg(test)]
 fn parse_session_catalog(payload: &Value) -> SessionCatalog {
     parse_session_catalog_for(None, payload)
 }
@@ -2891,7 +2909,12 @@ fn parse_session_catalog_for(provider: Option<Provider>, payload: &Value) -> Ses
     out
 }
 
-fn merge_catalog(base: &SessionCatalog, mut incoming: SessionCatalog) -> SessionCatalog {
+fn merge_catalog(
+    base: &SessionCatalog,
+    mut incoming: SessionCatalog,
+    full_config_options: bool,
+) -> SessionCatalog {
+    let replaces_model_effort = full_config_options && incoming.current_model_id.is_some();
     if incoming.model_config_id.is_none() {
         incoming.model_config_id.clone_from(&base.model_config_id);
     }
@@ -2901,18 +2924,20 @@ fn merge_catalog(base: &SessionCatalog, mut incoming: SessionCatalog) -> Session
     if incoming.models.is_empty() {
         incoming.models.clone_from(&base.models);
     }
-    if incoming.thought_config_id.is_none() {
-        incoming
-            .thought_config_id
-            .clone_from(&base.thought_config_id);
-    }
-    if incoming.current_thought_level.is_none() {
-        incoming
-            .current_thought_level
-            .clone_from(&base.current_thought_level);
-    }
-    if incoming.thought_levels.is_empty() {
-        incoming.thought_levels.clone_from(&base.thought_levels);
+    if !replaces_model_effort {
+        if incoming.thought_config_id.is_none() {
+            incoming
+                .thought_config_id
+                .clone_from(&base.thought_config_id);
+        }
+        if incoming.current_thought_level.is_none() {
+            incoming
+                .current_thought_level
+                .clone_from(&base.current_thought_level);
+        }
+        if incoming.thought_levels.is_empty() {
+            incoming.thought_levels.clone_from(&base.thought_levels);
+        }
     }
     if incoming.mode_config_id.is_none() {
         incoming.mode_config_id.clone_from(&base.mode_config_id);
@@ -3251,6 +3276,70 @@ mod tests {
         );
         assert_eq!(agy_catalog.modes.len(), 2);
         assert_eq!(agy_catalog.modes[1].id, AGY_FULL_ACCESS_MODE_ID);
+    }
+
+    #[test]
+    fn merge_catalog_clears_thought_levels_on_full_switch_to_effortless_model() {
+        let base = parse_session_catalog(&json!({
+            "configOptions": [
+                {
+                    "id": "model",
+                    "category": "model",
+                    "currentValue": "gemini-4-neon",
+                    "options": [
+                        {"value": "gemini-4-neon", "name": "Gemini Neon"},
+                        {"value": "gemini-pro-orchestrator-neon", "name": "Orchestrator (Neon)"}
+                    ]
+                },
+                {
+                    "id": "thought_level",
+                    "category": "thought_level",
+                    "currentValue": "high",
+                    "options": [
+                        {"value": "low", "name": "Low"},
+                        {"value": "high", "name": "High"}
+                    ]
+                }
+            ]
+        }));
+        let switched = parse_session_catalog(&json!({
+            "configOptions": [
+                {
+                    "id": "model",
+                    "category": "model",
+                    "currentValue": "gemini-pro-orchestrator-neon",
+                    "options": [
+                        {"value": "gemini-4-neon", "name": "Gemini Neon"},
+                        {"value": "gemini-pro-orchestrator-neon", "name": "Orchestrator (Neon)"}
+                    ]
+                }
+            ]
+        }));
+        let merged = merge_catalog(&base, switched, true);
+        assert_eq!(
+            merged.current_model_id.as_deref(),
+            Some("gemini-pro-orchestrator-neon")
+        );
+        assert_eq!(merged.thought_config_id, None);
+        assert_eq!(merged.current_thought_level, None);
+        assert!(merged.thought_levels.is_empty());
+
+        // A single-option mode update must keep the existing model and thought levels.
+        let mode_only = parse_session_catalog(&json!({
+            "configOptions": [
+                {
+                    "id": "mode",
+                    "category": "mode",
+                    "currentValue": "plan",
+                    "options": [{"value": "plan", "name": "Plan"}]
+                }
+            ]
+        }));
+        let merged_mode = merge_catalog(&base, mode_only, false);
+        assert_eq!(merged_mode.current_model_id.as_deref(), Some("gemini-4-neon"));
+        assert_eq!(merged_mode.current_thought_level.as_deref(), Some("high"));
+        assert_eq!(merged_mode.thought_levels.len(), 2);
+        assert_eq!(merged_mode.current_mode_id.as_deref(), Some("plan"));
     }
 
     #[test]

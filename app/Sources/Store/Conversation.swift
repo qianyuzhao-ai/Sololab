@@ -620,15 +620,10 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
     func applyCatalogDefaults(
         _ catalog: SessionCatalog,
         preferredModelId: String? = nil,
+        preferredThoughtLevel: String? = nil,
         onlyIfUnset: Bool
     ) {
-        let resolvedModelId: String? = {
-            if let preferredModelId,
-               catalog.models.contains(where: { $0.id == preferredModelId }) {
-                return preferredModelId
-            }
-            return catalog.currentModelId
-        }()
+        let resolvedModelId = catalog.resolvedDefaultModelId(preferred: preferredModelId)
         if let defaultId = resolvedModelId,
            (!onlyIfUnset || modelId == nil) {
             let defaultName = catalog.models.first { $0.id == defaultId }?.name ?? defaultId
@@ -638,9 +633,16 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
             }
         }
         let effort = catalog.effort(for: modelId, agent: agent)
+        let resolvedThoughtLevel: String? = {
+            if let preferredThoughtLevel,
+               effort.levels.contains(where: { $0.value == preferredThoughtLevel }) {
+                return preferredThoughtLevel
+            }
+            return effort.current
+        }()
         if !onlyIfUnset || thoughtLevel == nil || !effort.levels.contains(where: { $0.value == thoughtLevel }) {
-            thoughtLevel = effort.current
-            thoughtLevelName = effort.levels.first { $0.value == effort.current }?.name ?? effort.current
+            thoughtLevel = resolvedThoughtLevel
+            thoughtLevelName = effort.levels.first { $0.value == resolvedThoughtLevel }?.name ?? resolvedThoughtLevel
         }
         if let defaultModeId = catalog.currentModeId,
            (!onlyIfUnset || modeId == nil || !catalog.modes.contains(where: { $0.id == defaultModeId })) {
@@ -654,6 +656,19 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
 }
 
 extension SessionCatalog {
+    func resolvedDefaultModelId(preferred preferredModelId: String?) -> String? {
+        if let preferredModelId,
+           models.contains(where: { $0.id == preferredModelId }) {
+            return preferredModelId
+        }
+        return currentModelId
+    }
+
+    func supportsAnyThoughtLevel(agent: Agent) -> Bool {
+        if !thoughtLevels.isEmpty { return true }
+        return models.contains { !effort(for: $0.id, agent: agent).levels.isEmpty }
+    }
+
     func effort(for id: String?, agent: Agent) -> ModelEffort {
         if let effort = models.first(where: { $0.id == id })?.effort { return effort }
         // A single agy session only describes its own model.

@@ -370,6 +370,11 @@ struct SettingsView: View {
             if agent.isACPIntegrated {
                 defaultModelRow(for: agent)
 
+                if shouldShowDefaultThoughtLevelRow(for: agent) {
+                    rowDivider
+                    defaultThoughtLevelRow(for: agent)
+                }
+
                 rowDivider
             }
 
@@ -399,9 +404,24 @@ struct SettingsView: View {
         let catalog = store.agentCatalogs[agent]
         let models = catalog?.models ?? []
         let selectionBinding = Binding<String>(
-            get: { settings.defaultModelId(for: agent) ?? "" },
+            get: {
+                guard let saved = settings.defaultModelId(for: agent),
+                      models.contains(where: { $0.id == saved }) else {
+                    return ""
+                }
+                return saved
+            },
             set: { newValue in
-                settings.setDefaultModelId(newValue.isEmpty ? nil : newValue, for: agent)
+                let nextModelId = newValue.isEmpty ? nil : newValue
+                settings.setDefaultModelId(nextModelId, for: agent)
+                if let catalog,
+                   let savedLevel = settings.defaultThoughtLevel(for: agent) {
+                    let resolvedId = catalog.resolvedDefaultModelId(preferred: nextModelId)
+                    let supportedLevels = catalog.effort(for: resolvedId, agent: agent).levels
+                    if !supportedLevels.contains(where: { $0.value == savedLevel }) {
+                        settings.setDefaultThoughtLevel(nil, for: agent)
+                    }
+                }
                 store.applyPreferredDefaultModel(for: agent)
             }
         )
@@ -428,6 +448,62 @@ struct SettingsView: View {
                     Text("跟随 CLI 默认").tag("")
                     ForEach(models, id: \.id) { option in
                         Text(option.name).tag(option.id)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+        }
+    }
+
+    private func shouldShowDefaultThoughtLevelRow(for agent: Agent) -> Bool {
+        guard let catalog = store.agentCatalogs[agent], !catalog.models.isEmpty else {
+            return false
+        }
+        return catalog.supportsAnyThoughtLevel(agent: agent)
+    }
+
+    private func defaultThoughtLevelRow(for agent: Agent) -> some View {
+        let catalog = store.agentCatalogs[agent]
+        let effectiveModelId = catalog?.resolvedDefaultModelId(preferred: settings.defaultModelId(for: agent))
+        let effort = catalog?.effort(for: effectiveModelId, agent: agent)
+        let levels = effort?.levels ?? []
+        let selectionBinding = Binding<String>(
+            get: {
+                guard let saved = settings.defaultThoughtLevel(for: agent),
+                      levels.contains(where: { $0.value == saved }) else {
+                    return ""
+                }
+                return saved
+            },
+            set: { newValue in
+                settings.setDefaultThoughtLevel(newValue.isEmpty ? nil : newValue, for: agent)
+                store.applyPreferredDefaultModel(for: agent)
+            }
+        )
+        let modelDefaultName = effort?.current.flatMap { value in
+            levels.first { $0.value == value }?.name ?? value
+        }
+        let subtitle: String = {
+            if levels.isEmpty {
+                return "当前默认模型不支持调整思考强度"
+            }
+            if let modelDefaultName {
+                return "新建 \(agent.rawValue) 会话时默认选用（模型默认：\(modelDefaultName)）"
+            }
+            return "新建 \(agent.rawValue) 会话时默认选用的思考强度"
+        }()
+
+        return SettingRow("默认思考强度", subtitle: subtitle) {
+            if levels.isEmpty {
+                Text("无")
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Color.contentTertiary)
+            } else {
+                Picker("默认思考强度", selection: selectionBinding) {
+                    Text("跟随模型默认").tag("")
+                    ForEach(levels, id: \.value) { option in
+                        Text(option.name).tag(option.value)
                     }
                 }
                 .labelsHidden()

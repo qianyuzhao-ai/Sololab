@@ -135,6 +135,7 @@ extension Agent {
         static let notificationSoundEnabled = "settings.notificationSoundEnabled.v1"
         static func executable(_ agent: Agent) -> String { "settings.executable.\(agent.rawValue).v1" }
         static func defaultModel(_ agent: Agent) -> String { "settings.defaultModel.\(agent.rawValue).v1" }
+        static func defaultThoughtLevel(_ agent: Agent) -> String { "settings.defaultThoughtLevel.\(agent.rawValue).v1" }
     }
 
     private let defaults: UserDefaults
@@ -201,6 +202,7 @@ extension Agent {
 
     private(set) var customExecutablePaths: [Agent: String]
     private(set) var preferredModelIds: [Agent: String]
+    private(set) var preferredThoughtLevels: [Agent: String]
 
     var hasCustomAvatar: Bool {
         userAvatarPreset == .customImage && cachedCustomAvatarImage != nil
@@ -255,6 +257,7 @@ extension Agent {
 
         var paths: [Agent: String] = [:]
         var models: [Agent: String] = [:]
+        var thoughtLevels: [Agent: String] = [:]
         for agent in Agent.allCases {
             if let saved = defaults.string(forKey: Key.executable(agent)), !saved.isEmpty {
                 paths[agent] = saved
@@ -262,9 +265,13 @@ extension Agent {
             if let modelId = defaults.string(forKey: Key.defaultModel(agent)), !modelId.isEmpty {
                 models[agent] = modelId
             }
+            if let level = defaults.string(forKey: Key.defaultThoughtLevel(agent)), !level.isEmpty {
+                thoughtLevels[agent] = level
+            }
         }
         self.customExecutablePaths = paths
         self.preferredModelIds = models
+        self.preferredThoughtLevels = thoughtLevels
     }
 
     // MARK: - User Avatar Management
@@ -418,6 +425,25 @@ extension Agent {
         } else {
             preferredModelIds[agent] = trimmed
             defaults.set(trimmed, forKey: Key.defaultModel(agent))
+        }
+    }
+
+    func defaultThoughtLevel(for agent: Agent) -> String? {
+        guard let raw = preferredThoughtLevels[agent]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return nil
+        }
+        return raw
+    }
+
+    func setDefaultThoughtLevel(_ level: String?, for agent: Agent) {
+        let trimmed = level?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmed.isEmpty {
+            preferredThoughtLevels.removeValue(forKey: agent)
+            defaults.removeObject(forKey: Key.defaultThoughtLevel(agent))
+        } else {
+            preferredThoughtLevels[agent] = trimmed
+            defaults.set(trimmed, forKey: Key.defaultThoughtLevel(agent))
         }
     }
 
