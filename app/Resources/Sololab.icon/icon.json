@@ -1,0 +1,19 @@
+{
+  "fill-specializations": [
+    { "value": { "solid": "extended-srgb:1,1,1,1" } },
+    { "appearance": "dark", "value": { "solid": "extended-srgb:0.12,0.12,0.14,1" } }
+  ],
+  "groups": [{
+    "layers": [{
+      "name": "Terminal",
+      "image-name-specializations": [
+        { "value": "Light.png" },
+        { "appearance": "dark", "value": "Dark.png" }
+      ],
+      "glass": false,
+      "position": { "scale": 1.25, "translation-in-points": [0, 0] }
+    }],
+    "translucency": { "enabled": false, "value": 0.5 }
+  }],
+  "supported-platforms": { "squares": ["macOS"] }
+}
