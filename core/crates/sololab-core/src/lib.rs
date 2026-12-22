@@ -14,11 +14,120 @@ pub use workspace::*;
 
 uniffi::setup_scaffolding!();
 
+#[derive(
+    Default, Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolKind {
+    Read,
+    Edit,
+    Execute,
+    Search,
+    Mcp,
+    #[default]
+    #[serde(other)]
+    Other,
+}
+
+#[derive(
+    Default, Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolStatus {
+    #[default]
+    Pending,
+    InProgress,
+    Completed,
+    Failed,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+pub struct FileDiff {
+    pub path: String,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub old_text: Option<String>,
+    pub new_text: String,
+}
+
+#[derive(
+    Default, Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanStatus {
+    #[default]
+    Pending,
+    InProgress,
+    Completed,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+pub struct PlanEntry {
+    pub content: String,
+    #[serde(default)]
+    pub status: PlanStatus,
+}
+
+#[derive(
+    Default, Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionCategory {
+    #[default]
+    Permission,
+    ExtensionQuestion,
+}
+
+#[derive(
+    Default, Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionOutcomeState {
+    #[default]
+    Selected,
+    Cancelled,
+    Expired,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+pub struct DecisionChoice {
+    pub option_id: String,
+    pub label: String,
+    #[serde(default)]
+    pub kind: String,
+}
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize,
+)]
+pub struct ContextUsage {
+    pub used: u64,
+    pub size: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
 pub enum Output {
     Prompt {
         text: String,
         files: Vec<String>,
+    },
+    Thought {
+        text: String,
+    },
+    Plan {
+        #[serde(default)]
+        #[uniffi(default = None)]
+        plan_id: Option<String>,
+        #[serde(default)]
+        #[uniffi(default = None)]
+        markdown: Option<String>,
+        #[serde(default)]
+        #[uniffi(default = [])]
+        entries: Vec<PlanEntry>,
     },
     Code {
         language: String,
@@ -28,22 +137,53 @@ pub enum Output {
         text: String,
     },
     Tool {
+        #[serde(default)]
+        #[uniffi(default = "")]
+        id: String,
+        #[serde(default)]
+        kind: ToolKind,
         title: String,
-        status: String,
+        #[serde(default)]
+        status: ToolStatus,
+        #[serde(default)]
+        #[uniffi(default = [])]
+        locations: Vec<String>,
+        #[serde(default)]
+        #[uniffi(default = [])]
+        diffs: Vec<FileDiff>,
+        #[serde(default)]
+        #[uniffi(default = None)]
+        terminal_output: Option<String>,
         // Raw tool arguments and output are for live display only.
         #[serde(skip)]
+        #[uniffi(default = "")]
         detail: String,
+    },
+    DecisionRecord {
+        #[serde(default)]
+        category: DecisionCategory,
+        title: String,
+        #[serde(default)]
+        #[uniffi(default = None)]
+        choice: Option<String>,
+        #[serde(default)]
+        outcome: DecisionOutcomeState,
     },
     Note {
         text: String,
     },
 }
 
-#[derive(Clone, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct Decision {
     pub token: u64,
+    pub category: DecisionCategory,
     pub title: String,
+    pub tool_kind: ToolKind,
+    pub detail: Option<String>,
+    pub diffs: Vec<FileDiff>,
     pub choices: Vec<String>,
+    pub options: Vec<DecisionChoice>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
@@ -121,6 +261,7 @@ pub struct TurnView {
     pub thought_level: Option<String>,
     pub mode_id: Option<String>,
     pub catalog: Option<SessionCatalog>,
+    pub context_usage: Option<ContextUsage>,
     pub blocks: Vec<Output>,
     pub decision: Option<Decision>,
 }

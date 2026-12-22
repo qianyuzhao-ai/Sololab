@@ -289,6 +289,37 @@ mod tests {
     }
 
     #[test]
+    fn legacy_tool_records_deserialize_cleanly() {
+        let raw = r#"{
+            "id": "chat-1",
+            "title": "Legacy",
+            "project": "Sololab",
+            "model": "gpt",
+            "native": null,
+            "draft": "",
+            "files": [],
+            "blocks": [
+                {"Prompt": {"text": "hi", "files": []}},
+                {"Tool": {"title": "编辑 a.txt", "status": "completed"}},
+                {"Text": {"text": "done"}}
+            ],
+            "interrupted": false
+        }"#;
+        let parsed: ChatRecord = serde_json::from_str(raw).unwrap();
+        assert_eq!(parsed.blocks.len(), 3);
+        assert!(matches!(
+            &parsed.blocks[1],
+            Output::Tool {
+                title,
+                status: crate::ToolStatus::Completed,
+                kind: crate::ToolKind::Other,
+                diffs,
+                ..
+            } if title == "编辑 a.txt" && diffs.is_empty()
+        ));
+    }
+
+    #[test]
     fn refuses_to_overwrite_divergent_or_incomplete_history() {
         let local = vec![prompt("a"), reply("yes")];
         assert!(reconcile_history(local.clone(), vec![]).is_err());
