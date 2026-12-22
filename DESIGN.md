@@ -262,6 +262,7 @@ roles:
     accent-bar-width: 3
     guide-line-width: 2
     diff-gutter-width: 18
+    tool-detail-max-height: 240
     swatch-dot: 18
     swatch-ring: 24
     menu-width: 244

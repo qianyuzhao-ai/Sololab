@@ -1,3 +1,4 @@
+import AppKit
 import SololabCore
 import SwiftUI
 
@@ -176,13 +177,15 @@ struct ThoughtRowView: View {
                             .frame(width: DS.Size.guideLineWidth)
                             .padding(.leading, DS.Space.md)
 
-                        Text(trimmed)
-                            .font(DS.Typography.control)
-                            .foregroundStyle(DS.Color.contentSecondary)
-                            .lineSpacing(DS.Typography.controlLineSpacing)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        BoundedScrollArea(maxHeight: DS.Size.toolDetailMaxHeight, allowsHorizontalScroll: false) {
+                            Text(trimmed)
+                                .font(DS.Typography.control)
+                                .foregroundStyle(DS.Color.contentSecondary)
+                                .lineSpacing(DS.Typography.controlLineSpacing)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     }
                     .padding(.bottom, DS.Space.xs)
                 }
@@ -308,31 +311,61 @@ struct ToolTimelineRowView: View {
             if item.diffs.isEmpty && item.terminalOutput == nil {
                 let raw = item.detail.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !raw.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: true) {
-                        Text(raw)
-                            .font(DS.Typography.code)
-                            .foregroundStyle(DS.Color.contentSecondary)
-                            .lineSpacing(DS.Typography.codeLineSpacing)
-                            .textSelection(.enabled)
-                            .padding(DS.Space.md)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.sm, style: .continuous))
+                    RawToolDetailPanel(text: raw)
                 } else if !item.locations.isEmpty {
-                    VStack(alignment: .leading, spacing: DS.Space.xxs) {
-                        ForEach(item.locations, id: \.self) { loc in
-                            Text(loc)
-                                .font(DS.Typography.code)
-                                .foregroundStyle(DS.Color.contentSecondary)
-                                .textSelection(.enabled)
+                    BoundedScrollArea(maxHeight: DS.Size.toolDetailMaxHeight, allowsHorizontalScroll: true) {
+                        VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                            ForEach(item.locations, id: \.self) { loc in
+                                Text(loc)
+                                    .font(DS.Typography.code)
+                                    .foregroundStyle(DS.Color.contentSecondary)
+                                    .textSelection(.enabled)
+                            }
                         }
+                        .padding(DS.Space.md)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(DS.Space.md)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                     .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.sm, style: .continuous))
                 }
             }
         }
+    }
+}
+
+private struct RawToolDetailPanel: View {
+    let text: String
+    @State private var hovered = false
+    @State private var copied = false
+
+    var body: some View {
+        BoundedScrollArea(maxHeight: DS.Size.toolDetailMaxHeight, allowsHorizontalScroll: true) {
+            Text(text)
+                .font(DS.Typography.code)
+                .foregroundStyle(DS.Color.contentSecondary)
+                .lineSpacing(DS.Typography.codeLineSpacing)
+                .textSelection(.enabled)
+                .padding(.leading, DS.Space.md)
+                .padding(.trailing, DS.Space.xxxl)
+                .padding(.vertical, DS.Space.md)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.sm, style: .continuous))
+        .overlay(alignment: .topTrailing) {
+            HStack(spacing: 0) {
+                IconButton(copied ? "checkmark" : "doc.on.doc", label: copied ? "已复制内容" : "复制内容") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                    copied = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(2))
+                        copied = false
+                    }
+                }
+            }
+            .padding(DS.Space.xs)
+            .opacity(hovered || copied ? 1 : 0)
+        }
+        .onHover { hovered = $0 }
     }
 }
 

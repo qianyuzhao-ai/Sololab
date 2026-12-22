@@ -108,7 +108,7 @@ struct PermissionCardView: View {
                 : detail
 
             VStack(alignment: .leading, spacing: DS.Space.xs) {
-                ScrollView(.horizontal, showsIndicators: true) {
+                BoundedScrollArea(maxHeight: DS.Size.toolDetailMaxHeight, allowsHorizontalScroll: true) {
                     Text(displayed)
                         .font(DS.Typography.code)
                         .foregroundStyle(DS.Color.contentPrimary)

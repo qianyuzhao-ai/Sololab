@@ -72,7 +72,7 @@ stateDiagram-v2
 
 - 折叠行高 `28pt`，圆角 `DS.Radius.sm (8pt)`。状态为 `pending` 或 `in_progress` 时显示微进度指示；`completed` 按 `ToolKind` 显示对应 SF Symbol（`read` 用 `doc.text`，`edit` 用 `pencil.line`，`execute` 用 `terminal`，`search` 用 `magnifyingglass`，`mcp` 用 `puzzlepiece.extension`，其余用 `wrench`）；`failed` 使用 `exclamationmark.circle.fill`（`DS.Color.statusDanger`）并将标题提亮为 `content-primary`。
 - 包含文件编辑差异时，行尾用等宽数字显示 `+新增`（`DS.Color.statusSuccess`）与 `−删除`（`DS.Color.statusDanger`）。存在详情、Diff 或终端输出时显示 `chevron.right` 并允许点击展开。
-- 展开面板采用单栏统一差异视图（Unified Diff）与纯文本终端面板，嵌在 `surface-sunken`（`DS.Radius.sm`）内：
+- 展开面板采用单栏统一差异视图（Unified Diff）与纯文本终端面板，嵌在 `surface-sunken`（`DS.Radius.sm`）内，所有展开详情（原始参数/文件读取、Diff、终端输出、思考正文与审批预览）统一设置高度上限 `DS.Size.toolDetailMaxHeight`（`240pt`）：短内容保持原始紧凑高度且不截获纵向滚轮，超出上限时自动启用面板内双向滚动。
   1. `DiffPreviewView` 逐文件渲染相对路径与单栏行级增删对比，保留空字符串 `""`（新建或清空）与缺失值 `nil`（无前序快照）的区别。新增行铺 `DS.Color.diffAddedBg`，删除行铺 `DS.Color.diffRemovedBg`，长行支持横向滚动与文本选择。
   2. `TerminalOutputView` 使用 `DS.Typography.code`（`12pt` 等宽，`4pt` 行距）渲染已在 Rust 层剥离 ANSI 控制序列的纯文本。只有 `terminalId` 而无输出缓冲时显示 `输出不可用`。超长输出默认折叠中间段，点击后展开全文。
   3. 无结构化 Diff 或终端输出时，才展示脱敏后的 `rawInput` / `rawOutput` 参数文本，避免重复平铺。
@@ -120,6 +120,7 @@ stateDiagram-v2
 | `roles.color` | `diff-added-bg` | `diff.addedLight` / `diff.addedDark` | 单栏 Diff 新增行底色 |
 | `roles.color` | `diff-removed-bg` | `diff.removedLight` / `diff.removedDark` | 单栏 Diff 删除行底色 |
 | `roles.size` | `guide-line-width` | `2` | 思考链与展开过程组的左侧垂直引导线宽度 |
+| `roles.size` | `tool-detail-max-height` | `240` | 展开工具参数、文件读取、Diff 与终端输出面板的最大高度上限 |
 
 ---
 

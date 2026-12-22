@@ -172,6 +172,7 @@ enum DS {
         static let accentBarWidth: CGFloat = 3
         static let guideLineWidth: CGFloat = 2
         static let diffGutterWidth: CGFloat = 18
+        static let toolDetailMaxHeight: CGFloat = 240
         static let swatchDot: CGFloat = 18
         static let swatchRing: CGFloat = 24
         static let menuWidth: CGFloat = 244
