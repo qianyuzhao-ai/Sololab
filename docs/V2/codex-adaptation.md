@@ -30,7 +30,7 @@
 ### 2.1 移除私有目录扫描与历史数据平滑过渡
 
 1. **清理扫描代码**：在 [`UsageHistory.swift`](../../app/Sources/Store/UsageHistory.swift) 的 `UsageScanner.scan` 中移除 `CODEX_HOME` / `~/.codex/sessions` 与 `~/.codex/archived_sessions` 的目录遍历及 `SessionReader` 中 `.codex` 日志解析分支。
-2. **保留既有统计快照、明确口径标注**：不删除用户本机 `UsageDatabase`（`workspace.sqlite.usage.sqlite`）中已落库的旧聚合样本，但不再执行任何非 ACP 日志导入。更新 [`UsageSettings.swift`](../../app/Sources/Features/Settings/UsageSettings.swift) 底部口径文案，明确标注「统计数据来自 Sololab 记录的 ACP 会话轮次（含升级前已归档的本机历史汇总），不读取各 CLI 私有会话目录」。
+2. **保留既有统计快照、明确口径标注**：不删除用户本机 `UsageDatabase`（`workspace.sqlite.usage.sqlite`）中已落库的旧聚合样本，但对 Codex 不再执行任何非 ACP 日志导入（仅保留反重力现有的本地归一化计数扫描，因 `agy acp` 暂无其他单轮 Token 获取途径）。更新 [`UsageSettings.swift`](../../app/Sources/Features/Settings/UsageSettings.swift) 底部口径文案，准确说明各 CLI 的统计来源边界。
 3. **防回归门禁**：在 [`UsageHistoryTests.swift`](../../app/Tests/SololabTests/UsageHistoryTests.swift) 中注入沙盒临时 `CODEX_HOME` 诱饵文件与路径访问钩子，断言执行 `store.refreshUsage()` 全程零访问 `CODEX_HOME`。
 
 ### 2.2 单轮 Token、费用与上下文水位的精确解耦

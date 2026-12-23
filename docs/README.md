@@ -23,16 +23,16 @@
 
 [V2 文档](./V2/) 在 V1 基础框架完成的基础上，聚焦于**逐项打磨工程与交互细节、彻底摆脱原型感**，首先完成对 Codex、Google Antigravity（反重力）和 Pi 三大主力 CLI 的深度适配与体验闭环：
 
-- **100% 纯 ACP 合规与零冷启动热驻留**　彻底剥离对 CLI 私有会话日志目录的扫描，统一至 ACP 原生用量与额度链路；活跃会话采用热连接驻留与空闲自动释放锁，结合无锁历史回放消除连续追问卡顿与终端锁冲突。
-- **全量配置、精细化审批与无损插话**　按各 CLI 协议能力完整透出模型家族、思考强度、速度档位、权限模式与斜杠命令参数提示；明确区分审批授权的作用域，并在支持 `_session/steering` 的连接上实现运行中无损插话。
-- **生态特性与原生阅读画布融合**　深度适配 Codex 的代码审查、子 Agent 与会话回退/分叉，反重力的多账号计费边界、`/grill-me` 问卷、GFM Alerts / Carousel 与工作区安全 `file://` 行号跳转，以及 Pi 的启动环境收纳、内嵌上下文与扩展生态边界。
+- **ACP 用量收敛与零冷启动热驻留**　Codex 与 Pi 收敛至纯 ACP 原生用量与额度链路（反重力因 ACP 未返回单轮 Token 明细，维持现有本地归一化计数扫描）；活跃会话采用热连接驻留与空闲自动释放锁，结合无锁历史回放消除连续追问卡顿与终端锁冲突。
+- **全量配置、精细化审批与无损插话**　按各 CLI 协议能力完整透出模型家族、思考强度、速度档位、权限模式与斜杠命令参数提示；明确区分审批授权的作用域与同工具多步进度，并在支持 `_session/steering` 的连接上实现运行中无损插话。
+- **生态特性与原生阅读画布融合**　深度适配 Codex 的代码审查、子 Agent 与会话回退/分叉，反重力的目录软链接对齐、`/grill-me` 问卷、GFM Alerts / Carousel 与工作区安全 `file://` 行号跳转，以及 Pi 的启动环境收纳、内嵌上下文与扩展生态边界。
 
 ### V2 文档索引
 
 | 文档 | 内容 |
 | --- | --- |
 | [Codex 深度适配计划书](./V2/codex-adaptation.md) | `_session/read` 无锁预览、热连接驻留、Speed 与 Permission Profiles、精细化审批、`_session/steering`、子 Agent 与 `rewind/fork` 规划 |
-| [Google Antigravity（反重力）深度适配计划书](./V2/antigravity-adaptation.md) | 多账号（个人 / Workspace / PAYG）`/usage` 与报错边界、目录软链接对齐、模型家族与权限降级、`/grill-me` 问卷及富 Markdown / `file://` 渲染规划 |
+| [Google Antigravity（反重力）深度适配计划书](./V2/antigravity-adaptation.md) | 目录软链接对齐、热连接驻留与权限无缝切换、Neon/Carbon/Orchestrator 模型分组、同工具分步审批、`/grill-me` 问卷及 GFM Alerts / Carousel / `file://` 渲染规划 |
 | [Pi 深度适配计划书](./V2/pi-adaptation.md) | 纯 ACP `/session` 低开销统计、启动提速与 Startup Info 收纳、`embeddedContext` 与 `_session/steering`、TypeScript 扩展生态兼容与漂移防护规划 |
 
 ---
