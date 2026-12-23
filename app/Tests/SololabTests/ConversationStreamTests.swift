@@ -373,6 +373,82 @@ import Testing
         let filtered = SkillCatalog.filter(skills: skills, query: "规")
         #expect(filtered.map(\.name) == ["plan"])
 
+        // 4b. Grouped command/skill separation & canonical deduplication across agents
+        let localSkills = [
+            SlashCommandItem(name: "design-md", description: "Synthesize DESIGN.md"),
+            SlashCommandItem(name: "stitch::code-to-design", description: "Convert code to Stitch"),
+            SlashCommandItem(name: "custom-local", description: "Project-only skill")
+        ]
+
+        let agySections = SkillCatalog.groupedSections(
+            agent: .agy,
+            chatCommands: [
+                SlashCommandItem(name: "goal", description: "Run until goal is done"),
+                SlashCommandItem(name: "compact", description: "Compact conversation"),
+                SlashCommandItem(name: "figma-use", description: "Use Figma MCP"),
+                SlashCommandItem(name: "design-md", description: "ACP copy")
+            ],
+            catalogCommands: [],
+            localSkills: localSkills
+        )
+        #expect(agySections.commands.map(\.name) == ["goal", "compact"])
+        #expect(agySections.skills.map(\.name) == ["figma-use", "design-md", "stitch::code-to-design", "custom-local"])
+
+        let codexSections = SkillCatalog.groupedSections(
+            agent: .codex,
+            chatCommands: [
+                SlashCommandItem(name: "status", description: "Display status"),
+                SlashCommandItem(name: "review", description: "Review changes"),
+                SlashCommandItem(name: "$design-md", description: "Codex skill"),
+                SlashCommandItem(name: "$emil-animate", description: "Web animation skill")
+            ],
+            catalogCommands: [],
+            localSkills: localSkills
+        )
+        #expect(codexSections.commands.map(\.name) == ["status", "review"])
+        #expect(codexSections.skills.map(\.name) == ["$design-md", "$emil-animate", "stitch::code-to-design", "custom-local"])
+
+        let piSections = SkillCatalog.groupedSections(
+            agent: .pi,
+            chatCommands: [
+                SlashCommandItem(name: "session", description: "Show session stats"),
+                SlashCommandItem(name: "skill:design-md", description: "Pi skill")
+            ],
+            catalogCommands: [],
+            localSkills: localSkills
+        )
+        #expect(piSections.commands.map(\.name) == ["session"])
+        #expect(piSections.skills.map(\.name) == ["skill:design-md", "stitch::code-to-design", "custom-local"])
+
+        let grokSections = SkillCatalog.groupedSections(
+            agent: .grok,
+            chatCommands: [
+                SlashCommandItem(name: "compact", description: "Compress history"),
+                SlashCommandItem(name: "deep-research", description: "Workflow: Research a query"),
+                SlashCommandItem(name: "learn", description: "Learn from Grok sessions"),
+                SlashCommandItem(name: "stitch-code-to-design", description: "Convert code to Stitch")
+            ],
+            catalogCommands: [],
+            localSkills: localSkills
+        )
+        #expect(grokSections.commands.map(\.name) == ["compact", "deep-research"])
+        #expect(grokSections.skills.map(\.name) == ["learn", "stitch-code-to-design", "design-md", "custom-local"])
+
+        let filteredCodex = SkillCatalog.filter(sections: codexSections, query: "emil")
+        #expect(filteredCodex.commands.isEmpty)
+        #expect(filteredCodex.skills.map(\.name) == ["$emil-animate"])
+
+        let frontMatter = """
+        ---
+        name: stitch::code-to-design
+        description: >-
+          Convert frontend code to a Stitch Design.
+        ---
+        """
+        let parsedMeta = SkillCatalog.parseSkillFrontMatter(frontMatter, fallbackName: "fallback")
+        #expect(parsedMeta.name == "stitch::code-to-design")
+        #expect(parsedMeta.description == "Convert frontend code to a Stitch Design.")
+
         // 5. Ephemeral CLI slash command classification per provider
         #expect(SkillCatalog.leadingSlashCommandName(in: "/status 他是可以查询的啊") == "status")
         #expect(SkillCatalog.leadingSlashCommandName(in: "/ ") == nil)

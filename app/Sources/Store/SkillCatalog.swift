@@ -8,8 +8,55 @@ enum SlashKeyAction: Sendable {
     case dismiss
 }
 
+enum SlashItemKind: String, Sendable, Equatable {
+    case command
+    case skill
+}
+
+struct SlashPickerItem: Identifiable, Equatable, Sendable {
+    let id: String
+    let item: SlashCommandItem
+    let kind: SlashItemKind
+    let nameLowercased: String
+    let descriptionLowercased: String
+
+    var name: String { item.name }
+    var description: String { item.description }
+
+    init(item: SlashCommandItem, kind: SlashItemKind) {
+        self.item = item
+        self.kind = kind
+        self.nameLowercased = item.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        self.descriptionLowercased = item.description.lowercased()
+        self.id = "\(kind.rawValue):\(self.nameLowercased)"
+    }
+}
+
+struct SlashPickerSections: Equatable, Sendable {
+    let commands: [SlashPickerItem]
+    let skills: [SlashPickerItem]
+    let allItems: [SlashPickerItem]
+
+    var isEmpty: Bool { allItems.isEmpty }
+    var totalCount: Int { allItems.count }
+
+    static let empty = SlashPickerSections(commands: [], skills: [])
+
+    init(commands: [SlashPickerItem], skills: [SlashPickerItem]) {
+        self.commands = commands
+        self.skills = skills
+        var combined: [SlashPickerItem] = []
+        combined.reserveCapacity(commands.count + skills.count)
+        combined.append(contentsOf: commands)
+        combined.append(contentsOf: skills)
+        self.allItems = combined
+    }
+}
+
 enum SkillCatalog {
     @MainActor private static var directoryCache: [String: [SlashCommandItem]] = [:]
+    @MainActor private static var loadingRoots: Set<String> = []
+    @MainActor private(set) static var localSkillsRevision: Int = 0
 
     private static let codexEphemeralCommands: Set<String> = [
         "status", "mcp", "skills", "plan", "compact", "rename", "logout"
@@ -23,6 +70,19 @@ enum SkillCatalog {
     private static let piEphemeralCommands: Set<String> = [
         "session", "compact", "autocompact", "export", "name",
         "steering", "follow-up", "changelog", "mcp"
+    ]
+
+    /// Built-in slash commands for providers whose ACP `availableCommands` mixes
+    /// commands and skills without an explicit prefix or metadata marker.
+    private static let agyBuiltinCommands: Set<String> = [
+        "goal", "compact", "schedule", "browser", "plan", "grill-me",
+        "teamwork", "learn", "boost", "swarm", "usage",
+        "help", "clear", "status", "skills", "mcp", "model", "rename", "logout"
+    ]
+    private static let grokBuiltinCommands: Set<String> = [
+        "compact", "always-approve", "memory", "flush", "dream",
+        "context", "session-info", "feedback", "deep-research", "workflow",
+        "help", "clear", "status", "model", "plan"
     ]
 
     /// Extracts the active `/query` token when the draft begins with `/` and has no whitespace yet.
@@ -63,45 +123,177 @@ enum SkillCatalog {
         }
     }
 
-    @MainActor static func mergedSkills(
+    /// Preloads local `SKILL.md` directories off the main actor so typing `/` never blocks UI rendering.
+    @MainActor @discardableResult
+    static func preloadLocalSkills(projectPath: String?) async -> Int {
+        let roots = localSkillRoots(projectPath: projectPath)
+        let uncached = roots.filter { directoryCache[$0] == nil && !loadingRoots.contains($0) }
+        guard !uncached.isEmpty else { return localSkillsRevision }
+        for root in uncached {
+            loadingRoots.insert(root)
+        }
+        let scanned = await Task.detached(priority: .utility) {
+            var batch: [(String, [SlashCommandItem])] = []
+            batch.reserveCapacity(uncached.count)
+            for root in uncached {
+                batch.append((root, Self.scanSkillDirectory(atPath: root)))
+            }
+            return batch
+        }.value
+        var addedAny = false
+        for (root, items) in scanned {
+            loadingRoots.remove(root)
+            directoryCache[root] = items
+            if !items.isEmpty { addedAny = true }
+        }
+        if addedAny {
+            localSkillsRevision &+= 1
+        }
+        return localSkillsRevision
+    }
+
+    /// Merges ACP commands and cached local skills into separated Commands and Skills sections.
+    /// Reads only from already-cached local directories to avoid main-thread disk I/O during typing.
+    @MainActor static func groupedSections(
+        agent: Agent,
         chatCommands: [SlashCommandItem],
         catalogCommands: [SlashCommandItem],
         projectPath: String?
-    ) -> [SlashCommandItem] {
-        var seen = Set<String>()
-        var result: [SlashCommandItem] = []
+    ) -> SlashPickerSections {
+        let localSkills = cachedLocalSkillFiles(projectPath: projectPath)
+        return groupedSections(
+            agent: agent,
+            chatCommands: chatCommands,
+            catalogCommands: catalogCommands,
+            localSkills: localSkills
+        )
+    }
 
-        func appendUnique(_ list: [SlashCommandItem]) {
+    /// Pure grouping helper separating built-in CLI commands from skills with canonical deduplication.
+    static func groupedSections(
+        agent: Agent,
+        chatCommands: [SlashCommandItem],
+        catalogCommands: [SlashCommandItem],
+        localSkills: [SlashCommandItem]
+    ) -> SlashPickerSections {
+        var seenExact = Set<String>()
+        var seenCanonicalSkills = Set<String>()
+        var commands: [SlashPickerItem] = []
+        var skills: [SlashPickerItem] = []
+
+        func appendACP(_ list: [SlashCommandItem]) {
             for item in list {
                 let key = item.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                guard !key.isEmpty, seen.insert(key).inserted else { continue }
-                result.append(item)
+                guard !key.isEmpty, seenExact.insert(key).inserted else { continue }
+                let kind = classifyACPItem(item, lowercasedName: key, for: agent)
+                let entry = SlashPickerItem(item: item, kind: kind)
+                switch kind {
+                case .command:
+                    commands.append(entry)
+                case .skill:
+                    seenCanonicalSkills.insert(canonicalSkillKey(key))
+                    skills.append(entry)
+                }
             }
         }
 
-        appendUnique(chatCommands)
-        appendUnique(catalogCommands)
-        appendUnique(discoverLocalSkillFiles(projectPath: projectPath))
-        return result
+        appendACP(chatCommands)
+        appendACP(catalogCommands)
+
+        for item in localSkills {
+            let key = item.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let canonical = canonicalSkillKey(key)
+            guard !key.isEmpty,
+                  !seenExact.contains(key),
+                  seenCanonicalSkills.insert(canonical).inserted else { continue }
+            seenExact.insert(key)
+            skills.append(SlashPickerItem(item: item, kind: .skill))
+        }
+
+        return SlashPickerSections(commands: commands, skills: skills)
     }
 
-    @MainActor static func filter(
+    static func filter(
+        sections: SlashPickerSections,
+        query: String
+    ) -> SlashPickerSections {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return sections }
+        return SlashPickerSections(
+            commands: filterItems(sections.commands, lowercasedQuery: trimmed),
+            skills: filterItems(sections.skills, lowercasedQuery: trimmed)
+        )
+    }
+
+    static func filter(
         skills: [SlashCommandItem],
         query: String
     ) -> [SlashCommandItem] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !trimmed.isEmpty else { return skills }
-        let prefixMatches = skills.filter {
-            $0.name.localizedCaseInsensitiveContains(trimmed)
-        }
-        let descMatches = skills.filter {
-            !$0.name.localizedCaseInsensitiveContains(trimmed)
-                && $0.description.localizedCaseInsensitiveContains(trimmed)
-        }
-        return prefixMatches + descMatches
+        let wrapped = skills.map { SlashPickerItem(item: $0, kind: .skill) }
+        return filterItems(wrapped, lowercasedQuery: trimmed).map(\.item)
     }
 
-    @MainActor private static func discoverLocalSkillFiles(projectPath: String?) -> [SlashCommandItem] {
+    private static func filterItems(
+        _ items: [SlashPickerItem],
+        lowercasedQuery: String
+    ) -> [SlashPickerItem] {
+        var prefixMatches: [SlashPickerItem] = []
+        var nameMatches: [SlashPickerItem] = []
+        var descMatches: [SlashPickerItem] = []
+        for entry in items {
+            let searchableName = canonicalSkillKey(entry.nameLowercased)
+            if entry.nameLowercased.hasPrefix(lowercasedQuery)
+                || searchableName.hasPrefix(lowercasedQuery) {
+                prefixMatches.append(entry)
+            } else if entry.nameLowercased.contains(lowercasedQuery) {
+                nameMatches.append(entry)
+            } else if entry.descriptionLowercased.contains(lowercasedQuery) {
+                descMatches.append(entry)
+            }
+        }
+        var result: [SlashPickerItem] = []
+        result.reserveCapacity(prefixMatches.count + nameMatches.count + descMatches.count)
+        result.append(contentsOf: prefixMatches)
+        result.append(contentsOf: nameMatches)
+        result.append(contentsOf: descMatches)
+        return result
+    }
+
+    private static func classifyACPItem(
+        _ item: SlashCommandItem,
+        lowercasedName: String,
+        for agent: Agent
+    ) -> SlashItemKind {
+        if lowercasedName.hasPrefix("$") || lowercasedName.hasPrefix("skill:") {
+            return .skill
+        }
+        switch agent {
+        case .codex, .pi:
+            return .command
+        case .agy:
+            return agyBuiltinCommands.contains(lowercasedName) ? .command : .skill
+        case .grok:
+            if grokBuiltinCommands.contains(lowercasedName)
+                || item.description.hasPrefix("Workflow:") {
+                return .command
+            }
+            return .skill
+        }
+    }
+
+    private static func canonicalSkillKey(_ lowercasedName: String) -> String {
+        var key = lowercasedName
+        if key.hasPrefix("$") {
+            key.removeFirst()
+        } else if key.hasPrefix("skill:") {
+            key.removeFirst("skill:".count)
+        }
+        return key.replacingOccurrences(of: "::", with: "-")
+    }
+
+    private static func localSkillRoots(projectPath: String?) -> [String] {
         var roots: [String] = []
         if let projectPath, !projectPath.isEmpty {
             let expanded = (projectPath as NSString).expandingTildeInPath
@@ -110,16 +302,15 @@ enum SkillCatalog {
         }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         roots.append((home as NSString).appendingPathComponent(".agents/skills"))
+        return roots
+    }
 
+    @MainActor private static func cachedLocalSkillFiles(projectPath: String?) -> [SlashCommandItem] {
         var collected: [SlashCommandItem] = []
-        for root in roots {
+        for root in localSkillRoots(projectPath: projectPath) {
             if let cached = directoryCache[root] {
                 collected.append(contentsOf: cached)
-                continue
             }
-            let scanned = scanSkillDirectory(atPath: root)
-            directoryCache[root] = scanned
-            collected.append(contentsOf: scanned)
         }
         return collected
     }
@@ -146,22 +337,40 @@ enum SkillCatalog {
         return items
     }
 
-    private static func parseSkillFrontMatter(_ text: String, fallbackName: String) -> (name: String, description: String) {
+    static func parseSkillFrontMatter(_ text: String, fallbackName: String) -> (name: String, description: String) {
         let lines = text.components(separatedBy: .newlines)
         guard lines.first?.trimmingCharacters(in: .whitespaces) == "---" else {
             return (fallbackName, "")
         }
         var name = fallbackName
         var description = ""
+        var readingBlockDescription = false
         for line in lines.dropFirst() {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed == "---" { break }
+            if readingBlockDescription {
+                let isIndented = line.first == " " || line.first == "\t"
+                if isIndented {
+                    if !trimmed.isEmpty {
+                        description = trimmed
+                        readingBlockDescription = false
+                    }
+                    continue
+                } else {
+                    readingBlockDescription = false
+                }
+            }
             if trimmed.hasPrefix("name:") {
                 let val = unquoteYAML(String(trimmed.dropFirst("name:".count)))
                 if !val.isEmpty { name = val }
             } else if trimmed.hasPrefix("description:") {
-                let val = unquoteYAML(String(trimmed.dropFirst("description:".count)))
-                if !val.isEmpty { description = val }
+                let rawVal = String(trimmed.dropFirst("description:".count)).trimmingCharacters(in: .whitespaces)
+                if rawVal == ">" || rawVal == ">-" || rawVal == "|" || rawVal == "|-" {
+                    readingBlockDescription = true
+                } else {
+                    let val = unquoteYAML(rawVal)
+                    if !val.isEmpty { description = val }
+                }
             }
         }
         return (name, description)

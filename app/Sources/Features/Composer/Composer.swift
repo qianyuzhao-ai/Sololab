@@ -18,8 +18,9 @@ struct Composer: View {
     @State private var isDropTargeted = false
     @State private var editorTargeted = false
     @State private var skippedFiles: [String] = []
-    @State private var selectedSkillIndex = 0
+    @State private var slashPicker = SlashPickerState()
     @State private var dismissedSlashDraft: String?
+    @State private var localSkillsRevision = SkillCatalog.localSkillsRevision
 
     private var busy: Bool { chat.running || chat.waiting }
     private var hasInput: Bool { chat.hasDraftInput }
@@ -52,29 +53,37 @@ struct Composer: View {
         busy ? .destructive : .primary
     }
 
+    private var effectiveProjectPath: String? {
+        projectPath ?? chat.native?.cwd
+    }
+
     private var activeSlashQuery: String? {
         guard !chat.isComposerLocked, dismissedSlashDraft != chat.draft else { return nil }
         return SkillCatalog.activeSlashQuery(in: chat.draft)
     }
 
-    private var matchingSkills: [SlashCommandItem] {
-        guard let query = activeSlashQuery else { return [] }
-        let all = SkillCatalog.mergedSkills(
+    private var slashRefreshTrigger: SlashRefreshTrigger {
+        guard let query = activeSlashQuery else {
+            return SlashRefreshTrigger(
+                query: nil,
+                agent: chat.agent,
+                chatCommands: [],
+                catalogCommands: [],
+                projectPath: nil,
+                localRevision: 0
+            )
+        }
+        return SlashRefreshTrigger(
+            query: query,
+            agent: chat.agent,
             chatCommands: chat.availableCommands,
             catalogCommands: catalog?.availableCommands ?? [],
-            projectPath: projectPath ?? chat.native?.cwd
+            projectPath: effectiveProjectPath,
+            localRevision: localSkillsRevision
         )
-        return SkillCatalog.filter(skills: all, query: query)
-    }
-
-    private var isSkillPanelVisible: Bool {
-        activeSlashQuery != nil && !matchingSkills.isEmpty
     }
 
     var body: some View {
-        let skills = matchingSkills
-        let clampedSelection = skills.isEmpty ? 0 : min(max(0, selectedSkillIndex), skills.count - 1)
-
         VStack(alignment: .leading, spacing: DS.Space.md) {
             if chat.agent == .pi && chat.blocks.isEmpty && chat.syncError == nil {
                 Text("Pi 的工具审批由扩展控制。未配置审批扩展时，工具可能直接执行。")
@@ -92,11 +101,9 @@ struct Composer: View {
                 .transition(.opacity)
             }
 
-            if isSkillPanelVisible {
+            if slashPicker.isVisible {
                 SlashSkillPickerPanel(
-                    skills: skills,
-                    selectedIndex: clampedSelection,
-                    onHoverIndex: { idx in selectedSkillIndex = idx },
+                    picker: slashPicker,
                     onSelect: { skill in applySkill(skill) }
                 )
                 .transition(.opacity)
@@ -147,7 +154,7 @@ struct Composer: View {
                 .id(chat.id)
             }
 
-            editor(skills: skills, selection: clampedSelection)
+            editor()
 
             HStack(spacing: DS.Space.xs) {
                 IconButton("paperclip", label: "添加图片、视频或文件") {
@@ -249,11 +256,26 @@ struct Composer: View {
                     .allowsHitTesting(false)
             }
         }
+        .task(id: effectiveProjectPath) {
+            let revision = await SkillCatalog.preloadLocalSkills(projectPath: effectiveProjectPath)
+            if localSkillsRevision != revision {
+                localSkillsRevision = revision
+            }
+        }
         .onChange(of: chat.draft) { _, newValue in
-            selectedSkillIndex = 0
             if dismissedSlashDraft != nil && dismissedSlashDraft != newValue {
                 dismissedSlashDraft = nil
             }
+        }
+        .onChange(of: slashRefreshTrigger, initial: true) { _, trigger in
+            slashPicker.sync(
+                query: trigger.query,
+                agent: trigger.agent,
+                chatCommands: trigger.chatCommands,
+                catalogCommands: trigger.catalogCommands,
+                projectPath: trigger.projectPath,
+                localRevision: trigger.localRevision
+            )
         }
         .contentShape(Rectangle())
         .dropDestination(for: DroppedFile.self, isEnabled: canAttach) { items, _ in
@@ -272,7 +294,7 @@ struct Composer: View {
         }
     }
 
-    private func editor(skills: [SlashCommandItem], selection: Int) -> some View {
+    private func editor() -> some View {
         ZStack(alignment: .topLeading) {
             if chat.draft.isEmpty {
                 Text(placeholder)
@@ -295,7 +317,7 @@ struct Composer: View {
                     }
                 },
                 onSlashKeyCommand: { action in
-                    handleSlashKey(action, skills: skills, currentIndex: selection)
+                    handleSlashKey(action)
                 },
                 onInterject: {
                     ComposerInsertionCenter.shared.notifyUserSent()
@@ -319,31 +341,27 @@ struct Composer: View {
         skippedFiles = chat.attachFiles(urls)
     }
 
-    private func handleSlashKey(
-        _ action: SlashKeyAction,
-        skills: [SlashCommandItem],
-        currentIndex: Int
-    ) -> Bool {
-        guard isSkillPanelVisible, !skills.isEmpty else { return false }
+    private func handleSlashKey(_ action: SlashKeyAction) -> Bool {
+        guard slashPicker.isVisible else { return false }
         switch action {
         case .moveUp:
-            selectedSkillIndex = currentIndex > 0 ? currentIndex - 1 : skills.count - 1
-            return true
+            return slashPicker.moveUp()
         case .moveDown:
-            selectedSkillIndex = (currentIndex + 1) % skills.count
-            return true
+            return slashPicker.moveDown()
         case .confirm:
-            applySkill(skills[currentIndex])
+            guard let selected = slashPicker.selectedItem() else { return false }
+            applySkill(selected.item)
             return true
         case .dismiss:
             dismissedSlashDraft = chat.draft
+            slashPicker.clear()
             return true
         }
     }
 
     private func applySkill(_ skill: SlashCommandItem) {
         dismissedSlashDraft = nil
-        selectedSkillIndex = 0
+        slashPicker.clear()
         chat.draft = "/\(skill.name) "
     }
 }
@@ -514,22 +532,158 @@ private struct EphemeralCommandOutputPanel: View {
     }
 }
 
-// MARK: - Slash `/` Triggered Skill Selection Panel
+// MARK: - Slash `/` Triggered Command & Skill Selection Panel
+
+private struct SlashRefreshTrigger: Equatable {
+    let query: String?
+    let agent: Agent
+    let chatCommands: [SlashCommandItem]
+    let catalogCommands: [SlashCommandItem]
+    let projectPath: String?
+    let localRevision: Int
+}
+
+@MainActor @Observable
+private final class SlashPickerState {
+    private struct SourceKey: Equatable {
+        let agent: Agent
+        let chatCommands: [SlashCommandItem]
+        let catalogCommands: [SlashCommandItem]
+        let projectPath: String?
+        let localRevision: Int
+    }
+
+    private(set) var sections: SlashPickerSections = .empty
+    private(set) var selectedIndex: Int = 0
+    private(set) var keyboardScrollTick: Int = 0
+
+    @ObservationIgnored private var lastKeyboardNavigationAt: ContinuousClock.Instant?
+    @ObservationIgnored private var cachedSourceKey: SourceKey?
+    @ObservationIgnored private var mergedAll: SlashPickerSections = .empty
+
+    var isVisible: Bool { !sections.isEmpty }
+
+    func sync(
+        query: String?,
+        agent: Agent,
+        chatCommands: [SlashCommandItem],
+        catalogCommands: [SlashCommandItem],
+        projectPath: String?,
+        localRevision: Int
+    ) {
+        guard let query else {
+            clear()
+            return
+        }
+        let sourceKey = SourceKey(
+            agent: agent,
+            chatCommands: chatCommands,
+            catalogCommands: catalogCommands,
+            projectPath: projectPath,
+            localRevision: localRevision
+        )
+        if cachedSourceKey != sourceKey {
+            cachedSourceKey = sourceKey
+            mergedAll = SkillCatalog.groupedSections(
+                agent: agent,
+                chatCommands: chatCommands,
+                catalogCommands: catalogCommands,
+                projectPath: projectPath
+            )
+        }
+        let filtered = SkillCatalog.filter(sections: mergedAll, query: query)
+        if filtered != sections {
+            sections = filtered
+            selectedIndex = 0
+            if !filtered.isEmpty {
+                keyboardScrollTick &+= 1
+            }
+        } else if selectedIndex >= filtered.totalCount {
+            selectedIndex = max(0, filtered.totalCount - 1)
+        }
+    }
+
+    func clear() {
+        if !sections.isEmpty {
+            sections = .empty
+        }
+        if selectedIndex != 0 {
+            selectedIndex = 0
+        }
+    }
+
+    func moveUp() -> Bool {
+        guard !sections.isEmpty else { return false }
+        selectedIndex = selectedIndex > 0 ? selectedIndex - 1 : sections.totalCount - 1
+        lastKeyboardNavigationAt = .now
+        keyboardScrollTick &+= 1
+        return true
+    }
+
+    func moveDown() -> Bool {
+        guard !sections.isEmpty else { return false }
+        selectedIndex = (selectedIndex + 1) % sections.totalCount
+        lastKeyboardNavigationAt = .now
+        keyboardScrollTick &+= 1
+        return true
+    }
+
+    func selectByHover(_ index: Int) {
+        guard index >= 0 && index < sections.totalCount else { return }
+        if let last = lastKeyboardNavigationAt, ContinuousClock.now - last < .milliseconds(150) {
+            return
+        }
+        if selectedIndex != index {
+            selectedIndex = index
+        }
+    }
+
+    func selectedItem() -> SlashPickerItem? {
+        guard sections.allItems.indices.contains(selectedIndex) else { return nil }
+        return sections.allItems[selectedIndex]
+    }
+}
 
 private struct SlashSkillPickerPanel: View {
-    let skills: [SlashCommandItem]
-    let selectedIndex: Int
-    let onHoverIndex: (Int) -> Void
+    private static let topAnchorID = "slash-picker-top"
+
+    let picker: SlashPickerState
     let onSelect: (SlashCommandItem) -> Void
 
+    private var listViewportHeight: CGFloat {
+        let sections = picker.sections
+        let commandCount = sections.commands.count
+        let skillCount = sections.skills.count
+        let hasCommands = commandCount > 0
+        let hasSkills = skillCount > 0
+        let sectionCount = (hasCommands ? 1 : 0) + (hasSkills ? 1 : 0)
+        let hasDivider = hasCommands && hasSkills
+        let childCount = commandCount + skillCount + sectionCount + (hasDivider ? 1 : 0)
+        let rowHeight = DS.Size.controlSm
+        let headerHeight = DS.Space.xxl
+        let dividerHeight = DS.Space.md + 0.5
+        let verticalPadding = DS.Space.xs * 2
+        let spacingTotal = CGFloat(max(0, childCount - 1)) * DS.Space.xxs
+        let contentHeight = verticalPadding
+            + CGFloat(commandCount + skillCount) * rowHeight
+            + CGFloat(sectionCount) * headerHeight
+            + (hasDivider ? dividerHeight : 0)
+            + spacingTotal
+        return min(DS.Size.toolDetailMaxHeight, contentHeight)
+    }
+
     var body: some View {
+        let sections = picker.sections
+        let selectedIndex = picker.selectedIndex
+        let commandCount = sections.commands.count
+
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: DS.Space.sm) {
-                Text("技能与命令")
+                Text("命令与技能")
                     .font(DS.Typography.captionMedium)
                     .foregroundStyle(DS.Color.contentSecondary)
 
-                Text("\(skills.count)")
+                Text("\(sections.totalCount)")
                     .font(DS.Typography.caption)
                     .monospacedDigit()
                     .foregroundStyle(DS.Color.contentTertiary)
@@ -549,49 +703,70 @@ private struct SlashSkillPickerPanel: View {
                 .opacity(0.5)
 
             ScrollViewReader { proxy in
-                BoundedScrollArea(maxHeight: DS.Size.toolDetailMaxHeight, allowsHorizontalScroll: false) {
-                    VStack(alignment: .leading, spacing: DS.Space.xxs) {
-                        ForEach(Array(skills.enumerated()), id: \.offset) { index, skill in
-                            let isSelected = index == selectedIndex
-                            Button {
-                                onSelect(skill)
-                            } label: {
-                                HStack(alignment: .firstTextBaseline, spacing: DS.Space.md) {
-                                    Text("/\(skill.name)")
-                                        .font(DS.Typography.code)
-                                        .foregroundStyle(DS.Color.contentPrimary)
-                                        .lineLimit(1)
+                ScrollView(.vertical, showsIndicators: true) {
+                    LazyVStack(alignment: .leading, spacing: DS.Space.xxs) {
+                        if !sections.commands.isEmpty {
+                            SlashSectionHeader(
+                                title: "命令",
+                                count: sections.commands.count,
+                                icon: "terminal"
+                            )
+                            .id(Self.topAnchorID)
 
-                                    if !skill.description.isEmpty {
-                                        Text(skill.description)
-                                            .font(DS.Typography.caption)
-                                            .foregroundStyle(DS.Color.contentSecondary)
-                                            .lineLimit(1)
-                                            .truncationMode(.tail)
-                                    }
-
-                                    Spacer(minLength: 0)
-                                }
-                                .padding(.horizontal, DS.Space.md)
-                                .padding(.vertical, DS.Space.sm)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(
-                                    isSelected ? DS.Color.surfaceSelected : Color.clear,
-                                    in: .rect(cornerRadius: DS.Radius.sm, style: .continuous)
+                            ForEach(Array(sections.commands.enumerated()), id: \.element.id) { index, entry in
+                                SlashPickerRow(
+                                    index: index,
+                                    entry: entry,
+                                    isSelected: index == selectedIndex,
+                                    onHover: { picker.selectByHover($0) },
+                                    onSelect: onSelect
                                 )
-                                .contentShape(Rectangle())
+                                .equatable()
+                                .id(entry.id)
                             }
-                            .buttonStyle(.plain)
-                            .id(index)
-                            .onHover { hovering in
-                                if hovering { onHoverIndex(index) }
+                        }
+
+                        if !sections.commands.isEmpty && !sections.skills.isEmpty {
+                            Rectangle()
+                                .fill(DS.Color.borderSubtle)
+                                .frame(height: 0.5)
+                                .padding(.horizontal, DS.Space.md)
+                                .padding(.vertical, DS.Space.xs)
+                        }
+
+                        if !sections.skills.isEmpty {
+                            SlashSectionHeader(
+                                title: "技能",
+                                count: sections.skills.count,
+                                icon: "sparkles"
+                            )
+                            .id(sections.commands.isEmpty ? Self.topAnchorID : "slash-section-skills")
+
+                            ForEach(Array(sections.skills.enumerated()), id: \.element.id) { index, entry in
+                                let globalIndex = commandCount + index
+                                SlashPickerRow(
+                                    index: globalIndex,
+                                    entry: entry,
+                                    isSelected: globalIndex == selectedIndex,
+                                    onHover: { picker.selectByHover($0) },
+                                    onSelect: onSelect
+                                )
+                                .equatable()
+                                .id(entry.id)
                             }
                         }
                     }
                     .padding(DS.Space.xs)
                 }
-                .onChange(of: selectedIndex) { _, newIdx in
-                    proxy.scrollTo(newIdx, anchor: .center)
+                .frame(height: listViewportHeight)
+                .onChange(of: picker.keyboardScrollTick) { _, _ in
+                    let items = picker.sections.allItems
+                    guard items.indices.contains(picker.selectedIndex) else { return }
+                    if picker.selectedIndex == 0 {
+                        proxy.scrollTo(Self.topAnchorID, anchor: .top)
+                    } else {
+                        proxy.scrollTo(items[picker.selectedIndex].id)
+                    }
                 }
             }
         }
@@ -600,5 +775,86 @@ private struct SlashSkillPickerPanel: View {
             RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
                 .strokeBorder(DS.Color.borderSubtle, lineWidth: 0.5)
         )
+    }
+}
+
+private struct SlashSectionHeader: View {
+    let title: String
+    let count: Int
+    let icon: String
+
+    var body: some View {
+        HStack(spacing: DS.Space.xs) {
+            Image(systemName: icon)
+                .font(DS.Typography.caption)
+                .foregroundStyle(DS.Color.contentTertiary)
+                .accessibilityHidden(true)
+
+            Text(title)
+                .font(DS.Typography.captionMedium)
+                .foregroundStyle(DS.Color.contentSecondary)
+
+            Text("\(count)")
+                .font(DS.Typography.caption)
+                .monospacedDigit()
+                .foregroundStyle(DS.Color.contentTertiary)
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, DS.Space.md)
+        .frame(height: DS.Space.xxl)
+    }
+}
+
+private struct SlashPickerRow: View, Equatable {
+    let index: Int
+    let entry: SlashPickerItem
+    let isSelected: Bool
+    let onHover: (Int) -> Void
+    let onSelect: (SlashCommandItem) -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.index == rhs.index && lhs.entry == rhs.entry && lhs.isSelected == rhs.isSelected
+    }
+
+    var body: some View {
+        Button {
+            onSelect(entry.item)
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: DS.Space.md) {
+                Text("/\(entry.name)")
+                    .font(DS.Typography.code)
+                    .foregroundStyle(DS.Color.contentPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(1)
+
+                if !entry.description.isEmpty {
+                    Text(entry.description)
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(DS.Color.contentSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, DS.Space.md)
+            .frame(
+                maxWidth: .infinity,
+                minHeight: DS.Size.controlSm,
+                maxHeight: DS.Size.controlSm,
+                alignment: .leading
+            )
+            .background(
+                isSelected ? DS.Color.surfaceSelected : Color.clear,
+                in: .rect(cornerRadius: DS.Radius.sm, style: .continuous)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering { onHover(index) }
+        }
     }
 }
