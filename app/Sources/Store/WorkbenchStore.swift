@@ -21,6 +21,7 @@ import SololabCore
     var usageDatabase: UsageDatabase?
     var savedUsage: [String: [UsageSample]] = [:]
     var usageHistory = UsageHistory()
+    var usageRevision = 0
     var scanningUsage = false
     var usageSaved = false
     var query = ""

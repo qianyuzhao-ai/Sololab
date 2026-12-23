@@ -82,18 +82,34 @@ import SololabCore
         await clients[chat.agent]?.sync(chat, checkAccess: checkAccess)
     }
 
-    func start(autoSync: Bool) async {
+    func start(
+        autoSync: Bool,
+        onCatalogReady: (@MainActor (Agent) async -> Void)? = nil,
+        onAgentUnavailable: (@MainActor (Agent, String) -> Void)? = nil,
+        beforeFinish: (@MainActor () async -> Void)? = nil
+    ) async {
         guard let store, store.launchStatus != nil, !starting else { return }
         starting = true
-        store.launch = LaunchProgress(agents: Set(clients.keys), autoSync: autoSync)
+        store.launch = LaunchProgress(
+            agents: Set(clients.keys),
+            autoSync: autoSync,
+            prefetchQuota: onCatalogReady != nil
+        )
         defer {
             starting = false
             store.launch = nil
         }
         let tasks = clients.values.map { client in
-            Task { await client.start(autoSync: autoSync) }
+            Task {
+                await client.start(
+                    autoSync: autoSync,
+                    onCatalogReady: onCatalogReady,
+                    onAgentUnavailable: onAgentUnavailable
+                )
+            }
         }
         for task in tasks { await task.value }
+        await beforeFinish?()
     }
 
     func synchronizeRecent() async {
@@ -698,7 +714,11 @@ import SololabCore
         return reason.isEmpty ? "无法读取会话记录，请检查连接后重试。" : reason
     }
 
-    func start(autoSync: Bool) async {
+    func start(
+        autoSync: Bool,
+        onCatalogReady: (@MainActor (Agent) async -> Void)? = nil,
+        onAgentUnavailable: (@MainActor (Agent, String) -> Void)? = nil
+    ) async {
         guard let store, !closed else { return }
         defer { store.launch?.finishAll(for: agent) }
         do {
@@ -708,6 +728,7 @@ import SololabCore
             guard !closed else { return }
             let reason = Self.historyFailureReason(error)
             store.historyErrors[agent] = reason
+            onAgentUnavailable?(agent, reason)
             let chat = store.current
             if autoSync, chat.agent == agent, chat.native != nil, !chat.running, !chat.syncing {
                 chat.syncError = reason
@@ -715,16 +736,24 @@ import SololabCore
             return
         }
         store.launch?.finish(.connecting, for: agent)
-        // Listing and probing share the warm ACP link. History replay uses
-        // independent links, so it can overlap discovery after listing.
+        // Listing, catalog probing and quota share the warm ACP link. History
+        // replay uses independent links, so it overlaps catalog + quota.
         let entries = autoSync ? await refreshSidebar() : []
         guard !closed else { return }
-        async let discovery: Void = discoverModels()
+        async let discoveryAndQuota: Void = discoverModelsAndQuota(onCatalogReady: onCatalogReady)
         if autoSync {
             await replayRecent(entries, in: store)
         }
         store.launch?.finish(.history, for: agent)
-        await discovery
+        await discoveryAndQuota
+    }
+
+    private func discoverModelsAndQuota(onCatalogReady: (@MainActor (Agent) async -> Void)?) async {
+        defer { store?.launch?.finish(.quota, for: agent) }
+        await discoverModels()
+        if let onCatalogReady, !closed {
+            await onCatalogReady(agent)
+        }
     }
 
     private func discoverModels() async {

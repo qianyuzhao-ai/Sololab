@@ -2,8 +2,10 @@ import AppKit
 import SwiftUI
 
 @MainActor final class QuotaController: NSObject {
+    static let launchQuotaTimeout: Duration = .seconds(8)
+
     private let store: WorkbenchStore
-    private let model: QuotaModel
+    let model: QuotaModel
     private let notchCoordinator: NotchCoordinator
     private var status: NSStatusItem?
     private var monitors: [Any] = []
@@ -22,6 +24,27 @@ import SwiftUI
         notchCoordinator.dismissQuotaIfVisible = { [weak self] in
             self?.dismiss()
         }
+    }
+
+    func prefetchQuota(for agent: Agent, timeout: Duration = launchQuotaTimeout) async {
+        let task = model.startRefresh(for: agent)
+        await QuotaModel.wait(task, upTo: timeout)
+    }
+
+    func recordUnavailable(_ reason: String, for agent: Agent) {
+        model.recordUnavailable(reason, for: agent)
+    }
+
+    func prefetchUsage() async {
+        await model.prefetchUsage(in: store)
+    }
+
+    func finishLaunchPrefetch() {
+        model.markLaunchSynced(snapshots: store.snapshotSamples)
+    }
+
+    func markDirty() {
+        model.markDirty()
     }
 
     func start(openSettings: @escaping () -> Void) {

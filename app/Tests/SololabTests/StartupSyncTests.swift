@@ -18,6 +18,18 @@ import Testing
         offline.finish(.connecting, for: .agy)
         offline.finish(.models, for: .agy)
         #expect(offline.stage == .models)
+
+        var withQuota = LaunchProgress(agents: [.agy, .codex], autoSync: false, prefetchQuota: true)
+        withQuota.finish(.connecting, for: .agy)
+        withQuota.finish(.connecting, for: .codex)
+        #expect(withQuota.stage == .models)
+        withQuota.finish(.models, for: .agy)
+        withQuota.finish(.models, for: .codex)
+        #expect(withQuota.stage == .quota)
+        withQuota.finish(.quota, for: .agy)
+        #expect(withQuota.stage == .quota)
+        withQuota.finish(.quota, for: .codex)
+        #expect(withQuota.stage == .quota)
     }
 
     @Test(arguments: Agent.allCases)

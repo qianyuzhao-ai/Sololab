@@ -38,8 +38,16 @@ import SwiftUI
             store: workspace,
             settings: appSettings
         )
-        engineClient.onReplyCompleted = { [weak notificationCoordinator] chat, succeeded in
+        let keychain = KeychainSecretStore()
+        let sharedNotchCoordinator = NotchCoordinator()
+        let quotaController = QuotaController(
+            store: workspace,
+            engine: engineClient,
+            notchCoordinator: sharedNotchCoordinator
+        )
+        engineClient.onReplyCompleted = { [weak notificationCoordinator, weak quotaController] chat, succeeded in
             notificationCoordinator?.handleReplyCompleted(for: chat, succeeded: succeeded)
+            quotaController?.markDirty()
         }
         engineClient.onActionRequired = { [weak notificationCoordinator] chat, decision in
             notificationCoordinator?.handleActionRequired(for: chat, decision: decision)
@@ -49,11 +57,9 @@ import SwiftUI
         }
         engine = engineClient
         notifications = notificationCoordinator
-        let keychain = KeychainSecretStore()
-        let sharedNotchCoordinator = NotchCoordinator()
         secretStore = keychain
         notchCoordinator = sharedNotchCoordinator
-        quota = QuotaController(store: workspace, engine: engineClient, notchCoordinator: sharedNotchCoordinator)
+        quota = quotaController
         voiceInput = VoiceInputController(
             store: workspace,
             settings: appSettings,
@@ -68,7 +74,13 @@ import SwiftUI
 
     var body: some Scene {
         Window("SoloLab", id: "workbench") {
-            Workbench(store: store, engine: engine, settings: settings, notifications: notifications)
+            Workbench(
+                store: store,
+                engine: engine,
+                settings: settings,
+                notifications: notifications,
+                quota: quota
+            )
                 .modifier(QuotaMenu(controller: quota, selection: $settingsSection))
                 .modifier(VoiceInputModifier(controller: voiceInput, selection: $settingsSection))
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in

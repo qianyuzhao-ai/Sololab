@@ -8,6 +8,7 @@ struct Workbench: View {
     let engine: RustCoreEngineClient
     let settings: AppSettings
     let notifications: NotificationCoordinator
+    let quota: QuotaController
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var lab = false
     @State private var draftSave: Task<Void, Never>?
@@ -41,7 +42,20 @@ struct Workbench: View {
         .animation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduced), value: store.launchStatus)
         .task {
             await notifications.prepare()
-            await engine.start(autoSync: settings.autoRefreshHistory)
+            let usageTask = Task { await quota.prefetchUsage() }
+            await engine.start(
+                autoSync: settings.autoRefreshHistory,
+                onCatalogReady: { agent in
+                    await quota.prefetchQuota(for: agent)
+                },
+                onAgentUnavailable: { agent, reason in
+                    quota.recordUnavailable(reason, for: agent)
+                },
+                beforeFinish: {
+                    await usageTask.value
+                    quota.finishLaunchPrefetch()
+                }
+            )
         }
     }
 

@@ -2,6 +2,8 @@ import SololabCore
 import SwiftUI
 
 @MainActor @Observable final class QuotaModel {
+    static let freshnessInterval: TimeInterval = 60
+
     var activity: QuotaActivity?
     private var agents: [Agent] { engine.configuredAgents }
     private let engine: RustCoreEngineClient
@@ -9,6 +11,14 @@ import SwiftUI
     private(set) var messages: [Agent: String] = [:]
     private(set) var refreshing = false
     private(set) var updated: Date?
+    private var activeTasks: [Agent: (id: UUID, task: Task<Void, Never>)] = [:]
+    private var quotaDirty = false
+    private var usageDirty = false
+    private var quotaSnapshots: [UsageSample]?
+    private var usageUpdatedAt: Date?
+    private var summarizedUsageRevision: Int?
+    private var summarizedSnapshots: [UsageSample]?
+    private var summarizedDay: Date?
 
     var visibleAgents: [Agent] {
         agents.filter { pools[$0]?.isEmpty == false }
@@ -25,29 +35,181 @@ import SwiftUI
         self.engine = engine
     }
 
-    func refresh() async {
-        guard !refreshing else { return }
-        refreshing = true
-        defer { refreshing = false }
-        let tasks = agents.map { agent in
-            Task {
-                do {
-                    let result = try await engine.accountQuota(for: agent)
-                    pools[agent] = result
-                    messages[agent] = result.isEmpty ? "ACP 未上报周期额度" : nil
-                } catch {
-                    // Do not present an old account's snapshot after a sign-in change.
-                    pools[agent] = nil
-                    if case HistoryError.Unavailable(let message) = error {
-                        messages[agent] = message
-                    } else {
-                        messages[agent] = "额度查询失败"
-                    }
-                }
+    func markDirty() {
+        quotaDirty = true
+        usageDirty = true
+    }
+
+    func recordUnavailable(_ message: String, for agent: Agent) {
+        pools[agent] = nil
+        messages[agent] = message
+    }
+
+    func markLaunchSynced(snapshots: [UsageSample], now: Date = .now) {
+        quotaSnapshots = snapshots
+        if activeTasks.isEmpty {
+            updated = now
+            quotaDirty = false
+        }
+    }
+
+    @discardableResult
+    func startRefresh(for agent: Agent) -> Task<Void, Never> {
+        if let existing = activeTasks[agent] {
+            return existing.task
+        }
+        let token = UUID()
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.fetchQuota(for: agent)
+            if self.activeTasks[agent]?.id == token {
+                self.activeTasks[agent] = nil
+            }
+            self.refreshing = !self.activeTasks.isEmpty
+            if self.activeTasks.isEmpty {
+                self.updated = .now
+                self.quotaDirty = false
             }
         }
+        activeTasks[agent] = (token, task)
+        refreshing = true
+        return task
+    }
+
+    func refresh(snapshots: [UsageSample]? = nil, now: Date = .now) async {
+        if refreshing {
+            let pending = activeTasks.values.map(\.task)
+            for task in pending { await task.value }
+            return
+        }
+        let targets = agents
+        guard !targets.isEmpty else {
+            updated = now
+            quotaDirty = false
+            if let snapshots { quotaSnapshots = snapshots }
+            return
+        }
+        let tasks = targets.map { startRefresh(for: $0) }
         for task in tasks { await task.value }
-        updated = .now
+        updated = now
+        quotaDirty = false
+        if let snapshots { quotaSnapshots = snapshots }
+    }
+
+    func refreshIfNeeded(snapshots: [UsageSample], now: Date = .now) async {
+        guard !refreshing else { return }
+        if !quotaDirty,
+           let updated,
+           now.timeIntervalSince(updated) < Self.freshnessInterval,
+           quotaSnapshots == snapshots {
+            return
+        }
+        await refresh(snapshots: snapshots, now: now)
+    }
+
+    func prefetchUsage(in store: WorkbenchStore, day: Date = .now) async {
+        await refreshUsage(in: store, day: day)
+    }
+
+    func refreshUsage(in store: WorkbenchStore, day: Date = .now) async {
+        await store.refreshUsage()
+        usageUpdatedAt = .now
+        usageDirty = false
+        await summarizeActivity(
+            history: store.usageHistory,
+            usageRevision: store.usageRevision,
+            snapshots: store.snapshotSamples,
+            day: day
+        )
+    }
+
+    func refreshUsageIfNeeded(
+        in store: WorkbenchStore,
+        snapshots: [UsageSample],
+        day: Date = .now,
+        now: Date = .now
+    ) async {
+        let stale = usageUpdatedAt.map { now.timeIntervalSince($0) >= Self.freshnessInterval } ?? true
+        let dayChanged = summarizedDay.map { !Calendar.current.isDate($0, inSameDayAs: day) } ?? true
+        guard usageDirty || stale || dayChanged || summarizedSnapshots != snapshots else { return }
+        await store.refreshUsage()
+        usageUpdatedAt = .now
+        usageDirty = false
+    }
+
+    func needsActivitySummary(usageRevision: Int, snapshots: [UsageSample], day: Date) -> Bool {
+        guard activity != nil else { return true }
+        guard summarizedUsageRevision == usageRevision, summarizedSnapshots == snapshots else { return true }
+        guard let summarizedDay else { return true }
+        return !Calendar.current.isDate(summarizedDay, inSameDayAs: day)
+    }
+
+    func summarizeActivity(
+        history: UsageHistory,
+        usageRevision: Int,
+        snapshots: [UsageSample],
+        day: Date = .now
+    ) async {
+        let computed = await Task.detached(priority: .userInitiated) {
+            QuotaActivity(history.merging(snapshots), now: day)
+        }.value
+        guard !Task.isCancelled else { return }
+        activity = computed
+        summarizedUsageRevision = usageRevision
+        summarizedSnapshots = snapshots
+        summarizedDay = day
+    }
+
+    /// Waits for an in-flight quota task up to `timeout` without cancelling it if it outlives launch.
+    static func wait(_ task: Task<Void, Never>, upTo timeout: Duration) async {
+        @MainActor final class Gate {
+            private var continuation: CheckedContinuation<Void, Never>?
+            private var timer: Task<Void, Never>?
+
+            init(_ continuation: CheckedContinuation<Void, Never>) {
+                self.continuation = continuation
+            }
+
+            func setTimer(_ timer: Task<Void, Never>) {
+                self.timer = timer
+            }
+
+            func finish() {
+                guard let continuation else { return }
+                self.continuation = nil
+                timer?.cancel()
+                timer = nil
+                continuation.resume()
+            }
+        }
+
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let gate = Gate(continuation)
+            gate.setTimer(Task { @MainActor in
+                try? await Task.sleep(for: timeout)
+                gate.finish()
+            })
+            Task { @MainActor in
+                await task.value
+                gate.finish()
+            }
+        }
+    }
+
+    private func fetchQuota(for agent: Agent) async {
+        do {
+            let result = try await engine.accountQuota(for: agent)
+            pools[agent] = result
+            messages[agent] = result.isEmpty ? "ACP 未上报周期额度" : nil
+        } catch {
+            // Do not present an old account's snapshot after a sign-in change.
+            pools[agent] = nil
+            if case HistoryError.Unavailable(let message) = error {
+                messages[agent] = message
+            } else {
+                messages[agent] = "额度查询失败"
+            }
+        }
     }
 }
 
@@ -85,27 +247,40 @@ struct QuotaPanel: View {
             if presentation.didExpand {
                 let snapshots = store.snapshotSamples
                 Rectangle().hidden()
-                    .task { await model.refresh() }
-                    .task(id: snapshots) { await store.refreshUsage() }
+                    .task {
+                        guard store.launchStatus == nil else { return }
+                        await model.refreshIfNeeded(snapshots: snapshots)
+                    }
+                    .task(id: UsageRefreshKey(day: day, snapshots: snapshots)) {
+                        guard store.launchStatus == nil else { return }
+                        await model.refreshUsageIfNeeded(in: store, snapshots: snapshots, day: day)
+                    }
                     .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
                         day = .now
                     }
-                    .task(id: SummaryKey(day: day, scanning: store.scanningUsage, snapshots: snapshots)) {
+                    .task(id: SummaryKey(day: day, scanning: store.scanningUsage, revision: store.usageRevision, snapshots: snapshots)) {
                         guard !store.scanningUsage else { return }
-                        let history = store.usageHistory
-                        let activity = await Task.detached(priority: .userInitiated) {
-                            QuotaActivity(history.merging(snapshots), now: .now)
-                        }.value
-                        guard !Task.isCancelled, presentation.didExpand else { return }
-                        model.activity = activity
+                        guard model.needsActivitySummary(usageRevision: store.usageRevision, snapshots: snapshots, day: day) else { return }
+                        await model.summarizeActivity(
+                            history: store.usageHistory,
+                            usageRevision: store.usageRevision,
+                            snapshots: snapshots,
+                            day: day
+                        )
                     }
             }
         }
     }
 
+    private struct UsageRefreshKey: Equatable {
+        let day: Date
+        let snapshots: [UsageSample]
+    }
+
     private struct SummaryKey: Equatable {
         let day: Date
         let scanning: Bool
+        let revision: Int
         let snapshots: [UsageSample]
     }
 
@@ -122,14 +297,14 @@ struct QuotaPanel: View {
                     .foregroundStyle(DS.Color.contentSecondary)
                     .help("上次刷新时间")
             }
-            if model.refreshing || store.scanningUsage {
+            if model.refreshing || store.scanningUsage || store.launchStatus != nil {
                 ProgressView().controlSize(.small)
                     .frame(width: DS.Size.controlSm)
                     .accessibilityLabel("正在查询额度")
             } else {
                 IconButton("arrow.triangle.2.circlepath", label: model.refreshHelp) {
-                    Task { await model.refresh() }
-                    Task { await store.refreshUsage() }
+                    Task { await model.refresh(snapshots: store.snapshotSamples) }
+                    Task { await model.refreshUsage(in: store, day: day) }
                 }
                 .disabled(!presentation.didExpand)
             }

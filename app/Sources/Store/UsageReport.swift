@@ -75,6 +75,7 @@ extension WorkbenchStore {
             if let usageDatabaseURL, usageDatabase == nil { openUsageDatabase(at: usageDatabaseURL) }
             for chat in chats { saveUsage(chat) }
             usageHistory = try await usageScanner.refresh(database: usageDatabaseURL, home: home, environment: environment)
+            usageRevision += 1
             usageSaved = usageDatabase != nil && chats.allSatisfy {
                 $0.usage.count <= (savedUsage[$0.id.uuidString]?.count ?? 0)
             }

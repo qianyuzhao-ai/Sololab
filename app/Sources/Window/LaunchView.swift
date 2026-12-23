@@ -121,6 +121,19 @@ struct LaunchGhost: View {
                         mark.fill(Path(ellipseIn: CGRect(x: x - 2, y: -2, width: 4, height: 4)),
                                   with: .color(DS.Color.ghostHighlight))
                     }
+                case .quota:
+                    guard !outer else { continue }
+                    mark.translateBy(x: 100 + side * 65, y: 60 + side * 10 - 7 * beat)
+                    let heights: [CGFloat] = [9, 15, 11]
+                    for (barIndex, baseHeight) in heights.enumerated() {
+                        let wave = elapsed == nil ? 1 : (0.65 + 0.35 * sin(phase * 2 - Double(barIndex) * 0.9 + side))
+                        let barHeight = baseHeight * wave
+                        let x = CGFloat(barIndex - 1) * 7
+                        var bar = Path()
+                        bar.move(to: CGPoint(x: x, y: 8))
+                        bar.addLine(to: CGPoint(x: x, y: 8 - barHeight))
+                        mark.stroke(bar, with: ink, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                    }
                 }
             }
         }
