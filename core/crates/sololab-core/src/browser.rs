@@ -349,3 +349,59 @@ for line in sys.stdin:
         fs::remove_dir_all(dir).unwrap();
     }
 }
+
+// The two verified adapters identify the server in different fields. Updates
+// often omit the server entirely, so Turn also remembers the tool call ID.
+pub(crate) fn is_browser_call(call: &Value) -> bool {
+    ["rawInput", "args"].iter().any(|key| {
+        call[*key]["ServerName"] == "sololab-browser" || call[*key]["server"] == "sololab-browser"
+    }) || call["title"].as_str().is_some_and(|s| {
+        s.starts_with("sololab-browser:") || s.starts_with("mcp__sololab-browser__")
+    })
+}
+
+pub(crate) const TOOL_TITLE: &str = "Chrome · 浏览器操作";
+
+pub(crate) fn tool(
+    id: String,
+    status: super::ToolStatus,
+    media: Vec<super::MediaPayload>,
+) -> super::Output {
+    super::Output::Tool {
+        id,
+        status,
+        media,
+        kind: super::ToolKind::Mcp,
+        title: TOOL_TITLE.into(),
+        locations: vec![],
+        diffs: vec![],
+        terminal_output: None,
+        raw_input_json: None,
+        raw_output_json: None,
+        detail: String::new(),
+    }
+}
+
+#[test]
+fn browser_media_is_live_only() {
+    use super::{ChatRecord, Output};
+    for mut first in [
+        json!({"title":"sololab-browser: take_screenshot secret"}),
+        json!({"rawInput":{"ServerName":"sololab-browser","Arguments":"secret"}}),
+    ] {
+        first["sessionUpdate"] = json!("tool_call");
+        let frames=[first,json!({"sessionUpdate":"tool_call_update","content":[{"type":"image","mimeType":"image/png","data":"aGVsbG8="},{"type":"terminal","output":"secret"}],"rawOutput":"secret"}),json!({"sessionUpdate":"tool_call_update","status":"completed"})].map(|mut update|{
+            update["toolCallId"]=json!("browser-1");
+            json!({"method":"session/update","params":{"sessionId":"s","update":update}}).to_string()
+        });
+        let mut chat:ChatRecord=serde_json::from_value(json!({"id":"c","title":"test","model":"m","draft":"","files":[],"blocks":[],"interrupted":false})).unwrap();
+        chat.blocks = super::session::replay_frames("s", &frames, false).blocks;
+        assert!(
+            matches!(&chat.blocks[..],[Output::Tool{media,status:super::ToolStatus::Completed,..}] if media.len()==1)
+        );
+        let saved = serde_json::to_string(&chat).unwrap();
+        assert!(!saved.contains("secret") && !saved.contains("aGVsbG8="));
+        let replay = super::session::replay_frames("s", &frames, true);
+        assert!(matches!(&replay.blocks[..],[Output::Tool{media,..}] if media.is_empty()));
+    }
+}

@@ -44,6 +44,7 @@ pub struct ChatRecord {
     pub native: Option<NativeSession>,
     pub draft: String,
     pub files: Vec<String>,
+    #[serde(serialize_with = "serialize_chat_blocks")]
     pub blocks: Vec<Output>,
     pub interrupted: bool,
     // Only commit the version after a complete, reconciled replay.
@@ -57,6 +58,26 @@ pub struct ChatRecord {
     #[serde(default)]
     #[uniffi(default = [])]
     pub usage: Vec<super::TurnUsage>,
+}
+
+// Shared by normal saves, imported history and archives, including Swift round trips.
+fn serialize_chat_blocks<S: serde::Serializer>(
+    blocks: &[Output],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeSeq;
+    let mut seq = serializer.serialize_seq(Some(blocks.len()))?;
+    for block in blocks {
+        match block {
+            Output::Tool {
+                id, title, status, ..
+            } if title == super::browser::TOOL_TITLE => {
+                seq.serialize_element(&super::browser::tool(id.clone(), *status, vec![]))?
+            }
+            _ => seq.serialize_element(block)?,
+        }
+    }
+    seq.end()
 }
 
 #[derive(Clone, uniffi::Record, Serialize, Deserialize)]

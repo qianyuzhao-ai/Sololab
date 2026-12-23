@@ -59,6 +59,7 @@ struct Permission {
 }
 
 struct Turn {
+    browser_calls: HashSet<String>,
     turn_start: usize,
     is_replay: bool,
     provider: Option<Provider>,
@@ -1686,12 +1687,15 @@ impl Permission {
             DecisionCategory::ExtensionQuestion => "扩展询问",
             DecisionCategory::Permission => "请求权限",
         };
-        let title = call
-            .get("title")
-            .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(default_title)
-            .to_string();
+        let title = if super::browser::is_browser_call(call_val) {
+            super::browser::TOOL_TITLE.to_owned()
+        } else {
+            call.get("title")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(default_title)
+                .to_string()
+        };
 
         let parsed_content = call_val
             .get("content")
@@ -1803,6 +1807,7 @@ impl Turn {
 
     fn new_with_mode(turn_start: usize, is_replay: bool) -> Self {
         Self {
+            browser_calls: HashSet::new(),
             turn_start,
             is_replay,
             provider: None,
@@ -2037,6 +2042,49 @@ impl Turn {
                     .get("status")
                     .and_then(Value::as_str)
                     .map(parse_tool_status);
+                if super::browser::is_browser_call(event) {
+                    self.browser_calls.insert(tool_id.to_owned());
+                }
+                if self.browser_calls.contains(tool_id) {
+                    let images = (!self.is_replay)
+                        .then(|| event["content"].as_array())
+                        .flatten()
+                        .map(|parts| parse_tool_content_array(parts).media);
+                    update(state, |v| {
+                        let start = self.turn_start.min(v.blocks.len());
+                        let existing = v.blocks[start..]
+                            .iter_mut()
+                            .rev()
+                            .find(|block| matches!(block, Output::Tool {id, ..} if id == tool_id));
+                        if let Some(block) = existing {
+                            let Output::Tool {
+                                status,
+                                media,
+                                title,
+                                ..
+                            } = block
+                            else {
+                                unreachable!()
+                            };
+                            let keep = title == super::browser::TOOL_TITLE && !self.is_replay;
+                            let contents = images.unwrap_or_else(|| {
+                                if keep { std::mem::take(media) } else { vec![] }
+                            });
+                            *block = super::browser::tool(
+                                tool_id.into(),
+                                parsed_status.unwrap_or(*status),
+                                contents,
+                            );
+                        } else {
+                            v.blocks.push(super::browser::tool(
+                                tool_id.into(),
+                                parsed_status.unwrap_or(ToolStatus::Pending),
+                                images.unwrap_or_default(),
+                            ));
+                        }
+                    });
+                    return;
+                }
                 let parsed_title = event
                     .get("title")
                     .and_then(Value::as_str)
