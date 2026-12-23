@@ -59,6 +59,7 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
 <key>CFBundleVersion</key><string>$build</string>
 <key>LSMinimumSystemVersion</key><string>27.0</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>SoloLab 需要使用麦克风进行实时语音输入转写。</string>
 </dict></plist>
 PLIST
 /usr/libexec/PlistBuddy -c "Merge '$icon_plist'" "$bundle/Contents/Info.plist"
@@ -68,7 +69,7 @@ if [[ "$profile" == release ]]; then
     if [[ -n "$notary_profile" || "$identity" == "Developer ID Application:"* ]]; then
         timestamp=--timestamp
     fi
-    codesign --force --options runtime "$timestamp" --sign "$identity" "$bundle"
+    codesign --force --options runtime --entitlements "$PWD/Resources/Sololab.entitlements" "$timestamp" --sign "$identity" "$bundle"
     if [[ -n "$notary_profile" ]]; then
         signature="$(codesign -dv --verbose=4 "$bundle" 2>&1)"
         grep -q '^Authority=Developer ID Application:' <<< "$signature" || {

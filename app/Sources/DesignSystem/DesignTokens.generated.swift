@@ -15,6 +15,10 @@ enum DS {
         static let notchTrack = SwiftUI.Color(nsColor: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.1569))
         static let notchCell = SwiftUI.Color(nsColor: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.0706))
         static let notchBottom = SwiftUI.Color(nsColor: NSColor(srgbRed: 0.1059, green: 0.1216, blue: 0.1686, alpha: 1.0000))
+        static let notchPrimarySurface = SwiftUI.Color(nsColor: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 1.0000))
+        static let notchPrimaryInk = SwiftUI.Color(nsColor: NSColor(srgbRed: 0.0667, green: 0.0745, blue: 0.0941, alpha: 1.0000))
+        static let notchKeycap = SwiftUI.Color(nsColor: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.1216))
+        static let notchKeycapOnPrimary = SwiftUI.Color(nsColor: NSColor(srgbRed: 0.0000, green: 0.0000, blue: 0.0000, alpha: 0.0784))
         static let ghostInk = SwiftUI.Color(nsColor: NSColor(srgbRed: 0.0353, green: 0.0431, blue: 0.0980, alpha: 1.0000))
         static let ghostEdge = dynamic(light: { NSColor(srgbRed: 0.2510, green: 0.3333, blue: 0.8706, alpha: 1.0000) }, dark: { NSColor(srgbRed: 0.3961, green: 0.4824, blue: 1.0000, alpha: 1.0000) })
         static let ghostHighlight = SwiftUI.Color(nsColor: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 1.0000))
@@ -201,6 +205,13 @@ enum DS {
         static let pendantHeight: CGFloat = 44
         static let pendantDrop: CGFloat = 40
         static let pendantGhost: CGFloat = 22
+        static let voiceNotchWidth: CGFloat = 448
+        static let voiceNotchMinHeight: CGFloat = 156
+        static let voiceNotchMaxHeight: CGFloat = 216
+        static let voiceGhost: CGFloat = 84
+        static let voiceRecDot: CGFloat = 6
+        static let voiceTranscriptMaxHeight: CGFloat = 68
+        static let voiceVocabEditorHeight: CGFloat = 88
     }
 
     struct ShadowSpec: Sendable {

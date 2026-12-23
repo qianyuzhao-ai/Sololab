@@ -86,7 +86,7 @@ struct Workbench: View {
                         } label: {
                             Label("新聊天（无项目分组）", systemImage: "square.and.pencil")
                         }
-                        .help("新聊天（无项目分组）  ⌘N")
+                        .help("新聊天（无项目分组）  \(settings.shortcuts.binding(for: .newUngroupedChat).displayString)")
                     }
 
                     if current.syncing {
@@ -120,12 +120,9 @@ struct Workbench: View {
         .navigationSplitViewStyle(.balanced)
         .background(
             Group {
-                Button("") { toggleSidebar() }
-                    .keyboardShortcut("s", modifiers: [.command, .control])
-                Button("") { store.newUngroupedChat() }
-                    .keyboardShortcut("n")
-                Button("") { lab = true }
-                    .keyboardShortcut("d", modifiers: [.command, .shift])
+                dynamicShortcutButton(for: .toggleSidebar) { toggleSidebar() }
+                dynamicShortcutButton(for: .newUngroupedChat) { store.newUngroupedChat() }
+                dynamicShortcutButton(for: .openDesignLab) { lab = true }
             }
             .opacity(0)
             .accessibilityHidden(true)
@@ -168,6 +165,16 @@ struct Workbench: View {
     private func toggleSidebar() {
         withAnimation(DS.Motion.resolved(DS.Motion.panel, reduceMotion: reduced)) {
             columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
+        }
+    }
+
+    @ViewBuilder
+    private func dynamicShortcutButton(for action: ShortcutAction, perform: @escaping () -> Void) -> some View {
+        let binding = settings.shortcuts.binding(for: action)
+        if let equivalent = binding.swiftUIKeyEquivalent {
+            Button("", action: perform)
+                .keyboardShortcut(equivalent, modifiers: binding.modifiers.swiftUIModifiers)
+                .id(binding)
         }
     }
 }

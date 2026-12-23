@@ -6,7 +6,10 @@ import SwiftUI
     private let store: WorkbenchStore
     private let engine: RustCoreEngineClient
     private let notifications: NotificationCoordinator
+    private let secretStore: KeychainSecretStore
+    private let notchCoordinator: NotchCoordinator
     private let quota: QuotaController
+    private let voiceInput: VoiceInputController
     @State private var settingsSection = SettingsSection.general
 
     init() {
@@ -46,7 +49,17 @@ import SwiftUI
         }
         engine = engineClient
         notifications = notificationCoordinator
-        quota = QuotaController(store: workspace, engine: engineClient)
+        let keychain = KeychainSecretStore()
+        let sharedNotchCoordinator = NotchCoordinator()
+        secretStore = keychain
+        notchCoordinator = sharedNotchCoordinator
+        quota = QuotaController(store: workspace, engine: engineClient, notchCoordinator: sharedNotchCoordinator)
+        voiceInput = VoiceInputController(
+            store: workspace,
+            settings: appSettings,
+            secretStore: keychain,
+            notchCoordinator: sharedNotchCoordinator
+        )
         // SwiftPM launches a bare executable without the app bundle's activation policy.
         if Bundle.main.bundleIdentifier == nil {
             NSApplication.shared.setActivationPolicy(.regular)
@@ -57,7 +70,9 @@ import SwiftUI
         Window("SoloLab", id: "workbench") {
             Workbench(store: store, engine: engine, settings: settings, notifications: notifications)
                 .modifier(QuotaMenu(controller: quota, selection: $settingsSection))
+                .modifier(VoiceInputModifier(controller: voiceInput, selection: $settingsSection))
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    voiceInput.stop()
                     quota.stop()
                     engine.shutdown()
                 }
@@ -73,6 +88,7 @@ import SwiftUI
                 store: store,
                 engine: engine,
                 notifications: notifications,
+                secretStore: secretStore,
                 databaseURL: databaseURL,
                 selection: $settingsSection
             )

@@ -32,6 +32,9 @@ primitives:
     notch.base: "#1B1F2B"
     notch.track: "#FFFFFF28"
     notch.cell: "#FFFFFF12"
+    notch.primaryInk: "#111318"
+    notch.keycap: "#FFFFFF1F"
+    notch.keycapOnPrimary: "#00000014"
     neutral.white: "#FFFFFF"
     neutral.shellDark: "#141416"
     neutral.raisedDark: "#282828"
@@ -77,6 +80,18 @@ roles:
     notch-bottom:
       light: notch.base
       dark: notch.base
+    notch-primary-surface:
+      light: neutral.white
+      dark: neutral.white
+    notch-primary-ink:
+      light: notch.primaryInk
+      dark: notch.primaryInk
+    notch-keycap:
+      light: notch.keycap
+      dark: notch.keycap
+    notch-keycap-on-primary:
+      light: notch.keycapOnPrimary
+      dark: notch.keycapOnPrimary
     ghost-ink:
       light: ghost.ink
       dark: ghost.ink
@@ -306,6 +321,13 @@ roles:
     pendant-height: 44
     pendant-drop: 40
     pendant-ghost: 22
+    voice-notch-width: 448
+    voice-notch-min-height: 156
+    voice-notch-max-height: 216
+    voice-ghost: 84
+    voice-rec-dot: 6
+    voice-transcript-max-height: 68
+    voice-vocab-editor-height: 88
   shadow:
     shadow-canvas:
       lightOpacity1: 0.06
@@ -469,9 +491,9 @@ Follow Apple's macOS 27 Liquid Glass layering hierarchy strictly — never stack
 - **shadow-canvas** / **shadow-floating** (`DS.Shadow`): Use `shadow-canvas` on the framed main stage and `shadow-floating` on the floating composer and approval cards.
 - **motion-press** (`0.20s, d=1.0`), **motion-disclosure** (`0.24s, d=1.0`), **motion-panel** (`0.34s, d=0.94`): Interruptible springs via `DS.Motion.resolved(_:reduceMotion:)`, degrading to a `150ms` cross-fade when Reduce Motion is enabled.
 
-## Quota panel
+## Quota & Voice Notch Panels
 
-The menu bar and camera housing share a dark surface from **notch-top** to **notch-bottom**. Use **type-quota** for compact totals, **quota-cell** for square daily marks with **radius-cell** corners, and **motion-pendant** for the hanging ghost. The panel and pendant sizes exclude the curved shoulders. Keep header controls clear of the camera housing.
+The menu bar and camera housing share a dark surface from **notch-top** to **notch-bottom**. Use **type-quota** for compact totals, **quota-cell** for square daily marks with **radius-cell** corners, and **motion-pendant** for the hanging ghost. The panel and pendant sizes exclude the curved shoulders. Keep header controls clear of the camera housing. Voice input reuses the same notch silhouette with **notch-primary-surface** / **notch-primary-ink** for primary dark-panel CTAs, **notch-keycap** / **notch-keycap-on-primary** for shortcut badges, and **voice-notch-width**, **voice-notch-min-height**, **voice-notch-max-height**, **voice-ghost**, **voice-rec-dot**, and **voice-transcript-max-height** for layout sizing.
 
 ## Components
 

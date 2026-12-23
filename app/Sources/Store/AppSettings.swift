@@ -133,6 +133,15 @@ extension Agent {
         static let notifyOnActionRequired = "settings.notifyOnActionRequired.v1"
         static let notifyOnlyWhenInactive = "settings.notifyOnlyWhenInactive.v1"
         static let notificationSoundEnabled = "settings.notificationSoundEnabled.v1"
+        static let voiceInputEnabled = "settings.voice.enabled.v1"
+        static let voiceTranscriptionMode = "settings.voice.mode.v1"
+        static let voiceLanguagePreset = "settings.voice.languagePreset.v1"
+        static let voiceCustomLanguages = "settings.voice.customLanguages.v1"
+        static let voiceCustomVocabularyText = "settings.voice.customVocabulary.v1"
+        static let voiceAutoIncludeWorkspaceTerms = "settings.voice.autoWorkspaceTerms.v1"
+        static let voiceMicrophoneUID = "settings.voice.microphoneUID.v1"
+        static let voiceAutoDismissDelay = "settings.voice.autoDismissDelay.v1"
+        static let voiceSoundFeedbackEnabled = "settings.voice.soundFeedback.v1"
         static func executable(_ agent: Agent) -> String { "settings.executable.\(agent.rawValue).v1" }
         static func defaultModel(_ agent: Agent) -> String { "settings.defaultModel.\(agent.rawValue).v1" }
         static func defaultThoughtLevel(_ agent: Agent) -> String { "settings.defaultThoughtLevel.\(agent.rawValue).v1" }
@@ -200,6 +209,44 @@ extension Agent {
         didSet { defaults.set(notificationSoundEnabled, forKey: Key.notificationSoundEnabled) }
     }
 
+    var voiceInputEnabled: Bool {
+        didSet { defaults.set(voiceInputEnabled, forKey: Key.voiceInputEnabled) }
+    }
+
+    var voiceTranscriptionMode: VoiceTranscriptionMode {
+        didSet { defaults.set(voiceTranscriptionMode.rawValue, forKey: Key.voiceTranscriptionMode) }
+    }
+
+    var voiceLanguagePreset: VoiceLanguagePreset {
+        didSet { defaults.set(voiceLanguagePreset.rawValue, forKey: Key.voiceLanguagePreset) }
+    }
+
+    var voiceCustomLanguages: String {
+        didSet { defaults.set(voiceCustomLanguages, forKey: Key.voiceCustomLanguages) }
+    }
+
+    var voiceCustomVocabularyText: String {
+        didSet { defaults.set(voiceCustomVocabularyText, forKey: Key.voiceCustomVocabularyText) }
+    }
+
+    var voiceAutoIncludeWorkspaceTerms: Bool {
+        didSet { defaults.set(voiceAutoIncludeWorkspaceTerms, forKey: Key.voiceAutoIncludeWorkspaceTerms) }
+    }
+
+    var voiceMicrophoneUID: String {
+        didSet { defaults.set(voiceMicrophoneUID, forKey: Key.voiceMicrophoneUID) }
+    }
+
+    var voiceAutoDismissDelay: VoiceAutoDismissDelay {
+        didSet { defaults.set(voiceAutoDismissDelay.rawValue, forKey: Key.voiceAutoDismissDelay) }
+    }
+
+    var voiceSoundFeedbackEnabled: Bool {
+        didSet { defaults.set(voiceSoundFeedbackEnabled, forKey: Key.voiceSoundFeedbackEnabled) }
+    }
+
+    let shortcuts: ShortcutRegistry
+
     private(set) var customExecutablePaths: [Agent: String]
     private(set) var preferredModelIds: [Agent: String]
     private(set) var preferredThoughtLevels: [Agent: String]
@@ -227,6 +274,19 @@ extension Agent {
         self.notifyOnActionRequired = defaults.object(forKey: Key.notifyOnActionRequired) as? Bool ?? true
         self.notifyOnlyWhenInactive = defaults.object(forKey: Key.notifyOnlyWhenInactive) as? Bool ?? true
         self.notificationSoundEnabled = defaults.object(forKey: Key.notificationSoundEnabled) as? Bool ?? true
+        self.voiceInputEnabled = defaults.object(forKey: Key.voiceInputEnabled) as? Bool ?? true
+        self.voiceTranscriptionMode = defaults.string(forKey: Key.voiceTranscriptionMode)
+            .flatMap(VoiceTranscriptionMode.init(rawValue:)) ?? .smart
+        self.voiceLanguagePreset = defaults.string(forKey: Key.voiceLanguagePreset)
+            .flatMap(VoiceLanguagePreset.init(rawValue:)) ?? .auto
+        self.voiceCustomLanguages = defaults.string(forKey: Key.voiceCustomLanguages) ?? ""
+        self.voiceCustomVocabularyText = defaults.string(forKey: Key.voiceCustomVocabularyText) ?? ""
+        self.voiceAutoIncludeWorkspaceTerms = defaults.object(forKey: Key.voiceAutoIncludeWorkspaceTerms) as? Bool ?? true
+        self.voiceMicrophoneUID = defaults.string(forKey: Key.voiceMicrophoneUID) ?? ""
+        self.voiceAutoDismissDelay = defaults.string(forKey: Key.voiceAutoDismissDelay)
+            .flatMap(VoiceAutoDismissDelay.init(rawValue:)) ?? .manual
+        self.voiceSoundFeedbackEnabled = defaults.object(forKey: Key.voiceSoundFeedbackEnabled) as? Bool ?? false
+        self.shortcuts = ShortcutRegistry(defaults: defaults)
 
         let savedAvatarPath = defaults.string(forKey: Key.userAvatarCustomPath)
         let loadedAvatarImage: NSImage? = {
@@ -497,5 +557,26 @@ extension Agent {
         }
 
         return (agent.acpBinaryName, false, false)
+    }
+
+    // MARK: - Voice Input Derived Configuration
+
+    var resolvedVoiceLanguageCodes: [String] {
+        voiceLanguagePreset.resolvedLanguageCodes(customRaw: voiceCustomLanguages)
+    }
+
+    var parsedVoiceVocabularyTerms: [String] {
+        VoiceVocabularyParser.parseTerms(voiceCustomVocabularyText)
+    }
+
+    func resolvedVoiceVocabulary(workspaceProject: String?, agents: [Agent]) -> [String] {
+        let userTerms = parsedVoiceVocabularyTerms
+        guard voiceAutoIncludeWorkspaceTerms else { return userTerms }
+        var extra: [String] = ["Sololab", "ACP"]
+        if let project = workspaceProject?.trimmingCharacters(in: .whitespacesAndNewlines), !project.isEmpty {
+            extra.append(project)
+        }
+        extra.append(contentsOf: agents.map(\.rawValue))
+        return VoiceVocabularyParser.mergeTerms(userTerms: userTerms, workspaceTerms: extra)
     }
 }

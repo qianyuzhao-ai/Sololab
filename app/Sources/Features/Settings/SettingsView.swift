@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 
 enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
     case general
+    case voice
+    case shortcuts
     case agents
     case usage
     case archived
@@ -15,6 +17,8 @@ enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
     var title: String {
         switch self {
         case .general: "通用"
+        case .voice: "语音输入"
+        case .shortcuts: "快捷键"
         case .agents: "Agent 与 ACP"
         case .usage: "用量统计"
         case .archived: "已归档聊天"
@@ -26,6 +30,8 @@ enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
     var systemImage: String {
         switch self {
         case .general: "gearshape"
+        case .voice: "mic"
+        case .shortcuts: "command"
         case .agents: "cpu"
         case .usage: "chart.bar"
         case .archived: "archivebox"
@@ -40,6 +46,7 @@ struct SettingsView: View {
     @Bindable var store: WorkbenchStore
     let engine: RustCoreEngineClient
     let notifications: NotificationCoordinator
+    let secretStore: any SecretStore
     let databaseURL: URL
     @Binding var selection: SettingsSection
     @State private var probeTick = 0
@@ -85,6 +92,12 @@ struct SettingsView: View {
                     switch selection {
                     case .general:
                         generalSection
+                    case .voice:
+                        VoiceSettings(settings: settings, secretStore: secretStore) {
+                            selection = .shortcuts
+                        }
+                    case .shortcuts:
+                        ShortcutsSettings(settings: settings)
                     case .agents:
                         agentsSection
                     case .usage:
@@ -208,13 +221,10 @@ struct SettingsView: View {
 
                 rowDivider
 
-                SettingRow("发送快捷键", subtitle: "控制输入框按下回车时的默认行为") {
-                    Picker("发送快捷键", selection: $settings.sendShortcut) {
-                        ForEach(SendShortcut.allCases) { option in
-                            Text(option.title).tag(option)
-                        }
+                SettingRow("发送与操作快捷键", subtitle: "在统一「快捷键」面板中管理发送模式、语音输入与工作台快捷键") {
+                    ActionButton("前往快捷键设置", variant: .secondary, size: .compact) {
+                        selection = .shortcuts
                     }
-                    .labelsHidden()
                     .fixedSize()
                 }
 

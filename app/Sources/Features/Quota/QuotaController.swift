@@ -1,50 +1,32 @@
 import AppKit
 import SwiftUI
 
-private final class QuotaWindowPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
-    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
-    var onEscape: (() -> Void)?
-    override func cancelOperation(_ sender: Any?) { onEscape?() }
-}
-
-private final class QuotaHost<Content: View>: NSHostingView<Content> {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-}
-
 @MainActor final class QuotaController: NSObject {
     private let store: WorkbenchStore
     private let model: QuotaModel
+    private let notchCoordinator: NotchCoordinator
     private var status: NSStatusItem?
     private var monitors: [Any] = []
-    private var screens: [(screen: NSScreen, housing: CGRect)] = []
+    private var screens: [NotchScreenGeometry] = []
     private var openSettings: (() -> Void)?
-    private lazy var panel = QuotaWindowPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                                          backing: .buffered, defer: true)
+    private lazy var panel = NotchWindowPanel.makeFloatingPanel(allowsKeyFocus: true)
     private var presentation: NotchPresentation?
     private var showingDetails = false
     private var pendingHide: Task<Void, Never>?
 
-    init(store: WorkbenchStore, engine: RustCoreEngineClient) {
+    init(store: WorkbenchStore, engine: RustCoreEngineClient, notchCoordinator: NotchCoordinator = NotchCoordinator()) {
         self.store = store
-        model = QuotaModel(engine: engine)
+        self.model = QuotaModel(engine: engine)
+        self.notchCoordinator = notchCoordinator
         super.init()
+        notchCoordinator.dismissQuotaIfVisible = { [weak self] in
+            self?.dismiss()
+        }
     }
 
     func start(openSettings: @escaping () -> Void) {
         self.openSettings = openSettings
         guard status == nil else { return }
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = false
-        panel.isReleasedWhenClosed = false
-        panel.hidesOnDeactivate = false
-        panel.isMovable = false
-        panel.animationBehavior = .none
-        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        panel.appearance = NSAppearance(named: .darkAqua)
         panel.onEscape = { [weak self] in self?.dismiss() }
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -71,12 +53,7 @@ private final class QuotaHost<Content: View>: NSHostingView<Content> {
 
     @objc private func updateScreens() {
         clearPanel()
-        screens = NSScreen.screens.compactMap { screen in
-            guard let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea,
-                  right.minX > left.maxX, screen.safeAreaInsets.top > 0 else { return nil }
-            return (screen, CGRect(x: left.maxX, y: screen.frame.maxY - screen.safeAreaInsets.top,
-                                   width: right.minX - left.maxX, height: screen.safeAreaInsets.top))
-        }
+        screens = NotchScreenGeometry.detectNotchedScreens()
         monitors.forEach(NSEvent.removeMonitor)
         var mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         if !screens.isEmpty { mask.insert(.mouseMoved) }
@@ -109,7 +86,7 @@ private final class QuotaHost<Content: View>: NSHostingView<Content> {
     }
 
     func pointerMoved(to point: CGPoint) {
-        guard !showingDetails else { return }
+        guard !showingDetails, !notchCoordinator.isQuotaHoverSuppressed else { return }
         // CGRect.contains excludes maxY, where the pointer rests against the top edge.
         func hit(_ frame: CGRect) -> Bool {
             (frame.minX...frame.maxX).contains(point.x) && (frame.minY...frame.maxY).contains(point.y)
@@ -117,8 +94,8 @@ private final class QuotaHost<Content: View>: NSHostingView<Content> {
         if presentation != nil && hit(panel.frame) {
             pendingHide?.cancel()
             pendingHide = nil
-        } else if let (screen, housing) = screens.first(where: { hit($0.housing) }) {
-            showPendant(screen, housing: housing, side: point.x < housing.midX ? 1 : -1)
+        } else if let geometry = screens.first(where: { hit($0.housing) }) {
+            showPendant(geometry.screen, housing: geometry.housing, side: point.x < geometry.housing.midX ? 1 : -1)
         } else if presentation != nil && pendingHide == nil {
             pendingHide = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(DS.Motion.pressResponse / 2))
@@ -130,9 +107,12 @@ private final class QuotaHost<Content: View>: NSHostingView<Content> {
     @objc private func toggleFromMenu() {
         if showingDetails {
             dismiss()
-        } else if let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
-                    ?? status?.button?.window?.screen ?? NSScreen.main {
-            showDetails(on: screen)
+        } else {
+            guard notchCoordinator.canOpenQuotaDetailsFromMenu() else { return }
+            if let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+                ?? status?.button?.window?.screen ?? NSScreen.main {
+                showDetails(on: screen)
+            }
         }
     }
 
@@ -172,7 +152,7 @@ private final class QuotaHost<Content: View>: NSHostingView<Content> {
         showingDetails = details
         presentation = state
         panel.ignoresMouseEvents = false
-        let host = QuotaHost(rootView: view)
+        let host = NotchHostingView(rootView: view)
         host.sizingOptions = []
         host.safeAreaRegions = []
         let width = size.width + DS.Radius.lg * 2
@@ -189,7 +169,7 @@ private final class QuotaHost<Content: View>: NSHostingView<Content> {
         if details { panel.makeKeyAndOrderFront(nil) } else { panel.orderFrontRegardless() }
     }
 
-    private func dismiss() {
+    func dismiss() {
         guard let state = presentation else { return }
         presentation = nil
         showingDetails = false

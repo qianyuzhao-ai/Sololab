@@ -180,6 +180,7 @@ struct Composer: View {
 
                 if busy && hasInput {
                     ActionButton("插话", systemImage: "bolt.fill", variant: .secondary, size: .compact) {
+                        ComposerInsertionCenter.shared.notifyUserSent()
                         engine.interject(chat)
                     }
                     .fixedSize()
@@ -187,6 +188,7 @@ struct Composer: View {
                     .help("停止当前回复并立即发送  \(interjectShortcutHint)")
 
                     ActionButton("排队", systemImage: "text.append", variant: .primary, size: .compact) {
+                        ComposerInsertionCenter.shared.notifyUserSent()
                         engine.enqueue(chat)
                     }
                     .fixedSize()
@@ -210,7 +212,12 @@ struct Composer: View {
                         variant: idleOrStopVariant,
                         size: .regular
                     ) {
-                        if busy { engine.stop(chat) } else { engine.send(chat) }
+                        if busy {
+                            engine.stop(chat)
+                        } else {
+                            ComposerInsertionCenter.shared.notifyUserSent()
+                            engine.send(chat)
+                        }
                     }
                     .disabled(disabled)
                     .help(submitTooltip)
@@ -266,6 +273,7 @@ struct Composer: View {
                     .allowsHitTesting(false)
             }
             Editor(
+                chatID: chat.id,
                 text: $chat.draft,
                 height: $height,
                 sendShortcut: sendShortcut,
@@ -280,6 +288,7 @@ struct Composer: View {
                     handleSlashKey(action, skills: skills, currentIndex: selection)
                 },
                 onInterject: {
+                    ComposerInsertionCenter.shared.notifyUserSent()
                     if busy {
                         engine.interject(chat)
                     } else {
@@ -287,6 +296,7 @@ struct Composer: View {
                     }
                 }
             ) {
+                ComposerInsertionCenter.shared.notifyUserSent()
                 engine.send(chat)
             }
             .frame(height: height)

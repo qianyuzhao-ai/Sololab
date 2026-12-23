@@ -37,39 +37,6 @@ struct QuotaGhost: Shape {
     }
 }
 
-private struct NotchOutline: Shape {
-    let radius: CGFloat
-    var extent: CGSize
-
-    var animatableData: CGSize.AnimatableData {
-        get { extent.animatableData }
-        set { extent.animatableData = newValue }
-    }
-
-    func path(in rect: CGRect) -> Path {
-        let shoulder = DS.Radius.lg
-        let left = rect.midX - extent.width / 2
-        let right = rect.midX + extent.width / 2
-        let bottom = extent.height
-        var path = Path()
-        path.move(to: CGPoint(x: left - shoulder, y: 0))
-        path.addQuadCurve(to: CGPoint(x: left, y: shoulder), control: CGPoint(x: left, y: 0))
-        path.addLine(to: CGPoint(x: left, y: bottom - radius))
-        path.addQuadCurve(to: CGPoint(x: left + radius, y: bottom), control: CGPoint(x: left, y: bottom))
-        path.addLine(to: CGPoint(x: right - radius, y: bottom))
-        path.addQuadCurve(to: CGPoint(x: right, y: bottom - radius), control: CGPoint(x: right, y: bottom))
-        path.addLine(to: CGPoint(x: right, y: shoulder))
-        path.addQuadCurve(to: CGPoint(x: right + shoulder, y: 0), control: CGPoint(x: right, y: 0))
-        path.closeSubpath()
-        return path
-    }
-}
-
-@Observable @MainActor final class NotchPresentation {
-    var visible = false
-    var didExpand = false
-}
-
 struct QuotaNotch<Content: View>: View {
     let presentation: NotchPresentation
     let housing: CGSize
@@ -80,9 +47,6 @@ struct QuotaNotch<Content: View>: View {
 
     var body: some View {
         let expanded = presentation.visible || reduced
-        // Keep the chart layout fixed while the mask reveals it from the top center.
-        let outline = NotchOutline(radius: pendantSide == nil ? DS.Radius.xxl : DS.Radius.lg,
-                                   extent: expanded ? size : housing)
         ZStack(alignment: .top) {
             if let side = pendantSide {
                 pendant
@@ -91,33 +55,17 @@ struct QuotaNotch<Content: View>: View {
                             y: expanded ? size.height - DS.Space.xs : -DS.Size.pendantDrop)
                     .animation(DS.Motion.resolved(DS.Motion.pendant, reduceMotion: reduced), value: expanded)
             }
-            LinearGradient(colors: [DS.Color.notchTop,
-                                    pendantSide == nil ? DS.Color.notchBottom : DS.Color.notchTop],
-                           startPoint: UnitPoint(x: 0.5, y: 0.16), endPoint: .bottom)
-                .overlay(alignment: .top) {
-                    content()
-                        .opacity(presentation.visible ? 1 : 0)
-                }
-                .frame(width: size.width + DS.Radius.lg * 2, height: size.height)
-                .clipShape(outline)
-                .overlay {
-                    if pendantSide == nil {
-                        outline.stroke(DS.Color.notchTrack, lineWidth: DS.Size.guideLineWidth / 2)
-                            .mask(LinearGradient(colors: [DS.Color.notchTop.opacity(0), DS.Color.notchTop],
-                                                 startPoint: .top, endPoint: .bottom))
-                    }
-                }
+            NotchShell(
+                presentation: presentation,
+                housing: housing,
+                size: size,
+                bottomRadius: pendantSide == nil ? DS.Radius.xxl : DS.Radius.lg,
+                solidTop: pendantSide != nil,
+                content: content
+            )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .opacity(reduced && !presentation.visible ? 0 : 1)
         .environment(\.colorScheme, .dark)
-        .onAppear {
-            withAnimation(DS.Motion.resolved(DS.Motion.panel, reduceMotion: reduced)) {
-                presentation.visible = true
-            } completion: {
-                if presentation.visible { presentation.didExpand = true }
-            }
-        }
     }
 
     private var pendant: some View {

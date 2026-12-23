@@ -54,25 +54,12 @@ struct LaunchGhost: View {
     }
 
     private func drawBody(in context: inout GraphicsContext, phase: Double) {
-        var outline = Path()
-        outline.addArc(center: CGPoint(x: 0, y: -7), radius: 32,
-                       startAngle: .degrees(180), endAngle: .degrees(360), clockwise: false)
-        outline.addLine(to: CGPoint(x: 32, y: 25))
-        for index in 0..<3 {
-            let x = 32 - CGFloat(index) * 64 / 3
-            let wave = elapsed == nil ? 0 : 2 * sin(phase * 2 + Double(index) * 2)
-            let end = CGPoint(x: x - 64 / 3, y: index == 2 ? 25 : 32)
-            outline.addCurve(to: end, control1: CGPoint(x: x - 1, y: 40 + wave),
-                             control2: CGPoint(x: end.x + 1, y: 40 + wave))
-        }
-        outline.closeSubpath()
-        context.stroke(outline, with: .color(DS.Color.ghostEdge),
-                       style: StrokeStyle(lineWidth: 15, lineJoin: .round))
-        context.fill(outline, with: .linearGradient(
-            Gradient(colors: [DS.Color.ghostHighlight, DS.Color.ghostBase]),
-            startPoint: CGPoint(x: 0, y: -28), endPoint: CGPoint(x: 0, y: 35)))
-        context.stroke(outline, with: .color(DS.Color.ghostInk),
-                       style: StrokeStyle(lineWidth: 4, lineJoin: .round))
+        TerminalGhostArtwork.drawBody(
+            in: &context,
+            waveAmplitude: 2,
+            phase: phase,
+            animated: elapsed != nil
+        )
     }
 
     private func drawFace(in context: inout GraphicsContext, phase: Double) {

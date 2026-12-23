@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct Editor: NSViewRepresentable {
+    var chatID: UUID? = nil
     @Binding var text: String
     @Binding var height: CGFloat
     var sendShortcut: SendShortcut = .returnKey
@@ -26,6 +27,7 @@ struct Editor: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let view = notification.object as? NSTextView else { return }
             owner.text = view.string
+            ComposerInsertionCenter.shared.notifyUserTyped()
         }
 
         func textView(_ view: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -198,13 +200,25 @@ struct Editor: NSViewRepresentable {
             coordinator?.owner.onFocusChange?(focused)
         }
         scroll.documentView = view
+        if let chatID {
+            ComposerInsertionCenter.shared.register(textView: view, for: chatID)
+        }
         DispatchQueue.main.async { if view.isEditable { view.window?.makeFirstResponder(view) } }
         return scroll
+    }
+
+    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Delegate) {
+        if let view = scroll.documentView as? ComposerTextView {
+            ComposerInsertionCenter.shared.unregister(textView: view)
+        }
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.owner = self
         guard let view = scroll.documentView as? ComposerTextView else { return }
+        if let chatID {
+            ComposerInsertionCenter.shared.register(textView: view, for: chatID)
+        }
         view.isEditable = context.environment.isEnabled
         view.onFileDrop = onFileDrop
         view.onFileTargetChange = onFileTargetChange
