@@ -21,25 +21,19 @@ pub enum BrowserStatus {
     Unconfirmed,
 }
 
+const VERSION: &str = "1.17.0";
+const MCP_SOURCE: &str = "node_modules/chrome-devtools-mcp/out/Default/gen/src";
 static STATUS: Mutex<BrowserStatus> = Mutex::new(BrowserStatus::Available);
 const WARNING: &str = "尚未确认旧浏览器连接已释放，请关闭 Chrome 远程调试并检查旧进程。";
 
 pub(crate) struct Grant {
-    command: PathBuf,
+    package: PathBuf,
     // A crash leaves the last injected ACP process group in the locked file.
     marker: File,
 }
 
 impl Grant {
-    fn acquire(dir: &Path, id: String, provider: Provider) -> Result<Arc<Self>, String> {
-        let mut status = STATUS.lock().unwrap();
-        match &*status {
-            BrowserStatus::Authorized { id, .. } | BrowserStatus::Releasing { id, .. } => {
-                return Err(format!("Chrome 正由会话 {id} 占用或释放中。"));
-            }
-            _ => {}
-        }
-        let package = dir.join("1.17.0");
+    fn check_installation(package: &Path) -> Result<PathBuf, String> {
         let command = package.join("chrome-devtools-mcp");
         let executable = |path: &Path| {
             path.is_absolute()
@@ -54,13 +48,35 @@ impl Grant {
         {
             return Err("浏览器服务缺失或安装不完整。请在 SoloLab 仓库根目录运行 ./scripts/install-browser-mcp.sh 后重试。".into());
         }
-        // Older launchers predate the path record. Never execute a CLI to probe it.
+        // A pre-adaptation installation can reuse a closed tab's number for
+        // a different page after reconnecting. Do not silently fall back to it.
+        let source = package.join(MCP_SOURCE);
+        if !source.join("sololab-page-id.mjs").is_file()
+            || !std::fs::read_to_string(source.join("McpContext.js"))
+                .is_ok_and(|s| s.contains("from './sololab-page-id.mjs'"))
+        {
+            return Err("Chrome 服务缺少跨轮页面编号支持。请在 SoloLab 仓库根目录重新运行 ./scripts/install-browser-mcp.sh。".into());
+        }
+        // Never execute a CLI to probe it.
         let node = package.join("node-path");
         if node.exists()
             && !std::fs::read_to_string(node).is_ok_and(|s| executable(Path::new(s.trim_end())))
         {
             return Err("找不到安装时使用的 Node.js。请恢复 Node.js 后重新运行 ./scripts/install-browser-mcp.sh。".into());
         }
+        Ok(command)
+    }
+
+    fn acquire(dir: &Path, id: String, provider: Provider) -> Result<Arc<Self>, String> {
+        let mut status = STATUS.lock().unwrap();
+        match &*status {
+            BrowserStatus::Authorized { id, .. } | BrowserStatus::Releasing { id, .. } => {
+                return Err(format!("Chrome 正由会话 {id} 占用或释放中。"));
+            }
+            _ => {}
+        }
+        let package = dir.join(VERSION);
+        Self::check_installation(&package)?;
         let mut marker = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -84,20 +100,22 @@ impl Grant {
             return Err(WARNING.into());
         }
         *status = BrowserStatus::Authorized { id, provider };
-        Ok(Arc::new(Self { command, marker }))
+        Ok(Arc::new(Self { package, marker }))
     }
 
     pub fn servers(&self, pid: u32) -> Result<Value, String> {
         if !matches!(*STATUS.lock().unwrap(), BrowserStatus::Authorized { .. }) {
             return Err(WARNING.into());
         }
+        // A grant can span many ACP connections and outlive an installation.
+        let command = Self::check_installation(&self.package)?;
         let mut file = &self.marker;
         file.rewind()
             .and_then(|_| file.set_len(0))
             .and_then(|_| write!(file, "{pid}"))
             .and_then(|_| file.sync_data())
             .map_err(|_| "无法记录浏览器进程组，已停止授权。")?;
-        Ok(json!([{"name":"sololab-browser","command": self.command,
+        Ok(json!([{"name":"sololab-browser","command": command,
             "args":["--autoConnect","--no-usage-statistics","--no-performance-crux",
                     "--redactNetworkHeaders","--no-javascript-evaluation","--no-category-network"],
             "env":[]}]))
@@ -221,7 +239,7 @@ mod tests {
     #[test]
     fn browser_lifecycle_across_engines() {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
-        fs::create_dir_all(dir.join("1.17.0")).unwrap();
+        fs::create_dir_all(dir.join(VERSION)).unwrap();
         let dir = dir.canonicalize().unwrap();
         let mock = dir.join("mock-acp");
         fs::write(&mock,r#"#!/usr/bin/env python3
@@ -270,7 +288,22 @@ for line in sys.stdin:
         let bin = dir.join("1.17.0/node_modules/.bin");
         fs::create_dir_all(&bin).unwrap();
         fs::hard_link(&mock, bin.join("chrome-devtools-mcp")).unwrap();
-        let node = dir.join("1.17.0/node-path");
+        let source = dir.join(VERSION).join(MCP_SOURCE);
+        fs::create_dir_all(&source).unwrap();
+        let helper = source.join("sololab-page-id.mjs");
+        fs::write(&helper, "").unwrap();
+        assert!(
+            engine
+                .grant_browser(id.into(), &dir)
+                .unwrap_err()
+                .contains("页面编号")
+        );
+        fs::write(
+            source.join("McpContext.js"),
+            "import { pageIds } from './sololab-page-id.mjs';",
+        )
+        .unwrap();
+        let node = dir.join(VERSION).join("node-path");
         fs::write(&node, "/missing/node").unwrap();
         assert!(engine.grant_browser(id.into(), &dir).is_err());
         fs::write(&node, mock.to_str().unwrap()).unwrap();
@@ -300,6 +333,20 @@ for line in sys.stdin:
         assert_eq!(send(id, None), None);
         let native = finished(&engine, id).native.unwrap();
         assert!(send(id, None).is_some());
+        let before = fs::read(dir.join("requests")).unwrap();
+        for missing in [&helper, &bin.join("chrome-devtools-mcp")] {
+            let backup = missing.with_extension("hold");
+            fs::rename(missing, &backup).unwrap();
+            assert_eq!(send(id, Some(native.clone())), None);
+            let blocked = finished(&engine, id);
+            assert!(!blocked.submitted);
+            assert!(blocked.blocks.iter().any(
+                |b| matches!(b, crate::Output::Note{text} if text.contains("install-browser-mcp"))
+            ));
+            assert_eq!(fs::read(dir.join("requests")).unwrap(), before);
+            assert!(fs::read(&marker).unwrap().is_empty());
+            fs::rename(&backup, missing).unwrap();
+        }
         assert_eq!(send(id, Some(native.clone())), None);
         assert!(finished(&engine, id).submitted);
         engine.read_history(native.clone()).unwrap();

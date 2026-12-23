@@ -3,7 +3,7 @@ import SololabCore
 import Testing
 @testable import Sololab
 
-@MainActor struct BrowserAccessTests {
+@Suite(.serialized) @MainActor struct BrowserAccessTests {
     @Test func cancelledBrowserCallStopsSpinningAndDoesNotLookSuccessful() throws {
         let call = #"{"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"tool_call","toolCallId":"b","title":"sololab-browser: new_page","status":"in_progress"}}}"#
         let cancelled = #"{"result":{"stopReason":"cancelled"}}"#
@@ -59,11 +59,11 @@ import Testing
         chat.running = false
         let error = await access.authorize(chat)
         #expect(chat.draft == "保留草稿" && !chat.requestingBrowser && !chat.running)
-        if !FileManager.default.isExecutableFile(atPath: NSHomeDirectory() + "/.local/share/sololab/browser/1.17.0/chrome-devtools-mcp") {
-            #expect(error != nil && !access.owns(chat))
+        if let error {
+            #expect(error.contains("install-browser-mcp.sh") && !access.owns(chat))
             return
         }
-        #expect(error == nil && access.owns(chat))
+        #expect(access.owns(chat))
         store.current = other
         #expect(access.owns(chat) && !access.owns(other))
         let blocked = await access.authorize(other)
@@ -75,5 +75,42 @@ import Testing
         #expect(second == nil && access.owns(other))
         access.revoke(other)
         #expect(access.status == .available && chat.draft == "保留草稿")
+    }
+
+    @Test func unsupportedACPVersionRestoresInputBeforeSubmitting() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = root.appendingPathComponent("codex-acp")
+        let script = """
+        #!/bin/sh
+        read -r hello
+        echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"@agentclientprotocol/codex-acp","version":"unknown"},"agentCapabilities":{"loadSession":true}}}'
+        if read -r unexpected; then touch unexpected; fi
+        """
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let store = WorkbenchStore(chats: [])
+        store.addProject(root)
+        store.newChat(in: root.lastPathComponent, agent: .codex)
+        let engine = RustCoreEngineClient(store: store, endpoints: [.codex: executable])
+        defer { engine.shutdown() }
+        let chat = store.current
+        let original = "  打开测试页\n"
+        chat.draft = original
+        if let error = await engine.browser.authorize(chat) {
+            #expect(error.contains("install-browser-mcp.sh") && chat.draft == original)
+            return
+        }
+        engine.send(chat)
+        chat.draft = "新输入"
+        for _ in 0..<300 where chat.running {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!chat.running && chat.native == nil)
+        #expect(chat.draft.contains(original) && chat.draft.contains("新输入"))
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("unexpected").path))
+        #expect(chat.blocks.contains { if case let .note(text) = $0 { text.contains("未通过浏览器验证") } else { false } })
+        #expect(engine.browser.owns(chat) && chat.browserRecovery == nil)
     }
 }
