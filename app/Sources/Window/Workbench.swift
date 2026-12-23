@@ -98,25 +98,13 @@ struct Workbench: View {
                         .sharedBackgroundVisibility(.hidden)
                     }
 
-                    if let native = current.native {
-                        ToolbarItem(placement: .automatic) {
-                            Button {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(native.sessionId, forType: .string)
-                            } label: {
-                                Label("复制 \(current.agent.rawValue) 会话 ID", systemImage: "doc.on.doc")
-                            }
-                            .help("复制会话 ID · " + native.cwd)
-                        }
-                    }
-
                     ToolbarItem(placement: .primaryAction) {
                         Button {
-                            lab = true
+                            // 摘要占位，后续接入会话摘要功能
                         } label: {
-                            Label("规范总览", systemImage: "flask")
+                            Label("摘要", systemImage: "doc.plaintext")
                         }
-                        .help("规范总览  ⇧⌘D")
+                        .help("摘要")
                     }
 
                     ToolbarItem(placement: .primaryAction) {

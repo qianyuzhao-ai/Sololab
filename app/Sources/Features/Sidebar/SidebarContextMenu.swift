@@ -139,6 +139,21 @@ enum SidebarNativeMenus {
             NSPasteboard.general.setString(chat.title, forType: .string)
         })
 
+        let sessionId = chat.native?.sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let copySessionIdItem = ActionMenuItem(
+            title: "复制会话 ID",
+            systemImage: "number",
+            enabled: !(sessionId?.isEmpty ?? true)
+        ) {
+            guard let sessionId, !sessionId.isEmpty else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(sessionId, forType: .string)
+        }
+        if let sessionId, !sessionId.isEmpty {
+            copySessionIdItem.toolTip = sessionId
+        }
+        menu.addItem(copySessionIdItem)
+
         menu.addItem(ActionMenuItem(
             title: "归档聊天",
             systemImage: "archivebox"
