@@ -54,6 +54,18 @@ struct ShortcutsSettings: View {
                 )
             }
 
+            settingsGroup("截图与翻译") {
+                editableShortcutRow(.captureScreenshot)
+                rowDivider
+                editableShortcutRow(.translateScreenshot)
+                rowDivider
+                readOnlyShortcutRow(
+                    title: "截图内快捷操作",
+                    subtitle: "1–7 切换绘图与打码工具，⌘Z / ⇧⌘Z 撤销重做，⌘C 复制，⏎ 贴入对话，Esc 取消",
+                    badge: "1–7 / ⏎ / Esc"
+                )
+            }
+
             settingsGroup("消息发送与编辑") {
                 SettingRow("发送消息 / 换行模式", subtitle: "控制输入框按下回车时的默认发送与换行行为") {
                     Picker("发送快捷键", selection: $settings.sendShortcut) {

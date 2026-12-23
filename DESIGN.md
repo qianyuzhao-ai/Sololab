@@ -35,6 +35,8 @@ primitives:
     notch.primaryInk: "#111318"
     notch.keycap: "#FFFFFF1F"
     notch.keycapOnPrimary: "#00000014"
+    capture.scrim: "#00000073"
+    capture.hudBg: "#111318D9"
     neutral.white: "#FFFFFF"
     neutral.shellDark: "#141416"
     neutral.raisedDark: "#282828"
@@ -92,6 +94,18 @@ roles:
     notch-keycap-on-primary:
       light: notch.keycapOnPrimary
       dark: notch.keycapOnPrimary
+    capture-scrim:
+      light: capture.scrim
+      dark: capture.scrim
+    capture-selection-border:
+      light: neutral.white
+      dark: neutral.white
+    capture-hud-bg:
+      light: capture.hudBg
+      dark: capture.hudBg
+    capture-hud-ink:
+      light: neutral.white
+      dark: neutral.white
     ghost-ink:
       light: ghost.ink
       dark: ghost.ink
@@ -328,6 +342,12 @@ roles:
     voice-rec-dot: 6
     voice-transcript-max-height: 68
     voice-vocab-editor-height: 88
+    screenshot-toolbar-height: 44
+    screenshot-loupe-size: 112
+    screenshot-handle-size: 8
+    screenshot-swatch-dot: 16
+    translation-card-width: 360
+    translation-card-max-height: 320
   shadow:
     shadow-canvas:
       lightOpacity1: 0.06
@@ -494,6 +514,10 @@ Follow Apple's macOS 27 Liquid Glass layering hierarchy strictly — never stack
 ## Quota & Voice Notch Panels
 
 The menu bar and camera housing share a dark surface from **notch-top** to **notch-bottom**. Use **type-quota** for compact totals, **quota-cell** for square daily marks with **radius-cell** corners, and **motion-pendant** for the hanging ghost. The panel and pendant sizes exclude the curved shoulders. Keep header controls clear of the camera housing. Voice input reuses the same notch silhouette with **notch-primary-surface** / **notch-primary-ink** for primary dark-panel CTAs, **notch-keycap** / **notch-keycap-on-primary** for shortcut badges, and **voice-notch-width**, **voice-notch-min-height**, **voice-notch-max-height**, **voice-ghost**, **voice-rec-dot**, and **voice-transcript-max-height** for layout sizing.
+
+## Screenshot Overlay & Translation Panels
+
+Screen capture freezes all displays behind **capture-scrim** outside the active selection, framing the crop with **capture-selection-border** and rendering live pixel dimensions and the 8x loupe HUD on **capture-hud-bg** with **capture-hud-ink**. Floating annotation toolbars and DeepSeek Flash translation cards use `DS.Glass.floating` with **screenshot-toolbar-height**, **screenshot-loupe-size**, **screenshot-handle-size**, **screenshot-swatch-dot**, **translation-card-width**, and **translation-card-max-height**.
 
 ## Components
 

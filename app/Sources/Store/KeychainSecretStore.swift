@@ -27,6 +27,8 @@ enum KeychainSecretError: LocalizedError, Equatable {
 struct KeychainSecretStore: SecretStore {
     static let defaultService = "dev.sololab.voice.gemini"
     static let geminiAPIKeyAccount = "gemini-api-key"
+    static let deepSeekService = "dev.sololab.screenshot.deepseek"
+    static let deepSeekAPIKeyAccount = "deepseek-api-key"
 
     let service: String
 

@@ -60,6 +60,7 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
 <key>LSMinimumSystemVersion</key><string>27.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSMicrophoneUsageDescription</key><string>SoloLab 需要使用麦克风进行实时语音输入转写。</string>
+<key>NSScreenCaptureUsageDescription</key><string>SoloLab 需要屏幕录制权限以截取屏幕画面进行标注、翻译或添加为对话附件。</string>
 </dict></plist>
 PLIST
 /usr/libexec/PlistBuddy -c "Merge '$icon_plist'" "$bundle/Contents/Info.plist"

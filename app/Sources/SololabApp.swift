@@ -7,9 +7,11 @@ import SwiftUI
     private let engine: RustCoreEngineClient
     private let notifications: NotificationCoordinator
     private let secretStore: KeychainSecretStore
+    private let deepSeekSecretStore: KeychainSecretStore
     private let notchCoordinator: NotchCoordinator
     private let quota: QuotaController
     private let voiceInput: VoiceInputController
+    private let screenshot: ScreenshotController
     @State private var settingsSection = SettingsSection.general
 
     init() {
@@ -39,6 +41,7 @@ import SwiftUI
             settings: appSettings
         )
         let keychain = KeychainSecretStore()
+        let deepSeekKeychain = KeychainSecretStore(service: KeychainSecretStore.deepSeekService)
         let sharedNotchCoordinator = NotchCoordinator()
         let quotaController = QuotaController(
             store: workspace,
@@ -58,12 +61,19 @@ import SwiftUI
         engine = engineClient
         notifications = notificationCoordinator
         secretStore = keychain
+        deepSeekSecretStore = deepSeekKeychain
         notchCoordinator = sharedNotchCoordinator
         quota = quotaController
         voiceInput = VoiceInputController(
             store: workspace,
             settings: appSettings,
             secretStore: keychain,
+            notchCoordinator: sharedNotchCoordinator
+        )
+        screenshot = ScreenshotController(
+            store: workspace,
+            settings: appSettings,
+            deepSeekSecretStore: deepSeekKeychain,
             notchCoordinator: sharedNotchCoordinator
         )
         // SwiftPM launches a bare executable without the app bundle's activation policy.
@@ -79,11 +89,16 @@ import SwiftUI
                 engine: engine,
                 settings: settings,
                 notifications: notifications,
-                quota: quota
+                quota: quota,
+                onTriggerScreenshot: {
+                    screenshot.triggerCapture(mode: .captureAndAnnotate, fromComposerToolbar: true)
+                }
             )
                 .modifier(QuotaMenu(controller: quota, selection: $settingsSection))
                 .modifier(VoiceInputModifier(controller: voiceInput, selection: $settingsSection))
+                .modifier(ScreenshotModifier(controller: screenshot, settings: settings, selection: $settingsSection))
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    screenshot.stop()
                     voiceInput.stop()
                     quota.stop()
                     engine.shutdown()
@@ -101,6 +116,7 @@ import SwiftUI
                 engine: engine,
                 notifications: notifications,
                 secretStore: secretStore,
+                deepSeekSecretStore: deepSeekSecretStore,
                 databaseURL: databaseURL,
                 selection: $settingsSection
             )

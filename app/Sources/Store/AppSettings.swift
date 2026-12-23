@@ -142,6 +142,16 @@ extension Agent {
         static let voiceMicrophoneUID = "settings.voice.microphoneUID.v1"
         static let voiceAutoDismissDelay = "settings.voice.autoDismissDelay.v1"
         static let voiceSoundFeedbackEnabled = "settings.voice.soundFeedback.v1"
+        static let screenshotTranslationEnabled = "settings.screenshot.translationEnabled.v1"
+        static let screenshotTargetLanguage = "settings.screenshot.targetLanguage.v1"
+        static let screenshotTranslationDisplayMode = "settings.screenshot.translationDisplayMode.v1"
+        static let screenshotPreserveTermsText = "settings.screenshot.preserveTerms.v1"
+        static let screenshotShowComposerButton = "settings.screenshot.showComposerButton.v1"
+        static let screenshotGlobalHotkeysEnabled = "settings.screenshot.globalHotkeysEnabled.v1"
+        static let screenshotHideMainWindowOnToolbarTrigger = "settings.screenshot.hideMainWindowOnToolbarTrigger.v1"
+        static let screenshotCopyWhenAttaching = "settings.screenshot.copyWhenAttaching.v1"
+        static let screenshotRedactionStyle = "settings.screenshot.redactionStyle.v1"
+        static let screenshotSaveDirectoryPath = "settings.screenshot.saveDirectoryPath.v1"
         static func executable(_ agent: Agent) -> String { "settings.executable.\(agent.rawValue).v1" }
         static func defaultModel(_ agent: Agent) -> String { "settings.defaultModel.\(agent.rawValue).v1" }
         static func defaultThoughtLevel(_ agent: Agent) -> String { "settings.defaultThoughtLevel.\(agent.rawValue).v1" }
@@ -245,6 +255,61 @@ extension Agent {
         didSet { defaults.set(voiceSoundFeedbackEnabled, forKey: Key.voiceSoundFeedbackEnabled) }
     }
 
+    var screenshotTranslationEnabled: Bool {
+        didSet { defaults.set(screenshotTranslationEnabled, forKey: Key.screenshotTranslationEnabled) }
+    }
+
+    var screenshotTargetLanguage: ScreenshotTranslationLanguage {
+        didSet { defaults.set(screenshotTargetLanguage.rawValue, forKey: Key.screenshotTargetLanguage) }
+    }
+
+    var screenshotTranslationDisplayMode: ScreenshotTranslationDisplayMode {
+        didSet { defaults.set(screenshotTranslationDisplayMode.rawValue, forKey: Key.screenshotTranslationDisplayMode) }
+    }
+
+    var screenshotPreserveTermsText: String {
+        didSet { defaults.set(screenshotPreserveTermsText, forKey: Key.screenshotPreserveTermsText) }
+    }
+
+    var screenshotShowComposerButton: Bool {
+        didSet { defaults.set(screenshotShowComposerButton, forKey: Key.screenshotShowComposerButton) }
+    }
+
+    var screenshotGlobalHotkeysEnabled: Bool {
+        didSet { defaults.set(screenshotGlobalHotkeysEnabled, forKey: Key.screenshotGlobalHotkeysEnabled) }
+    }
+
+    var screenshotHideMainWindowOnToolbarTrigger: Bool {
+        didSet { defaults.set(screenshotHideMainWindowOnToolbarTrigger, forKey: Key.screenshotHideMainWindowOnToolbarTrigger) }
+    }
+
+    var screenshotCopyWhenAttaching: Bool {
+        didSet { defaults.set(screenshotCopyWhenAttaching, forKey: Key.screenshotCopyWhenAttaching) }
+    }
+
+    var screenshotRedactionStyle: ScreenshotRedactionStyle {
+        didSet { defaults.set(screenshotRedactionStyle.rawValue, forKey: Key.screenshotRedactionStyle) }
+    }
+
+    var screenshotSaveDirectoryPath: String {
+        didSet { defaults.set(screenshotSaveDirectoryPath, forKey: Key.screenshotSaveDirectoryPath) }
+    }
+
+    var resolvedScreenshotSaveDirectory: URL {
+        let trimmed = screenshotSaveDirectoryPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return URL(fileURLWithPath: (trimmed as NSString).expandingTildeInPath, isDirectory: true)
+        }
+        return URL.desktopDirectory
+    }
+
+    var parsedScreenshotPreserveTerms: [String] {
+        screenshotPreserveTermsText
+            .components(separatedBy: CharacterSet(charactersIn: ",，\n\r;；"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
     let shortcuts: ShortcutRegistry
 
     private(set) var customExecutablePaths: [Agent: String]
@@ -286,6 +351,19 @@ extension Agent {
         self.voiceAutoDismissDelay = defaults.string(forKey: Key.voiceAutoDismissDelay)
             .flatMap(VoiceAutoDismissDelay.init(rawValue:)) ?? .manual
         self.voiceSoundFeedbackEnabled = defaults.object(forKey: Key.voiceSoundFeedbackEnabled) as? Bool ?? false
+        self.screenshotTranslationEnabled = defaults.object(forKey: Key.screenshotTranslationEnabled) as? Bool ?? true
+        self.screenshotTargetLanguage = defaults.string(forKey: Key.screenshotTargetLanguage)
+            .flatMap(ScreenshotTranslationLanguage.init(rawValue:)) ?? .simplifiedChinese
+        self.screenshotTranslationDisplayMode = defaults.string(forKey: Key.screenshotTranslationDisplayMode)
+            .flatMap(ScreenshotTranslationDisplayMode.init(rawValue:)) ?? .translationOnly
+        self.screenshotPreserveTermsText = defaults.string(forKey: Key.screenshotPreserveTermsText) ?? ""
+        self.screenshotShowComposerButton = defaults.object(forKey: Key.screenshotShowComposerButton) as? Bool ?? true
+        self.screenshotGlobalHotkeysEnabled = defaults.object(forKey: Key.screenshotGlobalHotkeysEnabled) as? Bool ?? false
+        self.screenshotHideMainWindowOnToolbarTrigger = defaults.object(forKey: Key.screenshotHideMainWindowOnToolbarTrigger) as? Bool ?? true
+        self.screenshotCopyWhenAttaching = defaults.object(forKey: Key.screenshotCopyWhenAttaching) as? Bool ?? true
+        self.screenshotRedactionStyle = defaults.string(forKey: Key.screenshotRedactionStyle)
+            .flatMap(ScreenshotRedactionStyle.init(rawValue:)) ?? .mosaic
+        self.screenshotSaveDirectoryPath = defaults.string(forKey: Key.screenshotSaveDirectoryPath) ?? ""
         self.shortcuts = ShortcutRegistry(defaults: defaults)
 
         let savedAvatarPath = defaults.string(forKey: Key.userAvatarCustomPath)

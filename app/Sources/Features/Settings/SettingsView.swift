@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
     case general
     case voice
+    case screenshot
     case shortcuts
     case agents
     case usage
@@ -18,6 +19,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .general: "通用"
         case .voice: "语音输入"
+        case .screenshot: "截图与翻译"
         case .shortcuts: "快捷键"
         case .agents: "Agent 与 ACP"
         case .usage: "用量统计"
@@ -31,6 +33,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .general: "gearshape"
         case .voice: "mic"
+        case .screenshot: "viewfinder"
         case .shortcuts: "command"
         case .agents: "cpu"
         case .usage: "chart.bar"
@@ -47,6 +50,7 @@ struct SettingsView: View {
     let engine: RustCoreEngineClient
     let notifications: NotificationCoordinator
     let secretStore: any SecretStore
+    let deepSeekSecretStore: any SecretStore
     let databaseURL: URL
     @Binding var selection: SettingsSection
     @State private var probeTick = 0
@@ -94,6 +98,10 @@ struct SettingsView: View {
                         generalSection
                     case .voice:
                         VoiceSettings(settings: settings, secretStore: secretStore) {
+                            selection = .shortcuts
+                        }
+                    case .screenshot:
+                        ScreenshotSettings(settings: settings, secretStore: deepSeekSecretStore) {
                             selection = .shortcuts
                         }
                     case .shortcuts:

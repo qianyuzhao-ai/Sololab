@@ -10,6 +10,8 @@ struct ConversationView: View {
     let selectAgent: (Agent) -> Void
     var autoFollowOutput = true
     var sendShortcut: SendShortcut = .returnKey
+    var showScreenshotButton = false
+    var onTriggerScreenshot: (() -> Void)? = nil
     @State private var follow = true
     @State private var isNearBottom = true
 
@@ -133,7 +135,9 @@ struct ConversationView: View {
                                 catalog: catalog,
                                 projectPath: projectInfo?.path,
                                 selectAgent: selectAgent,
-                                sendShortcut: sendShortcut
+                                sendShortcut: sendShortcut,
+                                showScreenshotButton: showScreenshotButton,
+                                onTriggerScreenshot: onTriggerScreenshot
                             )
                             .disabled((chat.syncing && chat.blocks.isEmpty) || projectInfo?.directoryMissing == true)
                         }

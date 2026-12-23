@@ -8,10 +8,11 @@ import Foundation
     var isVoiceActive: (() -> Bool)?
     var isVoiceRecordingOrFinalizing: (() -> Bool)?
     var dismissVoiceIfStatic: (() -> Bool)?
+    var isScreenshotActive: (() -> Bool)?
 
-    /// Suppresses hover pendant probing while the voice panel occupies the top notch.
+    /// Suppresses hover pendant probing while the voice panel or screenshot overlay occupies the screen.
     var isQuotaHoverSuppressed: Bool {
-        isVoiceActive?() == true
+        isVoiceActive?() == true || isScreenshotActive?() == true
     }
 
     /// Called before expanding the voice notch panel: smoothly dismisses quota/pendant first.
@@ -19,10 +20,18 @@ import Foundation
         dismissQuotaIfVisible?()
     }
 
+    /// Called before freezing displays for a screenshot: dismisses quota/pendant so it is not captured.
+    func prepareForScreenshotPresentation() {
+        dismissQuotaIfVisible?()
+    }
+
     /// Called when the user clicks the menu bar quota icon.
-    /// Returns `true` if quota details are allowed to open; `false` when an active recording
-    /// or finalizing voice session should be protected from accidental interruption.
+    /// Returns `true` if quota details are allowed to open; `false` when an active recording,
+    /// finalizing voice session, or screenshot capture should be protected from interruption.
     func canOpenQuotaDetailsFromMenu() -> Bool {
+        if isScreenshotActive?() == true {
+            return false
+        }
         if isVoiceRecordingOrFinalizing?() == true {
             return false
         }

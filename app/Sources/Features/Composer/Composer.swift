@@ -11,6 +11,8 @@ struct Composer: View {
     var projectPath: String? = nil
     let selectAgent: (Agent) -> Void
     var sendShortcut: SendShortcut = .returnKey
+    var showScreenshotButton: Bool = false
+    var onTriggerScreenshot: (() -> Void)? = nil
     @State private var height: CGFloat = DS.Size.editorMinHeight
     @State private var isFocused = false
     @State private var isDropTargeted = false
@@ -155,6 +157,14 @@ struct Composer: View {
                     attach(panel.urls)
                 }
                 .disabled(!canAttach)
+
+                if showScreenshotButton, let onTriggerScreenshot {
+                    IconButton("viewfinder", label: "截图并标注") {
+                        onTriggerScreenshot()
+                    }
+                    .disabled(!canAttach)
+                    .help("区域截图、标注与翻译")
+                }
 
                 Rectangle()
                     .fill(DS.Color.borderSubtle)

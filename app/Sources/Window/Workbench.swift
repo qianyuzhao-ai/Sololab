@@ -9,6 +9,7 @@ struct Workbench: View {
     let settings: AppSettings
     let notifications: NotificationCoordinator
     let quota: QuotaController
+    var onTriggerScreenshot: (() -> Void)? = nil
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var lab = false
     @State private var draftSave: Task<Void, Never>?
@@ -81,7 +82,9 @@ struct Workbench: View {
                 },
                 selectAgent: store.selectAgent,
                 autoFollowOutput: settings.autoFollowOutput,
-                sendShortcut: settings.sendShortcut
+                sendShortcut: settings.sendShortcut,
+                showScreenshotButton: settings.screenshotShowComposerButton,
+                onTriggerScreenshot: onTriggerScreenshot
             )
                 .environment(settings)
                 .id(current.id)
