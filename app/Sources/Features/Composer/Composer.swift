@@ -27,7 +27,7 @@ struct Composer: View {
     private var canAttach: Bool { isEnabled && chat.canAttachFiles }
     private var hasQueueTray: Bool { chat.pendingInterjection != nil || !chat.queuedPrompts.isEmpty }
     private var disabled: Bool {
-        chat.syncing || chat.syncError != nil || (!busy && !hasInput)
+        chat.requestingBrowser || chat.syncing || chat.syncError != nil || (!busy && !hasInput)
     }
 
     private var queueShortcutHint: String {
@@ -154,6 +154,29 @@ struct Composer: View {
                 .id(chat.id)
             }
 
+            if engine.browser.owns(chat) {
+                HStack(spacing: DS.Space.sm) {
+                    Label("本会话已授权 Chrome", systemImage: "globe")
+                        .font(DS.Typography.captionMedium)
+                        .foregroundStyle(DS.Color.contentPrimary)
+                    Spacer()
+                    ActionButton(busy ? "停止并撤权" : "撤销授权") {
+                        if busy { engine.stop(chat) }
+                        engine.browser.revoke(chat)
+                    }
+                }
+            } else if engine.browser.supports(chat.agent) {
+                if engine.browser.status == .unconfirmed {
+                    Text("无法确认 Chrome 已断开。请关闭 Chrome 远程调试，待旧进程退出后重试。")
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(DS.Color.contentPrimary)
+                } else if case .releasing = engine.browser.status {
+                    Text("正在释放 Chrome 授权…")
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(DS.Color.contentSecondary)
+                }
+            }
+
             editor()
 
             HStack(spacing: DS.Space.xs) {
@@ -173,13 +196,19 @@ struct Composer: View {
                     .help("区域截图、标注与翻译")
                 }
 
+                if engine.browser.supports(chat.agent), !engine.browser.owns(chat) {
+                    BrowserPicker(chat: chat, access: engine.browser)
+                        .id(chat.id)
+                        .disabled(busy || chat.syncing || engine.browser.pending != nil)
+                }
+
                 Rectangle()
                     .fill(DS.Color.borderSubtle)
                     .frame(width: 0.5, height: DS.Size.iconLg)
                     .padding(.horizontal, DS.Space.xs)
 
                 AgentPicker(chat: chat, selectAgent: selectAgent)
-                    .disabled(busy)
+                    .disabled(busy || chat.requestingBrowser)
 
                 ModelEffortPicker(chat: chat, catalog: catalog)
                     .disabled(busy)
@@ -855,6 +884,44 @@ private struct SlashPickerRow: View, Equatable {
         .buttonStyle(.plain)
         .onHover { hovering in
             if hovering { onHover(index) }
+        }
+    }
+}
+
+private struct BrowserPicker: View {
+    let chat: Conversation
+    let access: BrowserAccess
+    @State private var confirming = false
+    @State private var error: String?
+
+    var body: some View {
+        Group {
+            IconButton("globe", label: "使用 Chrome") {
+                access.refresh()
+                if let owner = access.ownerName {
+                    error = "请先在「\(owner)」中撤销授权。"
+                } else if case .releasing = access.status {
+                    error = "正在断开旧连接，请稍后重试。"
+                } else {
+                    confirming = true
+                }
+            }
+            .help("允许当前会话使用 Chrome")
+        }
+        .alert("允许本会话使用 Chrome？", isPresented: $confirming) {
+            Button("取消", role: .cancel) {}
+            Button("允许本会话") {
+                Task { error = await access.authorize(chat) }
+            }
+        } message: {
+            Text("请在 Chrome 144 或更高版本打开 chrome://inspect/#remote-debugging，启用远程调试并确认连接。\n\nAgent 可读取其他标签页，并以已登录账号操作网站。操作可能无需逐次确认。网页内容可能发送给模型，回复中的内容会随对话保存。停止当前轮次会保留授权。")
+        }
+        .alert("无法授权 Chrome", isPresented: Binding(
+            get: { error != nil }, set: { if !$0 { error = nil } }
+        )) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(error ?? "")
         }
     }
 }

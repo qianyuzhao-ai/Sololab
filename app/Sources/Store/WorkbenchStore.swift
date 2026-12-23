@@ -48,6 +48,7 @@ import SololabCore
     private(set) var archivedLocalChats: [ArchivedChatRecord] = []
     private(set) var archivingChatIDs: Set<UUID> = []
     var storageError: String?
+    var onChangingAgent: ((Conversation) -> Void)?
     var onRemoveChat: ((UUID) -> Void)?
     var onArchiveNative: ((Agent, UUID, NativeSession) async throws -> Void)?
     var onUnarchiveNative: ((Agent, NativeSession) async throws -> Void)?
@@ -935,6 +936,7 @@ import SololabCore
     func selectAgent(_ agent: Agent) {
         guard !current.running, !current.waiting, agent != current.agent else { return }
         if current.blocks.isEmpty && current.native == nil {
+            onChangingAgent?(current)
             current.agent = agent
             current.model = agent.defaultModel
             current.modelId = nil

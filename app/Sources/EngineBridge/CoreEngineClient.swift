@@ -1,6 +1,7 @@
 import Foundation
 
 @MainActor protocol CoreEngineClient: AnyObject, Sendable {
+    var browser: BrowserAccess { get }
     func sync(_ chat: Conversation, checkAccess: Bool) async
     func send(_ chat: Conversation)
     func submitAnswers(_ text: String, in chat: Conversation)

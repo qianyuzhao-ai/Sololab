@@ -8,6 +8,15 @@
 - 本机已有 Node.js、npm 和 Codex 时，可在仓库根目录执行 `./scripts/install-codex-acp.sh` 安装项目验证过的 `@agentclientprotocol/codex-acp@2.16.1`。脚本在 `~/.local/share/sololab/bin/codex-acp` 创建独立入口。安装或修改路径后重启应用。更换 Node.js 安装路径后可重新执行脚本。
 - 在输入框中选择 Codex。已有上下文时切换会新建对话，原会话和草稿保留在原 CLI。侧栏可通过 Codex 标识或搜索区分来源。
 
+## 在当前会话使用 Chrome
+
+1. 安装 Node.js 和 npm 后，从仓库根目录运行 `./scripts/install-browser-mcp.sh`。该脚本只安装到当前用户的 Sololab 目录。
+2. 在 Chrome 144 或更高版本打开 `chrome://inspect/#remote-debugging`，启用远程调试。建议使用独立的测试配置。Agent 可能访问其他标签页和已登录的账号，并将网页内容发送给模型。
+3. 选择 Codex ACP 2.16.1 或 Antigravity 1.6.2，在输入框点击地球图标，选择「允许本会话」。发送任务后，在 Chrome 中确认连接请求。「已授权」仅表示当前会话获准使用工具。
+4. 停止当前轮次会保留授权。要移交给其他会话，请选择「撤销授权」或「停止并撤权」。若无法确认断开，请在 Chrome 中关闭远程调试。
+
+详见[浏览器操作方案](../docs/V1/browser-automation.md)中的隐私范围和验证限制。
+
 ## Grok Build 和 Pi 接入
 
 - Grok Build 使用原生 `grok agent stdio`。在“设置 → Agent 与 ACP”选择路径时，只需选择 `grok` 可执行文件，应用会补上 ACP 参数。

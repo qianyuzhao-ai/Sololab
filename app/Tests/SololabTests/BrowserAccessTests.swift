@@ -1,0 +1,42 @@
+import Foundation
+import SololabCore
+import Testing
+@testable import Sololab
+
+@MainActor struct BrowserAccessTests {
+    @Test func authorizationFollowsChatAndProviderWithoutSending() async {
+        let chat = Conversation("浏览器测试", .codex, project: nil)
+        chat.draft = "保留草稿"
+        let other = Conversation("其他对话", .agy, project: nil)
+        let store = WorkbenchStore(chats: [chat, other])
+        let engine = RustCoreEngineClient(store: store, endpoints: [
+            .agy: URL(fileURLWithPath: "/missing/agy"),
+            .codex: URL(fileURLWithPath: "/missing/codex-acp")
+        ])
+        defer { engine.shutdown() }
+        let access = engine.browser
+        #expect(!access.supports(.grok) && !access.supports(.pi))
+        chat.running = true
+        let busy = await access.authorize(chat)
+        #expect(busy != nil && !access.owns(chat))
+        chat.running = false
+        let error = await access.authorize(chat)
+        #expect(chat.draft == "保留草稿" && !chat.requestingBrowser && !chat.running)
+        if !FileManager.default.isExecutableFile(atPath: NSHomeDirectory() + "/.local/share/sololab/browser/1.17.0/chrome-devtools-mcp") {
+            #expect(error != nil && !access.owns(chat))
+            return
+        }
+        #expect(error == nil && access.owns(chat))
+        store.current = other
+        #expect(access.owns(chat) && !access.owns(other))
+        let blocked = await access.authorize(other)
+        #expect(blocked != nil && access.owns(chat))
+        store.current = chat
+        store.selectAgent(.agy)
+        #expect(access.status == .available)
+        let second = await access.authorize(other)
+        #expect(second == nil && access.owns(other))
+        access.revoke(other)
+        #expect(access.status == .available && chat.draft == "保留草稿")
+    }
+}

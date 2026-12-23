@@ -3,6 +3,7 @@ import SololabCore
 
 /// Routes by conversation owner, never by the currently visible picker.
 @MainActor final class RustCoreEngineClient: CoreEngineClient {
+    let browser: BrowserAccess
     private let clients: [Agent: AgentConnection]
     var configuredAgents: [Agent] { Agent.allCases.filter { clients[$0] != nil } }
     var onTurnWillStart: ((Conversation) -> Void)?
@@ -30,7 +31,10 @@ import SololabCore
             connections[agent] = connection
         }
         clients = connections
+        browser = BrowserAccess(store: store, engines: connections.mapValues { $0.core })
+        store.onChangingAgent = { [weak browser] chat in browser?.revoke(chat) }
         for connection in connections.values {
+            connection.refreshBrowser = { [weak browser] in browser?.refresh() }
             connection.onTurnWillStart = { [weak self] chat in
                 self?.onTurnWillStart?(chat)
             }
@@ -46,6 +50,7 @@ import SololabCore
         }
         store.onRemoveChat = { [weak self] id in
             self?.clients.values.forEach { $0.close(id) }
+            self?.browser.refresh()
         }
         store.onArchiveNative = { [weak self] agent, chatID, native in
             guard let self else {
@@ -170,6 +175,7 @@ import SololabCore
         if let store {
             for chat in store.chats where chat.running || chat === store.current { store.persist(chat) }
         }
+        browser.shutdown()
         clients.values.forEach { $0.shutdown() }
     }
 }
@@ -179,7 +185,8 @@ import SololabCore
     private static let agyFullAccess = "dangerously-skip-permissions"
     private let agent: Agent
     private var refreshing = false
-    private let core: Engine
+    let core: Engine
+    var refreshBrowser: (() -> Void)?
     private weak var store: WorkbenchStore?
     private var observers: [UUID: Task<Void, Never>] = [:]
     private var versions: [String: HistoryEntry] = [:]
@@ -316,7 +323,7 @@ import SololabCore
     ) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !files.isEmpty, !chat.running, !chat.syncing, !chat.isComposerLocked,
-              !chat.waiting, chat.agent == agent else { return false }
+              !chat.requestingBrowser, !chat.waiting, chat.agent == agent else { return false }
         var directory: String?
         if let project = chat.project {
             guard let folder = store?.workspaceProjects.first(where: { $0.name == project }) else {
@@ -540,6 +547,10 @@ import SololabCore
                         }
                     }
                     if !view.running {
+                        if chat.isComposerLocked || core.browserStatus() == .unconfirmed {
+                            core.revokeBrowser(id: id.uuidString)
+                        }
+                        refreshBrowser?()
                         observers[id] = nil
                         let wasStoppedByUser = stoppedByUser.remove(id) != nil
                         let endedWithNote: Bool = {
@@ -678,7 +689,13 @@ import SololabCore
            chat.origin != .interrupted, chat.syncError == nil { return }
 
         chat.syncing = true
-        defer { chat.syncing = false }
+        defer {
+            chat.syncing = false
+            if chat.isComposerLocked {
+                core.revokeBrowser(id: chat.id.uuidString)
+                refreshBrowser?()
+            }
+        }
         do {
             let result = try await read(native, local: chat.blocks.compactMap(\.stored))
             guard !closed, chat.native == native, !chat.running else { return }
