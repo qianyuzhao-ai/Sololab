@@ -92,6 +92,48 @@ struct Composer: View {
                     .lineLimit(2)
             }
 
+            if let fallbackNotice = chat.modelFallbackPrompt, !busy {
+                HStack(spacing: DS.Space.sm) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(DS.Typography.captionMedium)
+                        .foregroundStyle(DS.Color.statusWarning)
+                        .accessibilityHidden(true)
+
+                    Text(fallbackNotice)
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(DS.Color.contentPrimary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Spacer(minLength: DS.Space.xs)
+
+                    if let catalog, !catalog.models.isEmpty {
+                        ActionButton(
+                            hasInput ? "改用默认模型发送" : "切回默认模型",
+                            variant: .secondary,
+                            size: .compact
+                        ) {
+                            chat.fallbackToCatalogDefaultModel(catalog)
+                            if hasInput {
+                                ComposerInsertionCenter.shared.notifyUserSent()
+                                engine.send(chat)
+                            }
+                        }
+                        .fixedSize()
+                    }
+
+                    IconButton("xmark", label: "关闭模型提示") {
+                        withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                            chat.modelFallbackPrompt = nil
+                        }
+                    }
+                }
+                .padding(.horizontal, DS.Space.md)
+                .padding(.vertical, DS.Space.sm)
+                .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.md, style: .continuous))
+                .transition(.opacity)
+            }
+
             if let commandOutput = chat.commandOutput {
                 EphemeralCommandOutputPanel(output: commandOutput) {
                     withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {

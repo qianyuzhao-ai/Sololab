@@ -16,6 +16,7 @@ struct ModelMenu {
             }
             chat.thoughtLevel = level?.value
             chat.thoughtLevelName = level?.name
+            chat.modelFallbackPrompt = nil
         }
     }
 
@@ -63,17 +64,18 @@ struct ModelMenu {
         more = Array(groups.dropFirst(limit))
     }
 
-    private static func splitVariant(_ name: String) -> (String, String?) {
+    static func splitVariant(_ name: String) -> (String, String?) {
         let orchestrator = "Orchestrator "
         if name.hasPrefix(orchestrator) {
             let variant = name.dropFirst(orchestrator.count).trimmingCharacters(in: CharacterSet(charactersIn: "():-· "))
-            if ["Neon", "Carbon"].contains(variant) { return ("Orchestrator", "Gemini 4 " + variant) }
+            if ["Neon", "Carbon", "Hydrogen"].contains(variant) { return ("Orchestrator", "Gemini 4 " + variant) }
+            if variant == "Helium" { return ("Orchestrator", "Gemini Helium") }
             if !variant.isEmpty { return ("Orchestrator", variant) }
         }
         guard let space = name.lastIndex(of: " ") else { return (name, nil) }
         let suffix = name[space...].trimmingCharacters(in: CharacterSet(charactersIn: " ()"))
-        guard ["minimal", "low", "medium", "high", "xhigh", "max"].contains(suffix.lowercased())
+        guard ["minimal", "low", "medium", "high", "xhigh", "extra", "max", "off", "none"].contains(suffix.lowercased())
         else { return (name, nil) }
-        return (name[..<space].trimmingCharacters(in: CharacterSet(charactersIn: " ·-")), suffix)
+        return (String(name[..<space]).trimmingCharacters(in: CharacterSet(charactersIn: " ·-")), suffix)
     }
 }

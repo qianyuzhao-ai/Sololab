@@ -450,15 +450,42 @@ import SololabCore
             directory = (folder.path as NSString).expandingTildeInPath
         }
         let id = chat.id
+        chat.modelFallbackPrompt = nil
         let activeCatalog = store?.agentCatalogs[agent]
-        if agent == .agy, chat.modelId == nil, chat.model != agent.defaultModel {
-            // Older records stored only the display name.
-            let matches = activeCatalog?.models.filter { $0.name == chat.model } ?? []
-            guard matches.count == 1 else {
+        if agent == .agy, let activeCatalog, !activeCatalog.models.isEmpty {
+            if chat.modelId == nil && chat.model == agent.defaultModel {
+                chat.fallbackToCatalogDefaultModel(activeCatalog)
+            } else if let resolved = activeCatalog.resolveAntigravitySelection(
+                modelId: chat.modelId,
+                modelName: chat.model,
+                thoughtLevel: chat.thoughtLevel
+            ) {
+                chat.modelId = resolved.modelId
+                chat.model = resolved.modelName
+                chat.thoughtLevel = resolved.thoughtLevel
+                chat.thoughtLevelName = resolved.thoughtLevelName
+            } else {
+                let fallbackName = activeCatalog.currentModelId.flatMap { id in
+                    activeCatalog.models.first { $0.id == id }?.name
+                } ?? "默认模型"
+                chat.modelFallbackPrompt = "无法确认模型「\(chat.model)」，可一键切回 \(fallbackName) 继续发送。"
                 chat.blocks.append(.note("无法确认原会话的模型，请重新选择模型后发送。"))
+                if !clearsDraft {
+                    chat.restoreInputToDraft(text: rawDraft, files: files)
+                }
+                chat.bumpRevision()
+                store?.persist(chat)
                 return false
             }
-            chat.modelId = matches[0].id
+        } else if agent == .agy, chat.modelId == nil, chat.model != agent.defaultModel {
+            chat.modelFallbackPrompt = "无法确认模型「\(chat.model)」，请重新选择模型后发送。"
+            chat.blocks.append(.note("无法确认原会话的模型，请重新选择模型后发送。"))
+            if !clearsDraft {
+                chat.restoreInputToDraft(text: rawDraft, files: files)
+            }
+            chat.bumpRevision()
+            store?.persist(chat)
+            return false
         }
         let submittedModel = chat.modelId ?? chat.model
         let level = chat.thoughtLevel.flatMap { value -> String? in
@@ -633,6 +660,16 @@ import SololabCore
                         } else {
                             // A failed preflight must preserve both the original input and any new edits.
                             chat.restoreInputToDraft(text: rawDraft, files: files)
+                            if agent == .agy,
+                               blocks.contains(where: {
+                                   if case let .note(msg) = $0 { return msg.contains("ACP 未确认所选模型") }
+                                   return false
+                               }) {
+                                let fallbackName = (store?.agentCatalogs[.agy]).flatMap { cat in
+                                    cat.currentModelId.flatMap { id in cat.models.first { $0.id == id }?.name }
+                                } ?? "默认模型"
+                                chat.modelFallbackPrompt = "未能切换到模型「\(chat.model)」，草稿已保留，可改用 \(fallbackName) 发送。"
+                            }
                         }
                         if view.submitted && chat.title == "新聊天" { chat.title = suggestedTitle }
                         let previousDecisionToken = decisions[id]

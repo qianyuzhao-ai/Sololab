@@ -41,6 +41,9 @@ pub struct ChatRecord {
     #[serde(default)]
     #[uniffi(default = None)]
     pub thought_level: Option<String>,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub mode_id: Option<String>,
     pub native: Option<NativeSession>,
     pub draft: String,
     pub files: Vec<String>,
@@ -848,6 +851,7 @@ mod tests {
             model: "gemini".into(),
             model_id: None,
             thought_level: None,
+            mode_id: None,
             native: Some(NativeSession {
                 session_id: "agy-sess-1".into(),
                 cwd: "/tmp".into(),
@@ -895,6 +899,7 @@ mod tests {
             model: "gemini".into(),
             model_id: None,
             thought_level: None,
+            mode_id: None,
             native: Some(NativeSession {
                 session_id: "legacy-1".into(),
                 cwd: "/tmp".into(),
@@ -928,6 +933,7 @@ mod tests {
             model: "codex".into(),
             model_id: None,
             thought_level: None,
+            mode_id: None,
             native: Some(NativeSession {
                 session_id: "cx-1".into(),
                 cwd: "/tmp".into(),

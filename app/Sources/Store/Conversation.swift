@@ -506,6 +506,7 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
     var contextUsage: ContextUsage?
     var availableCommands: [SlashCommandItem] = []
     var commandOutput: EphemeralCommandOutput?
+    var modelFallbackPrompt: String?
     var lastDiagnostic: String?
     var usage: [TurnUsage] = []
     var streamRevision: UInt64 = 0
@@ -674,9 +675,111 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
             availableCommands = catalog.availableCommands
         }
     }
+
+    func fallbackToCatalogDefaultModel(_ catalog: SessionCatalog) {
+        let fallbackId = catalog.currentModelId ?? catalog.models.first?.id
+        if let fallbackId {
+            modelId = fallbackId
+            model = catalog.models.first { $0.id == fallbackId }?.name ?? fallbackId
+            let effort = catalog.effort(for: fallbackId, agent: agent)
+            thoughtLevel = effort.current
+            thoughtLevelName = effort.levels.first { $0.value == effort.current }?.name ?? effort.current
+        }
+        modelFallbackPrompt = nil
+    }
 }
 
 extension SessionCatalog {
+    struct ResolvedModelSelection: Equatable, Sendable {
+        let modelId: String
+        let modelName: String
+        let thoughtLevel: String?
+        let thoughtLevelName: String?
+    }
+
+    private static let legacyVariantSuffixes: Set<String> = [
+        "minimal", "low", "medium", "high", "xhigh", "extra", "max", "off", "none"
+    ]
+
+    /// Normalizes both current ACP `configOptions` IDs and legacy V1 combined model names/IDs
+    /// (such as `Gemini Neon (High)`, `Gemini Neon (Extra)`, or `gemini-4-neon-high`).
+    func resolveAntigravitySelection(
+        modelId: String?,
+        modelName: String,
+        thoughtLevel: String?
+    ) -> ResolvedModelSelection? {
+        guard !models.isEmpty else { return nil }
+
+        func finalize(_ matched: ModelOption, preferredLevel: String?) -> ResolvedModelSelection {
+            let modelEffort = effort(for: matched.id, agent: .agy)
+            guard !modelEffort.levels.isEmpty else {
+                let keepExisting = (matched.effort == nil && matched.id != currentModelId) ? preferredLevel : nil
+                return ResolvedModelSelection(
+                    modelId: matched.id,
+                    modelName: matched.name,
+                    thoughtLevel: keepExisting,
+                    thoughtLevelName: keepExisting
+                )
+            }
+            if let candidate = preferredLevel?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !candidate.isEmpty {
+                let lower = candidate.lowercased()
+                let canonicalValue = (lower == "extra") ? "xhigh" : lower
+                if let levelChoice = modelEffort.levels.first(where: {
+                    $0.value.lowercased() == canonicalValue || $0.name.lowercased() == lower
+                }) {
+                    return ResolvedModelSelection(
+                        modelId: matched.id,
+                        modelName: matched.name,
+                        thoughtLevel: levelChoice.value,
+                        thoughtLevelName: levelChoice.name
+                    )
+                }
+            }
+            let fallbackValue = modelEffort.current
+            let fallbackName = modelEffort.levels.first { $0.value == fallbackValue }?.name ?? fallbackValue
+            return ResolvedModelSelection(
+                modelId: matched.id,
+                modelName: matched.name,
+                thoughtLevel: fallbackValue,
+                thoughtLevelName: fallbackName
+            )
+        }
+
+        // 1. Exact current modelId match
+        if let modelId, let direct = models.first(where: { $0.id == modelId }) {
+            return finalize(direct, preferredLevel: thoughtLevel)
+        }
+
+        // 2. Legacy combined modelId suffix (e.g. `gemini-4-neon-high` -> `gemini-4-neon` + `high`)
+        if let modelId, let dash = modelId.lastIndex(of: "-") {
+            let suffix = String(modelId[modelId.index(after: dash)...]).lowercased()
+            if Self.legacyVariantSuffixes.contains(suffix) {
+                let baseId = String(modelId[..<dash])
+                if let matched = models.first(where: { $0.id == baseId }) {
+                    return finalize(matched, preferredLevel: thoughtLevel ?? suffix)
+                }
+            }
+        }
+
+        // 3. Unique exact display name match
+        let trimmedName = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let exactMatches = models.filter { $0.name.caseInsensitiveCompare(trimmedName) == .orderedSame }
+        if exactMatches.count == 1 {
+            return finalize(exactMatches[0], preferredLevel: thoughtLevel)
+        }
+
+        // 4. Legacy combined display name (e.g. `Gemini Neon (High)` or `Gemini Neon (Extra)`)
+        let (familyName, variant) = ModelMenu.splitVariant(trimmedName)
+        if let variant, familyName != "Orchestrator" {
+            let familyMatches = models.filter { $0.name.caseInsensitiveCompare(familyName) == .orderedSame }
+            if familyMatches.count == 1 {
+                return finalize(familyMatches[0], preferredLevel: thoughtLevel ?? variant)
+            }
+        }
+
+        return nil
+    }
     func resolvedDefaultModelId(preferred preferredModelId: String?) -> String? {
         if let preferredModelId,
            models.contains(where: { $0.id == preferredModelId }) {

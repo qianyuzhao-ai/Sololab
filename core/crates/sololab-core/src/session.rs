@@ -2824,31 +2824,35 @@ impl Catalog {
             if let Some(key) = catalog.model_config_id.as_deref()
                 && let Some(id) = session["sessionId"].as_str()
             {
+                let initial_model_id = catalog.current_model_id.clone();
                 for model in &mut catalog.models {
-                    let effort = if Some(&model.id) == catalog.current_model_id.as_ref() {
-                        super::ModelEffort {
+                    if Some(&model.id) == initial_model_id.as_ref() {
+                        model.effort = Some(super::ModelEffort {
                             current: catalog.current_thought_level.clone(),
                             levels: catalog.thought_levels.clone(),
-                        }
-                    } else {
-                        client.send(
-                            "session/set_config_option",
-                            json!({"sessionId":id,"configId":key,"value":model.id}),
-                        )?;
-                        let selected =
-                            parse_session_catalog_for(Some(program.provider), &client.response().await?);
-                        if selected.current_model_id.as_ref() != Some(&model.id) {
-                            return Err(format!("ACP 未确认切换至 {}", model.name));
-                        }
-                        if catalog.thought_config_id.is_none() {
-                            catalog.thought_config_id = selected.thought_config_id;
-                        }
-                        super::ModelEffort {
-                            current: selected.current_thought_level,
-                            levels: selected.thought_levels,
-                        }
+                        });
+                        continue;
+                    }
+                    client.send(
+                        "session/set_config_option",
+                        json!({"sessionId":id,"configId":key,"value":model.id}),
+                    )?;
+                    let Ok(reply) = client.response().await else {
+                        // A tier-restricted model may reject selection with an RPC error;
+                        // skip its effort probe without losing the rest of the catalog.
+                        continue;
                     };
-                    model.effort = Some(effort);
+                    let selected = parse_session_catalog_for(Some(program.provider), &reply);
+                    if selected.current_model_id.as_ref() != Some(&model.id) {
+                        continue;
+                    }
+                    if catalog.thought_config_id.is_none() {
+                        catalog.thought_config_id = selected.thought_config_id;
+                    }
+                    model.effort = Some(super::ModelEffort {
+                        current: selected.current_thought_level,
+                        levels: selected.thought_levels,
+                    });
                 }
                 if catalog.available_commands.is_empty() && !client.pending_commands.is_empty() {
                     catalog.available_commands = client.pending_commands.clone();
@@ -3930,6 +3934,66 @@ done
         }
         assert!(!engine.has_warm_link("chat-sym".into()));
         assert!(root.join("session_closed").exists());
+
+        engine.shutdown();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn probe_session_catalog_tolerates_unconfirmed_restricted_model() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&root).unwrap();
+        let agy = root.join("agy");
+        let script = r#"#!/bin/sh
+model="gemini-4-hydrogen"
+config_json() {
+    if [ "$model" = "gemini-4-carbon" ]; then
+        printf '[{"id":"model","category":"model","currentValue":"%s","options":[{"value":"gemini-4-hydrogen","name":"Gemini Hydrogen"},{"value":"gemini-4-neon","name":"Gemini Neon"},{"value":"gemini-4-carbon","name":"Gemini Carbon"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"low","name":"Low"},{"value":"medium","name":"Medium"}]}]' "$model"
+    else
+        printf '[{"id":"model","category":"model","currentValue":"%s","options":[{"value":"gemini-4-hydrogen","name":"Gemini Hydrogen"},{"value":"gemini-4-neon","name":"Gemini Neon"},{"value":"gemini-4-carbon","name":"Gemini Carbon"}]},{"id":"thought_level","category":"thought_level","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"}]}]' "$model"
+    fi
+}
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+    case "$line" in
+    *initialize*)
+        echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}' ;;
+    *session/new*)
+        echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessionId":"p-1","configOptions":'"$(config_json)"'}}' ;;
+    *session/set_config_option*)
+        val=$(printf '%s' "$line" | sed -E 's/.*"value":"([^"]+)".*/\1/')
+        if [ "$val" = "gemini-4-neon" ]; then
+            # Simulate restricted model ignored or rejected by CLI
+            echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"configOptions":'"$(config_json)"'}}'
+        else
+            model="$val"
+            echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"configOptions":'"$(config_json)"'}}'
+        fi ;;
+    esac
+done
+"#;
+        std::fs::write(&agy, script).unwrap();
+        std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let engine = crate::Engine::new(
+            Some(agy.to_string_lossy().into_owned()),
+            Provider::Antigravity,
+        );
+        let catalog = engine.discover_catalog().expect("catalog still loads");
+        assert_eq!(catalog.models.len(), 3);
+        assert_eq!(catalog.models[0].id, "gemini-4-hydrogen");
+        assert_eq!(
+            catalog.models[0].effort.as_ref().unwrap().levels.len(),
+            2
+        );
+        // Restricted model was unconfirmed so effort stays None, without breaking Carbon!
+        assert!(catalog.models[1].effort.is_none());
+        assert_eq!(catalog.models[2].id, "gemini-4-carbon");
+        assert_eq!(
+            catalog.models[2].effort.as_ref().unwrap().current.as_deref(),
+            Some("medium")
+        );
 
         engine.shutdown();
         let _ = std::fs::remove_dir_all(&root);

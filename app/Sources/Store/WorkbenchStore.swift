@@ -225,6 +225,7 @@ import SololabCore
             model: chat.model,
             modelId: chat.modelId,
             thoughtLevel: chat.thoughtLevel,
+            modeId: chat.modeId,
             native: chat.native,
             draft: chat.draft.isEmpty ? pending?.text ?? "" : chat.draft,
             files: chat.files.isEmpty ? pending?.files ?? [] : chat.files,
@@ -255,6 +256,7 @@ import SololabCore
         let agent = Agent(provider: record.provider)
         let chat = Conversation(record.title, agent, record.blocks.map(Block.init),
             project: record.project, model: record.model, modelId: record.modelId, thoughtLevel: record.thoughtLevel,
+            modeId: record.modeId, modeName: record.modeId.map { ModeOption.localizedTitle(id: $0) },
             origin: record.interrupted ? .interrupted : (metadataOnly ? .cliHistory : .active), id: id)
         chat.native = record.native
         chat.lastReplyAt = record.lastReplyAt
@@ -850,7 +852,7 @@ import SololabCore
                let activeId = next.currentModelId,
                let idx = next.models.firstIndex(where: { $0.id == activeId }),
                next.models[idx].effort == nil,
-               !next.thoughtLevels.isEmpty {
+               (!next.thoughtLevels.isEmpty || !next.models.isEmpty) {
                 next.models[idx].effort = ModelEffort(
                     current: next.currentThoughtLevel,
                     levels: next.thoughtLevels
@@ -863,13 +865,30 @@ import SololabCore
         agentCatalogs[agent] = resolved
         let preferredModel = preferredDefaultModelId?(agent)
         let preferredThought = preferredDefaultThoughtLevel?(agent)
-        for chat in chats where chat.agent == agent && chat.native == nil && chat.blocks.isEmpty {
-            chat.applyCatalogDefaults(
-                resolved,
-                preferredModelId: preferredModel,
-                preferredThoughtLevel: preferredThought,
-                onlyIfUnset: true
-            )
+        for chat in chats where chat.agent == agent {
+            if chat.native == nil && chat.blocks.isEmpty {
+                chat.applyCatalogDefaults(
+                    resolved,
+                    preferredModelId: preferredModel,
+                    preferredThoughtLevel: preferredThought,
+                    onlyIfUnset: true
+                )
+            } else if agent == .agy,
+                      chat.model != agent.defaultModel,
+                      (chat.modelId == nil || !resolved.models.contains(where: { $0.id == chat.modelId })),
+                      let migrated = resolved.resolveAntigravitySelection(
+                          modelId: chat.modelId,
+                          modelName: chat.model,
+                          thoughtLevel: chat.thoughtLevel
+                      ) {
+                chat.modelId = migrated.modelId
+                chat.model = migrated.modelName
+                chat.thoughtLevel = migrated.thoughtLevel
+                chat.thoughtLevelName = migrated.thoughtLevelName
+            }
+            if let modeId = chat.modeId, let matchedMode = resolved.modes.first(where: { $0.id == modeId }) {
+                chat.modeName = matchedMode.name
+            }
         }
     }
 
@@ -910,7 +929,7 @@ import SololabCore
         if let activeId = incoming.currentModelId,
            let idx = merged.models.firstIndex(where: { $0.id == activeId }),
            merged.models[idx].effort == nil,
-           !incoming.thoughtLevels.isEmpty {
+           (!incoming.thoughtLevels.isEmpty || !incoming.models.isEmpty) {
             merged.models[idx].effort = ModelEffort(
                 current: incoming.currentThoughtLevel,
                 levels: incoming.thoughtLevels

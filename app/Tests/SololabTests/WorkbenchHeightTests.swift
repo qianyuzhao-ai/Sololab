@@ -138,7 +138,8 @@ import Testing
             chat.running = busyWithDraft
             chat.draft = busyWithDraft ? "分屏状态下边运行边输入插话与排队草稿" : ""
             window.setContentSize(size)
-            try await Task.sleep(for: .milliseconds(150))
+            let settleMs = size.width < DS.Size.sidebarAutoCollapseWidth ? 420 : 150
+            try await Task.sleep(for: .milliseconds(settleMs))
             host.layoutSubtreeIfNeeded()
             let views = descendants(host)
             let split = try #require(views.compactMap { $0 as? NSSplitView }.first)

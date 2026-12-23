@@ -349,6 +349,136 @@ import Testing
         #expect(ModelMenu(chat: chat, catalog: catalog).main.last?.selected?.title == "Gemini 4 Carbon")
     }
 
+    @Test func legacyAntigravityVariantNamesAndRejectedModelFallbackPreserveDraft() async throws {
+        let levels = [
+            ConfigOptionChoice(value: "low", name: "Low"),
+            ConfigOptionChoice(value: "medium", name: "Medium"),
+            ConfigOptionChoice(value: "high", name: "High"),
+            ConfigOptionChoice(value: "xhigh", name: "Extra")
+        ]
+        let catalog = SessionCatalog(
+            modelConfigId: "model",
+            currentModelId: "gemini-4-hydrogen",
+            models: [
+                ModelOption(
+                    id: "gemini-4-hydrogen",
+                    name: "Gemini Hydrogen",
+                    effort: ModelEffort(current: "medium", levels: Array(levels.prefix(3)))
+                ),
+                ModelOption(
+                    id: "gemini-4-neon",
+                    name: "Gemini Neon",
+                    effort: ModelEffort(current: "high", levels: levels)
+                ),
+                ModelOption(
+                    id: "gemini-pro-orchestrator-neon",
+                    name: "Orchestrator (Neon)",
+                    effort: ModelEffort(current: nil, levels: [])
+                )
+            ],
+            thoughtConfigId: "thought_level",
+            currentThoughtLevel: "medium",
+            thoughtLevels: Array(levels.prefix(3))
+        )
+
+        // 1. Legacy combined display name `Gemini Neon (Extra)` with nil modelId resolves to `gemini-4-neon` + `xhigh`
+        let resolvedExtra = try #require(catalog.resolveAntigravitySelection(
+            modelId: nil,
+            modelName: "Gemini Neon (Extra)",
+            thoughtLevel: nil
+        ))
+        #expect(resolvedExtra.modelId == "gemini-4-neon")
+        #expect(resolvedExtra.modelName == "Gemini Neon")
+        #expect(resolvedExtra.thoughtLevel == "xhigh")
+        #expect(resolvedExtra.thoughtLevelName == "Extra")
+
+        // 2. Legacy combined modelId `gemini-4-neon-high` resolves to `gemini-4-neon` + `high`
+        let resolvedId = try #require(catalog.resolveAntigravitySelection(
+            modelId: "gemini-4-neon-high",
+            modelName: "Gemini Neon (High)",
+            thoughtLevel: nil
+        ))
+        #expect(resolvedId.modelId == "gemini-4-neon")
+        #expect(resolvedId.thoughtLevel == "high")
+
+        // 3. End-to-end rejected model preserves draft, sets modelFallbackPrompt, and one-click fallback sends on default model
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = root.appendingPathComponent("agy")
+        let script = #"""
+        #!/bin/sh
+        [ "$#" -eq 1 ] && [ "$1" = "acp" ] || exit 64
+        cd "$(dirname "$0")"
+        model="gemini-4-hydrogen"
+        thought="medium"
+        config_json() {
+            printf '[{"id":"model","category":"model","currentValue":"%s","options":[{"value":"gemini-4-hydrogen","name":"Gemini Hydrogen"},{"value":"gemini-4-neon","name":"Gemini Neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"%s","options":[{"value":"low","name":"Low"},{"value":"medium","name":"Medium"},{"value":"high","name":"High"}]}]' "$model" "$thought"
+        }
+        while IFS= read -r line; do
+            id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+            case "$line" in
+            *initialize*)
+                result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}' ;;
+            *session/new*)
+                result='{"sessionId":"fb-1","configOptions":'"$(config_json)"'}' ;;
+            *session/set_config_option*)
+                cfg=$(printf '%s' "$line" | sed -E 's/.*"configId":"([^"]+)".*/\1/')
+                val=$(printf '%s' "$line" | sed -E 's/.*"value":"([^"]+)".*/\1/')
+                # Simulate restricted model gemini-4-neon refusing to activate
+                if [ "$cfg" = "model" ] && [ "$val" != "gemini-4-neon" ]; then model="$val"; fi
+                if [ "$cfg" = "thought_level" ]; then thought="$val"; fi
+                result='{"configOptions":'"$(config_json)"'}' ;;
+            *session/prompt*)
+                printf '%s\n' "$model" >> sent_models
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fb-1","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"fallback-ok"}}}}'
+                result='{"stopReason":"end_turn"}' ;;
+            *) exit 1 ;;
+            esac
+            echo '{"jsonrpc":"2.0","id":'"$id"',"result":'"$result"'}'
+        done
+        """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+
+        let store = WorkbenchStore(chats: [])
+        let engine = RustCoreEngineClient(store: store, endpoints: [.agy: executable])
+        defer { engine.shutdown() }
+        await engine.start(autoSync: false)
+
+        let loadedCatalog = try #require(store.agentCatalogs[.agy])
+        #expect(loadedCatalog.models.count == 2)
+
+        let chat = store.current
+        chat.modelId = "gemini-4-neon"
+        chat.model = "Gemini Neon"
+        chat.draft = "重要草稿不丢失"
+        engine.send(chat)
+
+        let deadline1 = Date().addingTimeInterval(5)
+        while chat.running && Date() < deadline1 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(!chat.running)
+        #expect(chat.draft == "重要草稿不丢失")
+        #expect(chat.modelFallbackPrompt != nil)
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("sent_models").path))
+
+        // One-click fallback switches to CLI default model (Hydrogen) and sends cleanly
+        chat.fallbackToCatalogDefaultModel(loadedCatalog)
+        #expect(chat.modelFallbackPrompt == nil)
+        #expect(chat.modelId == "gemini-4-hydrogen")
+        engine.send(chat)
+        let deadline2 = Date().addingTimeInterval(5)
+        while chat.running && Date() < deadline2 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(!chat.running)
+        #expect(chat.draft.isEmpty)
+        #expect(chat.blocks.last == .prose("fallback-ok"))
+        #expect(try String(contentsOf: root.appendingPathComponent("sent_models"), encoding: .utf8) == "gemini-4-hydrogen\n")
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SOLOLAB_TEST_AGY_CATALOG"] == "1"))
     func liveAntigravityCatalog() async throws {
         let store = WorkbenchStore(chats: [])
