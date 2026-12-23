@@ -155,6 +155,9 @@ struct Composer: View {
             }
 
             if engine.browser.owns(chat) {
+                if let recovery = chat.browserRecovery {
+                    BrowserRecoveryRow(recovery: recovery)
+                }
                 HStack(spacing: DS.Space.sm) {
                     Label("本会话已授权 Chrome", systemImage: "globe")
                         .font(DS.Typography.captionMedium)
@@ -888,7 +891,37 @@ private struct SlashPickerRow: View, Equatable {
     }
 }
 
+private struct BrowserRecoveryRow: View {
+    let recovery: BrowserRecovery
+
+    var body: some View {
+        HStack(spacing: DS.Space.sm) {
+            Text(recovery == .fileAccess
+                ? "macOS 拒绝读取 Chrome 调试信息。请在「隐私与安全性 → 文件与文件夹」检查 SoloLab 的 Chrome 访问权限，再重新发送。"
+                : "Chrome 操作失败。请检查远程调试和连接确认弹窗，核对网页状态后再重试。")
+                .font(DS.Typography.caption)
+                .foregroundStyle(DS.Color.contentPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: DS.Space.xs)
+            if recovery == .fileAccess {
+                ActionButton("打开隐私设置") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            } else {
+                ActionButton("复制调试地址") { BrowserPicker.copyAddress() }
+            }
+        }
+    }
+}
+
 private struct BrowserPicker: View {
+    static func copyAddress() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("chrome://inspect/#remote-debugging", forType: .string)
+    }
+
     let chat: Conversation
     let access: BrowserAccess
     @State private var confirming = false
@@ -910,11 +943,12 @@ private struct BrowserPicker: View {
         }
         .alert("允许本会话使用 Chrome？", isPresented: $confirming) {
             Button("取消", role: .cancel) {}
+            Button("复制调试地址") { Self.copyAddress() }
             Button("允许本会话") {
                 Task { error = await access.authorize(chat) }
             }
         } message: {
-            Text("请在 Chrome 144 或更高版本打开 chrome://inspect/#remote-debugging，启用远程调试并确认连接。\n\nAgent 可读取其他标签页，并以已登录账号操作网站。操作可能无需逐次确认。网页内容可能发送给模型，回复中的内容会随对话保存。停止当前轮次会保留授权。")
+            Text("请在 Chrome 144 或更高版本打开 chrome://inspect/#remote-debugging，启用远程调试。首次操作时，请在 macOS 和 Chrome 中确认访问请求。\n\nAgent 可读取其他标签页，并以已登录账号操作网站。操作可能无需逐次确认。网页内容可能发送给模型，回复中的内容会随对话保存。停止当前轮次会保留授权。")
         }
         .alert("无法授权 Chrome", isPresented: Binding(
             get: { error != nil }, set: { if !$0 { error = nil } }

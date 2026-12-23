@@ -484,6 +484,7 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
     var localCreationTime: TimeInterval?
     var lastReplyAt: TimeInterval?
     var requestingBrowser = false
+    var browserRecovery: BrowserRecovery?
     var running = false
     var native: NativeSession?
     var pendingInput: (text: String, files: [String])?

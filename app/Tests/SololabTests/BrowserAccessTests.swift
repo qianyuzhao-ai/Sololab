@@ -4,6 +4,16 @@ import Testing
 @testable import Sololab
 
 @MainActor struct BrowserAccessTests {
+    @Test func recoveryRequiresCurrentBrowserFailure() {
+        let response = Block.prose("EPERM DevToolsActivePort")
+        let failure = Block.tool(ToolItem(kind: .mcp, title: "Chrome · 浏览器操作", status: .failed))
+        let success = Block.tool(ToolItem(kind: .mcp, title: "Chrome · 浏览器操作"))
+        #expect(BrowserRecovery.detect(in: [response]) == nil)
+        #expect(BrowserRecovery.detect(in: [failure]) == .connection)
+        #expect(BrowserRecovery.detect(in: [failure, response]) == .fileAccess)
+        #expect(BrowserRecovery.detect(in: [failure, response, success]) == nil)
+    }
+
     @Test func authorizationFollowsChatAndProviderWithoutSending() async {
         let chat = Conversation("浏览器测试", .codex, project: nil)
         chat.draft = "保留草稿"

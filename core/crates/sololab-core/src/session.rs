@@ -60,6 +60,7 @@ struct Permission {
 
 struct Turn {
     browser_calls: HashSet<String>,
+    browser_denied: HashSet<String>,
     turn_start: usize,
     is_replay: bool,
     provider: Option<Provider>,
@@ -1808,6 +1809,7 @@ impl Turn {
     fn new_with_mode(turn_start: usize, is_replay: bool) -> Self {
         Self {
             browser_calls: HashSet::new(),
+            browser_denied: HashSet::new(),
             turn_start,
             is_replay,
             provider: None,
@@ -2046,6 +2048,11 @@ impl Turn {
                     self.browser_calls.insert(tool_id.to_owned());
                 }
                 if self.browser_calls.contains(tool_id) {
+                    if !self.is_replay && (super::browser::access_denied(&event["rawOutput"])
+                        || super::browser::access_denied(&event["content"]))
+                    {
+                        self.browser_denied.insert(tool_id.to_owned());
+                    }
                     let images = (!self.is_replay)
                         .then(|| event["content"].as_array())
                         .flatten()
@@ -2056,7 +2063,7 @@ impl Turn {
                             .iter_mut()
                             .rev()
                             .find(|block| matches!(block, Output::Tool {id, ..} if id == tool_id));
-                        if let Some(block) = existing {
+                        let block = if let Some(block) = existing {
                             let Output::Tool {
                                 status,
                                 media,
@@ -2075,12 +2082,19 @@ impl Turn {
                                 parsed_status.unwrap_or(*status),
                                 contents,
                             );
+                            block
                         } else {
                             v.blocks.push(super::browser::tool(
                                 tool_id.into(),
                                 parsed_status.unwrap_or(ToolStatus::Pending),
                                 images.unwrap_or_default(),
                             ));
+                            v.blocks.last_mut().unwrap()
+                        };
+                        if self.browser_denied.contains(tool_id)
+                            && let Output::Tool { detail, .. } = block
+                        {
+                            *detail = "macOS 拒绝读取 Chrome 的 DevToolsActivePort。请在系统设置的「隐私与安全性 → 文件与文件夹」中检查 SoloLab 权限。".into();
                         }
                     });
                     return;

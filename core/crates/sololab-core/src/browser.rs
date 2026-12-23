@@ -35,15 +35,27 @@ impl Grant {
             }
             _ => {}
         }
-        let command = dir.join("1.17.0/chrome-devtools-mcp");
-        if !command.is_absolute()
-            || !command
-                .metadata()
-                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        let package = dir.join("1.17.0");
+        let command = package.join("chrome-devtools-mcp");
+        let executable = |path: &Path| {
+            path.is_absolute()
+                && path
+                    .metadata()
+                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        };
+        if !executable(&command)
+            || !package
+                .join("node_modules/.bin/chrome-devtools-mcp")
+                .is_file()
         {
-            return Err(
-                "请先运行 scripts/install-browser-mcp.sh 安装固定版本的浏览器服务。".into(),
-            );
+            return Err("浏览器服务缺失或安装不完整。请在 SoloLab 仓库根目录运行 ./scripts/install-browser-mcp.sh 后重试。".into());
+        }
+        // Older launchers predate the path record. Never execute a CLI to probe it.
+        let node = package.join("node-path");
+        if node.exists()
+            && !std::fs::read_to_string(node).is_ok_and(|s| executable(Path::new(s.trim_end())))
+        {
+            return Err("找不到安装时使用的 Node.js。请恢复 Node.js 后重新运行 ./scripts/install-browser-mcp.sh。".into());
         }
         let mut marker = OpenOptions::new()
             .create(true)
@@ -250,6 +262,14 @@ for line in sys.stdin:
         let id = "chat";
         assert!(engine.grant_browser(id.into(), &dir).is_err());
         fs::hard_link(&mock, dir.join("1.17.0/chrome-devtools-mcp")).unwrap();
+        assert!(engine.grant_browser(id.into(), &dir).is_err());
+        let bin = dir.join("1.17.0/node_modules/.bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::hard_link(&mock, bin.join("chrome-devtools-mcp")).unwrap();
+        let node = dir.join("1.17.0/node-path");
+        fs::write(&node, "/missing/node").unwrap();
+        assert!(engine.grant_browser(id.into(), &dir).is_err());
+        fs::write(&node, mock.to_str().unwrap()).unwrap();
         let marker = dir.join("owner");
         fs::write(&marker, unsafe { libc::getpgrp() }.to_string()).unwrap();
         assert!(engine.grant_browser(id.into(), &dir).is_err());
@@ -404,4 +424,35 @@ fn browser_media_is_live_only() {
         let replay = super::session::replay_frames("s", &frames, true);
         assert!(matches!(&replay.blocks[..],[Output::Tool{media,..}] if media.is_empty()));
     }
+}
+
+// Return only a fixed explanation. Never copy the browser path or page text.
+pub(crate) fn access_denied(value: &Value) -> bool {
+    match value {
+        Value::String(s) => {
+            s.contains("DevToolsActivePort")
+                && ["EPERM", "EACCES", "blocked reading", "permission denied"]
+                    .iter()
+                    .any(|part| s.contains(part))
+        }
+        Value::Array(items) => items.iter().any(access_denied),
+        Value::Object(fields) => fields.values().any(access_denied),
+        _ => false,
+    }
+}
+
+#[test]
+fn browser_permission_failure_is_sanitized() {
+    let frames = [
+        json!({"sessionUpdate":"tool_call","title":"sololab-browser: new_page"}),
+        json!({"sessionUpdate":"tool_call_update","rawOutput":{"error":"EPERM: /private/secret/DevToolsActivePort"}}),
+        json!({"sessionUpdate":"tool_call_update","status":"failed"}),
+    ].map(|mut update| {
+        update["toolCallId"] = json!("test");
+        json!({"method":"session/update","params":{"sessionId":"s","update":update}}).to_string()
+    });
+    let result = super::session::replay_frames("s", &frames, false);
+    assert!(
+        matches!(&result.blocks[..],[super::Output::Tool{detail,status:super::ToolStatus::Failed,..}] if detail.contains("DevToolsActivePort") && !detail.contains("secret"))
+    );
 }

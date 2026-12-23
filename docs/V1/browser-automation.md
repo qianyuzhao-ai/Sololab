@@ -80,6 +80,15 @@ Chrome DevTools MCP
 - Antigravity 1.6.2 的取消审批对照组未触发点击。复测仅对当前测试会话、指定服务及测试操作选择 `allow_once`。同一个 `new_page` 的 `toolCallId` 出现两次审批请求，客户端应逐条响应 JSON-RPC 请求，不能仅按工具 ID 去重。
 - 测试未经过 Sololab 应用，未验证 macOS 应用控制权限、日常 Chrome 的连接确认弹窗、崩溃回收或会话独占。
 
+### macOS 安装版验收
+
+2026-12-23，临时签名的调试版通过 Antigravity 发起 `new_page`，MCP 返回读取 `DevToolsActivePort` 被 macOS 拒绝（`EPERM`）。已撤销会话授权并恢复 Chrome 调试设置。尚未验证开发者签名安装版能在日常 Chrome 中完成点击。签名不能代替用户授权。
+
+1. 退出调试版，安装后从「应用程序」启动 SoloLab。启用 Chrome 远程调试，在新对话里点击地球图标并选择「允许本会话」。
+2. 发送「只用 sololab-browser 新开 https://example.com/，读取标题与首个链接文字，不操作其他标签页」。按实际提示分别处理 macOS、ACP 和 Chrome 的访问请求。
+3. 确认 Chrome 出现新页、对话中有成功的工具记录，回复与页面一致。撤销授权后确认地球图标恢复。完成测试后将远程调试恢复原状。
+4. 若报文件访问受限，检查「系统设置 → 隐私与安全性 → 文件与文件夹」中对应宿主的权限。未出现可用权限项时保留错误提示，不自动改连其他端口，不要求授予完全磁盘访问权限。
+
 ### Rust 授权接口与回收
 
 - 显式运行 [安装脚本](../../scripts/install-browser-mcp.sh) 将固定版本服务装入 `~/.local/share/sololab/browser/1.17.0`。启动器记录 Node 的绝对路径。应用不自动安装，不接受来自工作区的 MCP 命令。

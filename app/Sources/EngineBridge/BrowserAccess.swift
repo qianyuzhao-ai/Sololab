@@ -2,6 +2,27 @@ import Foundation
 import Observation
 import SololabCore
 
+enum BrowserRecovery: Equatable {
+    case fileAccess, connection
+
+    static func detect(in blocks: [Block]) -> Self? {
+        // Some adapters put the cause only in the reply. Require a failed browser
+        // tool from this turn before considering any reply text.
+        guard let latest = blocks.reversed().compactMap({ block -> ToolItem? in
+            guard case let .tool(tool) = block, tool.kind == .mcp,
+                  tool.title == "Chrome · 浏览器操作" else { return nil }
+            return tool
+        }).first, latest.status == .failed else { return nil }
+        if latest.detail.contains("DevToolsActivePort") { return .fileAccess }
+        for case let .prose(text) in blocks where text.contains("DevToolsActivePort") {
+            if text.contains("EPERM") || text.contains("EACCES") || text.contains("blocked reading") {
+                return .fileAccess
+            }
+        }
+        return .connection
+    }
+}
+
 /// Only the Rust grant owns access. Never restore authorization from a saved chat.
 @Observable @MainActor final class BrowserAccess {
     private(set) var status: BrowserStatus = .available
@@ -65,6 +86,7 @@ import SololabCore
     }
 
     func revoke(_ chat: Conversation) {
+        chat.browserRecovery = nil
         engines[chat.agent]?.revokeBrowser(id: chat.id.uuidString)
         refresh()
     }

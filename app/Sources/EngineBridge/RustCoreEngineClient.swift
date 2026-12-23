@@ -372,6 +372,7 @@ import SololabCore
             chat.blocks.append(.note(error))
             return false
         }
+        chat.browserRecovery = nil
         var start = chat.blocks.count
         var isEphemeral = files.isEmpty && SkillCatalog.isEphemeralSlashCommand(trimmed, for: agent)
         let names = files.map { URL(fileURLWithPath: $0).lastPathComponent }
@@ -547,6 +548,10 @@ import SololabCore
                         }
                     }
                     if !view.running {
+                        if case let .authorized(owner, provider) = core.browserStatus(),
+                           owner == id.uuidString, provider == agent.provider, !stoppedByUser.contains(id) {
+                            chat.browserRecovery = BrowserRecovery.detect(in: blocks)
+                        }
                         if chat.isComposerLocked || core.browserStatus() == .unconfirmed {
                             core.revokeBrowser(id: id.uuidString)
                         }
