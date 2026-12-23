@@ -82,7 +82,7 @@ Chrome DevTools MCP
 
 ### macOS 安装版验收
 
-2026-12-23，临时签名的调试版通过 Antigravity 发起 `new_page`，MCP 返回读取 `DevToolsActivePort` 被 macOS 拒绝（`EPERM`）。已撤销会话授权并恢复 Chrome 调试设置。尚未验证开发者签名安装版能在日常 Chrome 中完成点击。签名不能代替用户授权。
+2026-12-23，临时签名的调试版通过 Antigravity 发起 `new_page`，MCP 返回读取 `DevToolsActivePort` 被 macOS 拒绝（`EPERM`）。已撤销会话授权并恢复 Chrome 调试设置。安装版获授权后成功打开网页。使用同一 Apple Development 证书重签 Debug 副本后，Antigravity 在日常 Chrome 中打开本地测试页、点击按钮、读回与服务端一致的随机值并关闭测试页。Debug 构建默认选择唯一可用的 Apple Development 身份，否则使用临时签名。可通过 `SOLOLAB_MAC_IDENTITY` 指定证书或传入 `-` 使用临时签名。签名不能代替用户授权。
 
 1. 退出调试版，安装后从「应用程序」启动 SoloLab。启用 Chrome 远程调试，在新对话里点击地球图标并选择「允许本会话」。
 2. 发送「只用 sololab-browser 新开 https://example.com/，读取标题与首个链接文字，不操作其他标签页」。按实际提示分别处理 macOS、ACP 和 Chrome 的访问请求。

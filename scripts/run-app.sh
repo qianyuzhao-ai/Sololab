@@ -80,7 +80,18 @@ if [[ "$profile" == release ]]; then
         }
     fi
 else
-    codesign --force --sign - "$bundle"
+    # Prefer a stable development identity so macOS can recognize rebuilt apps.
+    identity="${SOLOLAB_MAC_IDENTITY:-}"
+    if [[ -z "$identity" ]]; then
+        identities=$(security find-identity -v -p codesigning | awk '/"Apple Development:/ {print $2}' || true)
+        if [[ "$identities" =~ ^[[:xdigit:]]{40}$ ]]; then
+            identity="$identities"
+        else
+            echo "未找到唯一的 Apple Development 身份，使用临时签名。可设置 SOLOLAB_MAC_IDENTITY 指定证书。" >&2
+            identity=-
+        fi
+    fi
+    codesign --force --sign "$identity" "$bundle"
 fi
 codesign --verify --strict "$bundle"
 
