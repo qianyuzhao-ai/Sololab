@@ -29,16 +29,16 @@ import Testing
         let response = Block.prose("EPERM DevToolsActivePort")
         let failure = Block.tool(ToolItem(kind: .mcp, title: "Chrome · 浏览器操作", status: .failed))
         let success = Block.tool(ToolItem(kind: .mcp, title: "Chrome · 浏览器操作"))
-        #expect(BrowserRecovery.detect(in: [response]) == nil)
-        #expect(BrowserRecovery.detect(in: [failure]) == .operation)
-        #expect(BrowserRecovery.detect(in: [failure, response]) == .fileAccess)
-        #expect(BrowserRecovery.detect(in: [response, failure]) == .operation)
-        #expect(BrowserRecovery.detect(in: [failure, .prompt("下一轮", []), response]) == nil)
-        #expect(BrowserRecovery.detect(in: [failure, response, success]) == nil)
+        #expect(BrowserTurnReport.inspect([response]) == .noRecord)
+        #expect(BrowserTurnReport.inspect([failure]) == .failed(.operation))
+        #expect(BrowserTurnReport.inspect([failure, response]) == .failed(.fileAccess))
+        #expect(BrowserTurnReport.inspect([response, failure]) == .failed(.operation))
+        #expect(BrowserTurnReport.inspect([failure, .prompt("下一轮", []), response]) == .noRecord)
+        #expect(BrowserTurnReport.inspect([failure, response, success]) == .reported)
         let timeout = Block.tool(ToolItem(kind: .mcp, title: "Chrome · 浏览器操作", status: .failed, browserFailure: .timeout))
-        #expect(BrowserRecovery.detect(in: [failure, timeout, response]) == .timeout)
+        #expect(BrowserTurnReport.inspect([failure, timeout, response]) == .failed(.timeout))
         let interrupted = Block.tool(ToolItem(kind: .mcp, title: "Chrome · 浏览器操作", status: .interrupted))
-        #expect(BrowserRecovery.detect(in: [interrupted]) == .interrupted)
+        #expect(BrowserTurnReport.inspect([interrupted]) == .failed(.interrupted))
     }
 
     @Test func browserScreenshotsStayOutOfSnapshotsAndReconciledHistory() throws {
@@ -96,16 +96,25 @@ import Testing
         #expect(access.status == .available && chat.draft == "保留草稿")
     }
 
-    @Test func unsupportedACPVersionRestoresInputBeforeSubmitting() async throws {
+    @Test(arguments: ["unknown", "2.16.1"])
+    func unsupportedOrSilentAdapterCannotSupplyBrowserEvidence(version: String) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let executable = root.appendingPathComponent("codex-acp")
         let script = """
         #!/bin/sh
+        set -eu
         read -r hello
-        echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"@agentclientprotocol/codex-acp","version":"unknown"},"agentCapabilities":{"loadSession":true}}}'
-        if read -r unexpected; then touch unexpected; fi
+        echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"@agentclientprotocol/codex-acp","version":"\(version)"},"agentCapabilities":{"loadSession":true}}}'
+        read -r session
+        touch new-session
+        case "$session" in *sololab-browser*) touch injected ;; esac
+        echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"silent"}}'
+        read -r prompt
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"silent","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"操作成功"}}}}'
+        echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+        read -r unexpected || true
         """
         try script.write(to: executable, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
@@ -126,10 +135,19 @@ import Testing
         for _ in 0..<300 where chat.running {
             try await Task.sleep(for: .milliseconds(10))
         }
-        #expect(!chat.running && chat.native == nil)
-        #expect(chat.draft.contains(original) && chat.draft.contains("新输入"))
-        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("unexpected").path))
-        #expect(chat.blocks.contains { if case let .note(text) = $0 { text.contains("未通过浏览器验证") } else { false } })
-        #expect(engine.browser.owns(chat) && chat.browserRecovery == nil)
+        #expect(!chat.running && engine.browser.owns(chat))
+        if version == "unknown" {
+            #expect(chat.native == nil && chat.browserReport == nil)
+            #expect(chat.draft.contains(original) && chat.draft.contains("新输入"))
+            #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("new-session").path))
+            #expect(chat.blocks.contains { if case let .note(text) = $0 { text.contains("未通过浏览器验证") } else { false } })
+        } else {
+            #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("injected").path))
+            #expect(chat.native?.sessionId == "silent" && chat.draft == "新输入")
+            #expect(chat.blocks.last == .prose("操作成功"))
+            #expect(chat.browserReport == .noRecord)
+            engine.browser.revoke(chat)
+            #expect(chat.browserReport == nil)
+        }
     }
 }

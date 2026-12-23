@@ -155,14 +155,16 @@ struct Composer: View {
             }
 
             if engine.browser.owns(chat) {
-                if let recovery = chat.browserRecovery {
+                if let recovery = chat.browserReport?.failure {
                     BrowserRecoveryRow(recovery: recovery)
                 }
                 HStack(spacing: DS.Space.sm) {
-                    Label("本会话已授权 Chrome", systemImage: "globe")
+                    let noRecord = chat.browserReport == .noRecord
+                    Label(noRecord ? "Chrome 已授权 · 本轮无操作记录" : "本会话已授权 Chrome", systemImage: "globe")
                         .font(DS.Typography.captionMedium)
                         .foregroundStyle(DS.Color.contentPrimary)
                         .lineLimit(1)
+                        .help(noRecord ? "本轮未收到 Chrome 工具记录，无法确认网页操作是否执行。" : "仅当前会话已获得 Chrome 授权。")
                     Spacer()
                     ActionButton(busy ? "停止并撤权" : "撤销授权") {
                         if busy { engine.stop(chat) }
@@ -897,7 +899,7 @@ private struct SlashPickerRow: View, Equatable {
 }
 
 struct BrowserRecoveryRow: View {
-    let recovery: BrowserRecovery
+    let recovery: BrowserFailure
 
     private var message: String {
         switch recovery {

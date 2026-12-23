@@ -1,4 +1,5 @@
 import AppKit
+import SololabCore
 import SwiftUI
 import Testing
 @testable import Sololab
@@ -31,7 +32,7 @@ import Testing
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     // No grant is acquired, so inject only the notice alongside
                     // the real transcript, composer, and queue in this host.
-                    if let recovery = chat.browserRecovery {
+                    if let recovery = chat.browserReport?.failure {
                         BrowserRecoveryRow(recovery: recovery)
                             .padding(.horizontal, DS.Space.xxxl)
                     }
@@ -46,12 +47,12 @@ import Testing
         defer { window.contentView = nil }
 
         func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap { descendants($0) } }
-        let cases: [BrowserRecovery?] = [
+        let cases: [BrowserFailure?] = [
             nil, .fileAccess, .connection, .timeout, .pageUnavailable,
             .elementChanged, .dialog, .operation, .interrupted, nil
         ]
         for (index, recovery) in cases.enumerated() {
-            chat.browserRecovery = recovery
+            chat.browserReport = recovery.map(BrowserTurnReport.failed)
             chat.draft = recovery == nil ? "" : String(repeating: "多行输入\n", count: 12)
             chat.queuedPrompts = recovery == nil ? [] : [QueuedPrompt(text: "核对后继续")]
             let size = index.isMultiple(of: 2) ? NSSize(width: 950, height: 755) : NSSize(width: 900, height: 620)

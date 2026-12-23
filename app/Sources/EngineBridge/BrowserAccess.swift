@@ -2,29 +2,36 @@ import Foundation
 import Observation
 import SololabCore
 
-typealias BrowserRecovery = BrowserFailure
+enum BrowserTurnReport: Equatable {
+    case noRecord
+    case reported
+    case failed(BrowserFailure)
 
-extension BrowserFailure {
-    static func detect(in blocks: [Block]) -> Self? {
+    var failure: BrowserFailure? {
+        if case let .failed(reason) = self { return reason }
+        return nil
+    }
+
+    static func inspect(_ blocks: [Block]) -> Self {
         // Prefer a typed cause from the latest call. A few adapters only mention
         // file access in the subsequent reply. Never consult an older turn.
         var denied = false
         for block in blocks.reversed() {
             switch block {
             case .prompt:
-                return nil
+                return .noRecord
             case let .prose(text) where text.contains("DevToolsActivePort"):
                 denied = denied || text.contains("EPERM") || text.contains("EACCES") || text.contains("blocked reading")
             case let .tool(tool) where tool.isBrowserOperation:
-                if tool.status == .interrupted { return .interrupted }
-                guard tool.status == .failed else { return nil }
-                if let cause = tool.browserFailure { return cause }
-                return denied ? .fileAccess : .operation
+                if tool.status == .completed { return .reported }
+                guard tool.status == .failed else { return .failed(.interrupted) }
+                if let cause = tool.browserFailure { return .failed(cause) }
+                return .failed(denied ? .fileAccess : .operation)
             default:
                 continue
             }
         }
-        return nil
+        return .noRecord
     }
 }
 
@@ -98,7 +105,7 @@ extension BrowserFailure {
     }
 
     func revoke(_ chat: Conversation) {
-        chat.browserRecovery = nil
+        chat.browserReport = nil
         engines[chat.agent]?.revokeBrowser(id: chat.id.uuidString)
         refresh()
     }

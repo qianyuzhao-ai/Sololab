@@ -44,7 +44,7 @@ import Testing
         engine.onReplyCompleted = { _, ok in results.append(ok) }
         chat.draft = "打开网页"
         engine.send(chat)
-        try await waitUntil { BrowserRecovery.detect(in: chat.blocks) == .timeout }
+        try await waitUntil { BrowserTurnReport.inspect(chat.blocks) == .failed(.timeout) }
         chat.draft = "后续操作"
         engine.enqueue(chat)
         chat.draft = "保留编辑"
