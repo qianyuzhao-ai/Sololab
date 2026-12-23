@@ -58,6 +58,9 @@ for line in sys.stdin:
                  'params':{'sessionId':'original','update':update}}),flush=True)
             if os.path.exists('disconnect'): os._exit(1)
             open('waiting','w').close()
+            for _ in range(1000):
+                if not os.path.exists('survive-host'): break
+                time.sleep(.01)
             continue
         result={'stopReason':'end_turn'}
     elif method=='session/cancel':
@@ -237,6 +240,80 @@ fn browser_lifecycle_across_engines() {
     ));
     engine.shutdown();
     other.shutdown();
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn browser_crash_blocks_handoff_until_the_old_group_exits() {
+    use std::process::{Command, Stdio};
+    const HOST: &str = "SOLOLAB_TEST_BROWSER_HOST";
+    if let Some(root) = std::env::var_os(HOST) {
+        // Run the production engine in its own disposable host so the parent
+        // can interrupt it without invoking Engine::drop or the shutdown hook.
+        let dir = PathBuf::from(root);
+        let engine = Engine::new(
+            Some(dir.join("mock-acp").display().to_string()),
+            Provider::Codex,
+        );
+        engine.grant_browser("old".into(), &dir).unwrap();
+        assert_eq!(
+            engine.submit(
+                "old".into(),
+                Some(dir.display().to_string()),
+                "test".into(),
+                vec![],
+                None,
+                vec![],
+                None
+            ),
+            None
+        );
+        thread::sleep(Duration::from_secs(15));
+        panic!("test host was not terminated by parent");
+    }
+    let _guard = TEST_GRANT.lock().unwrap();
+    let (dir, engine) = mock_installation();
+    let marker = dir.join("owner");
+    fs::write(dir.join("pause"), "").unwrap();
+    fs::write(dir.join("survive-host"), "").unwrap();
+    let mut host = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", thread::current().name().unwrap()])
+        .env(HOST, &dir)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    for _ in 0..500 {
+        if dir.join("waiting").exists() || host.try_wait().unwrap().is_some() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(dir.join("waiting").exists());
+    let pid = fs::read_to_string(&marker).unwrap().parse().unwrap();
+    assert!(
+        engine
+            .grant_browser("new".into(), &dir)
+            .unwrap_err()
+            .contains("其他应用实例")
+    );
+    host.kill().unwrap();
+    host.wait().unwrap();
+    assert!(!sololab_acp::Connection::group_exited(pid));
+    assert!(engine.grant_browser("new".into(), &dir).is_err());
+    assert_eq!(engine.browser_status(), BrowserStatus::Unconfirmed);
+    fs::remove_file(dir.join("survive-host")).unwrap();
+    for _ in 0..300 {
+        if sololab_acp::Connection::group_exited(pid) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(sololab_acp::Connection::group_exited(pid));
+    engine.grant_browser("new".into(), &dir).unwrap();
+    engine.revoke_browser("new".into());
+    assert_eq!(engine.browser_status(), BrowserStatus::Available);
+    assert!(fs::read(&marker).unwrap().is_empty());
+    engine.shutdown();
     fs::remove_dir_all(dir).unwrap();
 }
 

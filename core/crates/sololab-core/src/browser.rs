@@ -91,13 +91,17 @@ impl Grant {
             .map_err(|_| "其他应用实例正在占用 Chrome。")?;
         let mut previous = String::new();
         marker.read_to_string(&mut previous).map_err(|_| WARNING)?;
-        if !previous.is_empty()
-            && !previous
+        if !previous.is_empty() {
+            if !previous
                 .parse()
                 .is_ok_and(sololab_acp::Connection::group_exited)
-        {
-            *status = BrowserStatus::Unconfirmed;
-            return Err(WARNING.into());
+            {
+                *status = BrowserStatus::Unconfirmed;
+                return Err(WARNING.into());
+            }
+            // This host may revoke the grant before its first turn. Clear the
+            // verified dead group now, before that numeric ID can be reused.
+            marker.set_len(0).map_err(|_| WARNING)?;
         }
         *status = BrowserStatus::Authorized { id, provider };
         Ok(Arc::new(Self { package, marker }))
