@@ -3,6 +3,8 @@ import SololabCore
 import Testing
 @testable import Sololab
 
+private let isolatedBrowserHome = ProcessInfo.processInfo.environment["SOLOLAB_TEST_BROWSER_HOME"]
+
 @Suite(.serialized) @MainActor struct BrowserAccessTests {
     @Test func cancelledBrowserCallStopsSpinningAndDoesNotLookSuccessful() throws {
         let call = #"{"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"tool_call","toolCallId":"b","title":"sololab-browser: new_page","status":"in_progress"}}}"#
@@ -60,7 +62,9 @@ import Testing
         #expect(try Block(#require(other.stored)) == other)
     }
 
-    @Test func authorizationFollowsChatAndProviderWithoutSending() async {
+    @Test(.enabled(if: isolatedBrowserHome != nil, "用 python3 scripts/test-app.py 隔离 Chrome 占用记录"))
+    func authorizationFollowsChatAndProviderWithoutSending() async throws {
+        try #require(isolatedBrowserHome == ProcessInfo.processInfo.environment["HOME"])
         let chat = Conversation("浏览器测试", .codex, project: nil)
         chat.draft = "保留草稿"
         let other = Conversation("其他对话", .agy, project: nil)
@@ -78,11 +82,7 @@ import Testing
         chat.running = false
         let error = await access.authorize(chat)
         #expect(chat.draft == "保留草稿" && !chat.requestingBrowser && !chat.running)
-        if let error {
-            #expect(error.contains("install-browser-mcp.sh") && !access.owns(chat))
-            return
-        }
-        #expect(access.owns(chat))
+        try #require(error == nil && access.owns(chat))
         store.current = other
         #expect(access.owns(chat) && !access.owns(other))
         let blocked = await access.authorize(other)
@@ -96,8 +96,10 @@ import Testing
         #expect(access.status == .available && chat.draft == "保留草稿")
     }
 
-    @Test(arguments: ["unknown", "2.16.1"])
+    @Test(.enabled(if: isolatedBrowserHome != nil, "用 python3 scripts/test-app.py 隔离 Chrome 占用记录"),
+          arguments: ["unknown", "2.16.1"])
     func unsupportedOrSilentAdapterCannotSupplyBrowserEvidence(version: String) async throws {
+        try #require(isolatedBrowserHome == ProcessInfo.processInfo.environment["HOME"])
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -126,10 +128,8 @@ import Testing
         let chat = store.current
         let original = "  打开测试页\n"
         chat.draft = original
-        if let error = await engine.browser.authorize(chat) {
-            #expect(error.contains("install-browser-mcp.sh") && chat.draft == original)
-            return
-        }
+        let error = await engine.browser.authorize(chat)
+        try #require(error == nil && engine.browser.owns(chat))
         engine.send(chat)
         chat.draft = "新输入"
         for _ in 0..<300 where chat.running {

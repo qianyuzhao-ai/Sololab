@@ -148,6 +148,8 @@ Chrome DevTools MCP
 
 ### P1 异常与恢复复验
 
+常规 Swift 回归在仓库根目录运行 `./scripts/build-core.sh && python3 scripts/test-app.py`。脚本为测试进程创建临时主目录和不可用的模拟服务，ACP 入口也由测试提供。测试意外启动服务或退出时未清理占用记录都会报错。直接运行 `swift test --package-path app` 会跳过需要独立占用目录的两项集成测试，以免抢占日常会话。持续集成使用隔离脚本。
+
 [隔离验收](../../core/crates/sololab-core/src/browser/live.rs)默认跳过。需要本机已安装 Google Chrome、按上文配置的 MCP 服务和可用的 ACP 账号。下列命令分别发起八轮真实请求，会使用相应账号额度。反重力按新会话默认的完全访问模式运行。测试仅向 Agent 提供回环测试地址，要求只使用注入的浏览器工具。临时浏览器配置不包含日常登录信息，不能把提示词当成权限隔离。
 
 ```sh

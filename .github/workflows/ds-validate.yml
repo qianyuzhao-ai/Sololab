@@ -17,4 +17,4 @@ jobs:
       - name: Build Sololab
         run: swift build --package-path app
       - name: Run Unit Tests
-        run: swift test --package-path app
+        run: python3 scripts/test-app.py
