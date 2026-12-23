@@ -10,6 +10,7 @@ import SwiftUI
     private let deepSeekSecretStore: KeychainSecretStore
     private let notchCoordinator: NotchCoordinator
     private let quota: QuotaController
+    private let sessionSummary: SessionSummaryController
     private let voiceInput: VoiceInputController
     private let screenshot: ScreenshotController
     @State private var settingsSection = SettingsSection.general
@@ -48,9 +49,24 @@ import SwiftUI
             engine: engineClient,
             notchCoordinator: sharedNotchCoordinator
         )
-        engineClient.onReplyCompleted = { [weak notificationCoordinator, weak quotaController] chat, succeeded in
+        let summaryController = SessionSummaryController()
+        engineClient.onTurnWillStart = { [weak summaryController, weak workspace] chat in
+            guard let workspace else { return }
+            summaryController?.handleTurnWillStart(
+                for: chat,
+                workspacePath: workspace.resolvedWorkspacePath(for: chat)
+            )
+        }
+        engineClient.onReplyCompleted = { [weak notificationCoordinator, weak quotaController, weak summaryController, weak workspace] chat, succeeded in
             notificationCoordinator?.handleReplyCompleted(for: chat, succeeded: succeeded)
             quotaController?.markDirty()
+            if let workspace {
+                summaryController?.handleTurnCompleted(
+                    for: chat,
+                    workspacePath: workspace.resolvedWorkspacePath(for: chat),
+                    isCurrentChat: workspace.current.id == chat.id
+                )
+            }
         }
         engineClient.onActionRequired = { [weak notificationCoordinator] chat, decision in
             notificationCoordinator?.handleActionRequired(for: chat, decision: decision)
@@ -64,6 +80,7 @@ import SwiftUI
         deepSeekSecretStore = deepSeekKeychain
         notchCoordinator = sharedNotchCoordinator
         quota = quotaController
+        sessionSummary = summaryController
         voiceInput = VoiceInputController(
             store: workspace,
             settings: appSettings,
@@ -90,6 +107,7 @@ import SwiftUI
                 settings: settings,
                 notifications: notifications,
                 quota: quota,
+                sessionSummary: sessionSummary,
                 onTriggerScreenshot: {
                     screenshot.triggerCapture(mode: .captureAndAnnotate, fromComposerToolbar: true)
                 }
@@ -98,6 +116,7 @@ import SwiftUI
                 .modifier(VoiceInputModifier(controller: voiceInput, selection: $settingsSection))
                 .modifier(ScreenshotModifier(controller: screenshot, settings: settings, selection: $settingsSection))
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    sessionSummary.shutdown()
                     screenshot.stop()
                     voiceInput.stop()
                     quota.stop()

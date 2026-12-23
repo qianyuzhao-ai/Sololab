@@ -5,6 +5,7 @@ import SololabCore
 @MainActor final class RustCoreEngineClient: CoreEngineClient {
     private let clients: [Agent: AgentConnection]
     var configuredAgents: [Agent] { Agent.allCases.filter { clients[$0] != nil } }
+    var onTurnWillStart: ((Conversation) -> Void)?
     var onReplyCompleted: ((Conversation, Bool) -> Void)?
     var onActionRequired: ((Conversation, PendingDecision) -> Void)?
     var onDecisionResolved: ((Conversation, UInt64) -> Void)?
@@ -30,6 +31,9 @@ import SololabCore
         }
         clients = connections
         for connection in connections.values {
+            connection.onTurnWillStart = { [weak self] chat in
+                self?.onTurnWillStart?(chat)
+            }
             connection.onReplyCompleted = { [weak self] chat, succeeded in
                 self?.onReplyCompleted?(chat, succeeded)
             }
@@ -183,6 +187,7 @@ import SololabCore
     private var closed = false
     private var decisions: [UUID: UInt64] = [:]
     private var stoppedByUser: Set<UUID> = []
+    var onTurnWillStart: ((Conversation) -> Void)?
     var onReplyCompleted: ((Conversation, Bool) -> Void)?
     var onActionRequired: ((Conversation, PendingDecision) -> Void)?
     var onDecisionResolved: ((Conversation, UInt64) -> Void)?
@@ -353,6 +358,7 @@ import SololabCore
                 modeId: chat.modeId
             )
             : nil
+        onTurnWillStart?(chat)
         if let error = core.submit(id: id.uuidString, directory: directory, text: trimmed, files: files,
             native: chat.native, cached: chat.native == nil ? [] : chat.blocks.compactMap(\.stored),
             config: turnConfig) {

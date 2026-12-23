@@ -9,6 +9,7 @@ struct Workbench: View {
     let settings: AppSettings
     let notifications: NotificationCoordinator
     let quota: QuotaController
+    let sessionSummary: SessionSummaryController
     var onTriggerScreenshot: (() -> Void)? = nil
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var lab = false
@@ -116,12 +117,63 @@ struct Workbench: View {
                     }
 
                     ToolbarItem(placement: .primaryAction) {
+                        let canOpenSummary = SessionSummaryAvailability.canOpen(for: current)
+                        let activeProcessCount = sessionSummary.activeProcessCount(for: current.id)
+                        let shortcutText = settings.shortcuts.binding(for: .toggleSessionSummary).displayString
+                        let summaryHelp: String = {
+                            guard canOpenSummary else { return "摘要（发送消息后可用）" }
+                            if activeProcessCount > 0 {
+                                return "会话摘要  \(shortcutText) · \(activeProcessCount) 个活跃后台进程"
+                            }
+                            return "会话摘要  \(shortcutText)"
+                        }()
+
                         Button {
-                            // 摘要占位，后续接入会话摘要功能
+                            sessionSummary.toggle(
+                                for: current,
+                                workspacePath: store.resolvedWorkspacePath(for: current)
+                            )
                         } label: {
-                            Label("摘要", systemImage: "doc.plaintext")
+                            ZStack(alignment: .topTrailing) {
+                                Label(
+                                    "摘要",
+                                    systemImage: sessionSummary.isPresented ? "doc.plaintext.fill" : "doc.plaintext"
+                                )
+                                .foregroundStyle(sessionSummary.isPresented ? DS.Color.accent : DS.Color.contentPrimary)
+
+                                if canOpenSummary && activeProcessCount > 0 {
+                                    Circle()
+                                        .fill(DS.Color.statusSuccess)
+                                        .frame(width: DS.Size.voiceRecDot, height: DS.Size.voiceRecDot)
+                                        .offset(x: DS.Space.xxs, y: -DS.Space.xxs)
+                                        .accessibilityHidden(true)
+                                }
+                            }
                         }
-                        .help("摘要")
+                        .disabled(!canOpenSummary)
+                        .help(summaryHelp)
+                        .popover(
+                            isPresented: Binding(
+                                get: { sessionSummary.isPresented },
+                                set: {
+                                    sessionSummary.setPresented(
+                                        $0,
+                                        chat: current,
+                                        workspacePath: store.resolvedWorkspacePath(for: current)
+                                    )
+                                }
+                            ),
+                            arrowEdge: .bottom
+                        ) {
+                            SessionSummaryPopoverView(
+                                chat: current,
+                                store: store,
+                                projectInfo: current.project.flatMap { name in
+                                    store.workspaceProjects.first { $0.name == name }
+                                },
+                                controller: sessionSummary
+                            )
+                        }
                     }
 
                     ToolbarItem(placement: .primaryAction) {
@@ -138,6 +190,12 @@ struct Workbench: View {
         .background(
             Group {
                 dynamicShortcutButton(for: .toggleSidebar) { toggleSidebar() }
+                dynamicShortcutButton(for: .toggleSessionSummary) {
+                    sessionSummary.toggle(
+                        for: current,
+                        workspacePath: store.resolvedWorkspacePath(for: current)
+                    )
+                }
                 dynamicShortcutButton(for: .newUngroupedChat) { store.newUngroupedChat() }
                 dynamicShortcutButton(for: .openDesignLab) { lab = true }
             }
@@ -146,7 +204,20 @@ struct Workbench: View {
         )
         .onChange(of: current.id) {
             notifications.handleChatSelected(current)
+            sessionSummary.handleChatSelected(
+                current,
+                workspacePath: store.resolvedWorkspacePath(for: current)
+            )
             Task { [current] in await engine.sync(current, checkAccess: true) }
+        }
+        .onChange(of: current.running) { wasRunning, isRunning in
+            if wasRunning && !isRunning {
+                sessionSummary.handleTurnCompleted(
+                    for: current,
+                    workspacePath: store.resolvedWorkspacePath(for: current),
+                    isCurrentChat: true
+                )
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             notifications.handleWorkbenchBecameActive()

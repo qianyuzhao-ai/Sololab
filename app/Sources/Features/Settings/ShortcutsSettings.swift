@@ -91,6 +91,8 @@ struct ShortcutsSettings: View {
                 rowDivider
                 editableShortcutRow(.toggleSidebar)
                 rowDivider
+                editableShortcutRow(.toggleSessionSummary)
+                rowDivider
                 editableShortcutRow(.openDesignLab)
                 rowDivider
                 readOnlyShortcutRow(

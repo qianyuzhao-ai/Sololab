@@ -14,6 +14,7 @@ struct ShortcutRegistryTests {
         #expect(registry.binding(for: .toggleVoiceInput).displayString == "⌥D")
         #expect(registry.binding(for: .newUngroupedChat).displayString == "⌘N")
         #expect(registry.binding(for: .toggleSidebar).displayString == "⌃⌘S")
+        #expect(registry.binding(for: .toggleSessionSummary).displayString == "⌥I")
         #expect(registry.binding(for: .openDesignLab).displayString == "⇧⌘D")
         #expect(registry.hasAnyCustomBinding == false)
 
