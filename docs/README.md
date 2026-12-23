@@ -15,7 +15,30 @@
 
 ### 当前进度
 
-主应用已通过 UniFFI 静态链接同仓 Rust 内核。Antigravity 和 Codex 的进程、会话、工具、审批、停止和附件处理全部由 Rust 负责。SQLite 保存项目、侧栏布局和聊天记录。Antigravity 和 Codex 支持并行预连接、历史同步、增量缓存和原会话续接。Grok Build 与 Pi 尚未接入。首次运行请先执行 `./scripts/build-core.sh`，详见[客户端说明](../app/README.md)。
+主应用已发布至 `0.1.10`，通过 UniFFI 静态链接同仓 Rust 内核，完整接入 Antigravity、Codex、Grok Build 和 Pi 四套 ACP 入口，覆盖本地 SQLite 持久化、CLI 历史同步与原 ID 续接、Chrome DevTools MCP 会话级浏览器授权、顶部语音输入、原生多屏截图矢量标注与视觉翻译、会话摘要与后台进程监管，以及 `480×460` 原生分屏自适应布局。首次运行请先执行 `./scripts/build-core.sh`，详见[客户端说明](../app/README.md)。
+
+---
+
+## V2 版本规划（多 Agent 协同）
+
+[V2 文档](./V2/) 在 V1 单会话专注体验与四家 ACP 稳定接入的基础上，重点向**多 Agent 并行、对比、接力与工作区隔离协同**拓展：
+
+- **Split 并排对比与广播**　同屏并排 2–3 个独立 ACP 会话，支持广播提问、单路独立追问与单路失败独立重试，窄窗下自动无损折叠切换。
+- **Git Worktree 并发隔离**　为同时动手修改代码的多个 Agent 按需分配受管 `git worktree`，完成后对照 Diff 择优采纳回主工作区，彻底消除并发写文件踩踏。
+- **Agent 接力与内嵌审查（Handoff）**　显式勾选结论片段与 Git Diff 组装交接包，打通「规划 → 实现 → 审查」跨 CLI 协作流水线，时间线保留双向溯源锚点。
+- **Mission Grid 与待办聚合**　全局看板监控后台多路长任务状态、耗时与水位，集中呈现待决权限审批与扩展问答（严格绑定原会话逐单确认，禁止跨会话批量放行）。
+
+### V2 文档索引
+
+| 文档 | 内容 |
+| --- | --- |
+| [V2 总览与导览](./V2/README.md) | V1 到 V2 的演进边界、四大协同支柱、ACP 合规红线与目录拓扑 |
+| [多 Agent 协同产品规格](./V2/product-spec.md) | 协同组模型、并排广播、Worktree 隔离、Handoff 接力审查、Mission Grid 与独占资源仲裁 |
+| [并发架构与引擎契约](./V2/architecture-and-engine.md) | `sololab-core` 协同编排层、UniFFI 拓展接口草案、受管 Worktree 机制、多路流式背压与 SQLite 表设计 |
+| [多 Agent 界面与交互规范](./V2/ux-and-interaction.md) | 延续 Dia · Arc · Craft 气质的 `Focus / Split / Grid` 三态舞台、广播悬浮输入框与窄窗自适应规范 |
+| [实施路线图与验收标准](./V2/roadmap-and-acceptance.md) | M1 至 M4 里程碑划分、离线 6 路高并发 120Hz 压测预算与四家真实 CLI 协同验收清单 |
+
+---
 
 ### 当前仓库导览（`Sololab-Swift`）
 
