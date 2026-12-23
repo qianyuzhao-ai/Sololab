@@ -219,6 +219,9 @@ impl Engine {
 }
 
 #[cfg(test)]
+mod live;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{NativeSession, TurnView};
