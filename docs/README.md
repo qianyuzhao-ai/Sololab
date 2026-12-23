@@ -40,6 +40,7 @@
 | [浏览器操作方案（草案）](./V1/browser-automation.md) | 通过 ACP 按会话提供 Chrome DevTools MCP，控制本机 Chrome 的授权、并发与验收条件 |
 | [语音输入方案（草案）](./V1/voice-input.md) | 顶部刘海悬浮语音输入交互设计、与 QuotaNotch 协同及 Google Gemini Transcribe Live 1 API 接入方案 |
 | [截图、标注与翻译方案（草案）](./V1/screenshot.md) | 原生多屏区域/窗口截图、矢量绘图与隐私马赛克脱敏、贴入对话及 DeepSeek Flash 视觉翻译 API 接入方案 |
+| [会话摘要按钮与浮层方案（草案）](./V1/session-summary.md) | 顶栏摘要按钮四态与锚定 Popover、工作项目与 Git 分支识别、会话元信息与上下文水位、本对话活跃后台进程识别与强制停止 |
 | [引擎契约](./V1/engine-contract.md) | UniFFI 命令与 Rust 快照、事件、审批和进程生命周期 |
 | [实施路线图](./V1/roadmap.md) | Phase 0 至 Phase 4 的目标与交付范围 |
 | [验收标准](./V1/acceptance-criteria.md) | 各阶段的测试场景与通过条件 |
