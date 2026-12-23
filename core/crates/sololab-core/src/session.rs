@@ -9,7 +9,7 @@ use super::{
 use serde_json::{Value, json};
 use sololab_acp::Connection;
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -59,8 +59,7 @@ struct Permission {
 }
 
 struct Turn {
-    browser_calls: HashSet<String>,
-    browser_denied: HashSet<String>,
+    browser_calls: HashMap<String, super::browser::BrowserCall>,
     turn_start: usize,
     is_replay: bool,
     provider: Option<Provider>,
@@ -1421,6 +1420,31 @@ struct ParsedToolContent {
     text_detail: String,
 }
 
+// Browser tool results can contain entire pages. Only inline screenshots
+// belong in a live tool card. Avoid formatting text, URLs and other resources.
+fn browser_images(parts: &[Value]) -> Vec<MediaPayload> {
+    parts
+        .iter()
+        .filter_map(|part| {
+            let image = if part["type"] == "content" {
+                &part["content"]
+            } else {
+                part
+            };
+            if image["type"] == "image"
+                && let ParsedMessageContent::Media(mut media) = parse_message_content(image)
+                && media.data_base64.is_some()
+            {
+                media.name = None;
+                media.uri = None;
+                Some(media)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 fn parse_tool_content_array(parts: &[Value]) -> ParsedToolContent {
     let mut diffs = Vec::new();
     let mut terminals: Vec<String> = Vec::new();
@@ -1812,8 +1836,7 @@ impl Turn {
 
     fn new_with_mode(turn_start: usize, is_replay: bool) -> Self {
         Self {
-            browser_calls: HashSet::new(),
-            browser_denied: HashSet::new(),
+            browser_calls: HashMap::new(),
             turn_start,
             is_replay,
             provider: None,
@@ -1889,6 +1912,7 @@ impl Turn {
     fn apply(&mut self, state: &Shared, event: &Value) {
         match event["sessionUpdate"].as_str() {
             Some("user_message_chunk") => {
+                self.browser_calls.clear();
                 let msg_id = event
                     .get("messageId")
                     .and_then(Value::as_str)
@@ -2049,61 +2073,62 @@ impl Turn {
                     .and_then(Value::as_str)
                     .map(parse_tool_status);
                 if super::browser::is_browser_call(event) {
-                    self.browser_calls.insert(tool_id.to_owned());
+                    self.browser_calls.entry(tool_id.to_owned()).or_default();
                 }
-                if self.browser_calls.contains(tool_id) {
-                    let parsed_status = match event["status"].as_str() {
-                        Some("cancelled" | "canceled") => Some(ToolStatus::Interrupted),
-                        _ => parsed_status,
-                    };
-                    if !self.is_replay
-                        && (super::browser::access_denied(&event["rawOutput"])
-                            || super::browser::access_denied(&event["content"]))
-                    {
-                        self.browser_denied.insert(tool_id.to_owned());
-                    }
+                if let Some(call) = self.browser_calls.get_mut(tool_id) {
+                    let (parsed_status, failure) =
+                        call.observe(event, parsed_status, self.is_replay);
                     let images = (!self.is_replay)
                         .then(|| event["content"].as_array())
                         .flatten()
-                        .map(|parts| parse_tool_content_array(parts).media);
+                        .map(|parts| browser_images(parts));
                     update(state, |v| {
                         let start = self.turn_start.min(v.blocks.len());
-                        let existing = v.blocks[start..]
-                            .iter_mut()
-                            .rev()
-                            .find(|block| matches!(block, Output::Tool {id, ..} if id == tool_id));
-                        let block = if let Some(block) = existing {
-                            let Output::Tool {
-                                status,
-                                media,
-                                title,
+                        let pos = v.blocks[start..]
+                            .iter()
+                            .rposition(
+                                |block| matches!(block, Output::Tool {id, ..} if id == tool_id),
+                            )
+                            .map(|i| start + i)
+                            .unwrap_or_else(|| {
+                                v.blocks.push(super::browser::tool(
+                                    tool_id.into(),
+                                    ToolStatus::Pending,
+                                    vec![],
+                                ));
+                                v.blocks.len() - 1
+                            });
+                        let block = &mut v.blocks[pos];
+                        let Output::Tool {
+                            status,
+                            title,
+                            media,
+                            ..
+                        } = block
+                        else {
+                            unreachable!();
+                        };
+                        let previous = title == super::browser::TOOL_TITLE && !self.is_replay;
+                        let status = parsed_status.unwrap_or(*status);
+                        let contents =
+                            images.filter(|items| !items.is_empty()).unwrap_or_else(|| {
+                                if previous {
+                                    std::mem::take(media)
+                                } else {
+                                    vec![]
+                                }
+                            });
+                        *block = super::browser::tool(tool_id.into(), status, contents);
+                        if status == ToolStatus::Failed
+                            && let Some(cause) = failure
+                            && let Output::Tool {
+                                detail,
+                                browser_failure,
                                 ..
                             } = block
-                            else {
-                                unreachable!()
-                            };
-                            let keep = title == super::browser::TOOL_TITLE && !self.is_replay;
-                            let contents = images.unwrap_or_else(|| {
-                                if keep { std::mem::take(media) } else { vec![] }
-                            });
-                            *block = super::browser::tool(
-                                tool_id.into(),
-                                parsed_status.unwrap_or(*status),
-                                contents,
-                            );
-                            block
-                        } else {
-                            v.blocks.push(super::browser::tool(
-                                tool_id.into(),
-                                parsed_status.unwrap_or(ToolStatus::Pending),
-                                images.unwrap_or_default(),
-                            ));
-                            v.blocks.last_mut().unwrap()
-                        };
-                        if self.browser_denied.contains(tool_id)
-                            && let Output::Tool { detail, .. } = block
                         {
-                            *detail = "macOS 拒绝读取 Chrome 的 DevToolsActivePort。请在系统设置的「隐私与安全性 → 文件与文件夹」中检查 SoloLab 权限。".into();
+                            *browser_failure = Some(cause);
+                            *detail = cause.detail().into();
                         }
                     });
                     return;
@@ -2225,6 +2250,7 @@ impl Turn {
                             media: Vec::new(),
                             raw_input_json: None,
                             raw_output_json: None,
+                            browser_failure: None,
                             detail: String::new(),
                         });
                         v.blocks.len() - 1

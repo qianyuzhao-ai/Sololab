@@ -30,9 +30,15 @@ import Testing
         let failure = Block.tool(ToolItem(kind: .mcp, title: "Chrome · 浏览器操作", status: .failed))
         let success = Block.tool(ToolItem(kind: .mcp, title: "Chrome · 浏览器操作"))
         #expect(BrowserRecovery.detect(in: [response]) == nil)
-        #expect(BrowserRecovery.detect(in: [failure]) == .connection)
+        #expect(BrowserRecovery.detect(in: [failure]) == .operation)
         #expect(BrowserRecovery.detect(in: [failure, response]) == .fileAccess)
+        #expect(BrowserRecovery.detect(in: [response, failure]) == .operation)
+        #expect(BrowserRecovery.detect(in: [failure, .prompt("下一轮", []), response]) == nil)
         #expect(BrowserRecovery.detect(in: [failure, response, success]) == nil)
+        let timeout = Block.tool(ToolItem(kind: .mcp, title: "Chrome · 浏览器操作", status: .failed, browserFailure: .timeout))
+        #expect(BrowserRecovery.detect(in: [failure, timeout, response]) == .timeout)
+        let interrupted = Block.tool(ToolItem(kind: .mcp, title: "Chrome · 浏览器操作", status: .interrupted))
+        #expect(BrowserRecovery.detect(in: [interrupted]) == .interrupted)
     }
 
     @Test func authorizationFollowsChatAndProviderWithoutSending() async {

@@ -3,6 +3,65 @@ import Testing
 @testable import Sololab
 
 @MainActor struct QueueAndInterjectTests {
+    @Test(arguments: [false, true])
+    func browserFailurePausesQueueUntilRecovered(recoversInTurn: Bool) async throws {
+        let root = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = root.appendingPathComponent("agy")
+        let gate = root.appendingPathComponent("release")
+        let success = recoversInTurn ? """
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"q","update":{"sessionUpdate":"tool_call","toolCallId":"b","title":"sololab-browser: new_page","status":"completed"}}}'
+        """ : ""
+        let script = """
+        #!/bin/sh
+        [ "$#" -eq 1 ] && [ "$1" = "acp" ] || exit 64
+        set -eu
+        receive() { IFS= read -r line; }
+        receive
+        echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}'
+        receive
+        echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"q"}}'
+        receive
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"q","update":{"sessionUpdate":"tool_call","toolCallId":"a","title":"sololab-browser: new_page","status":"failed","rawOutput":{"error":"Navigation timeout of 1000 ms exceeded"}}}}'
+        while [ ! -f "\(gate.path)" ]; do sleep 0.02; done
+        \(success)
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"q","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"本轮结束"}}}}'
+        echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+        receive
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"q","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"已继续"}}}}'
+        echo '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
+        receive || true
+        """
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let store = WorkbenchStore(chats: [])
+        store.addProject(root)
+        store.newChat(in: root.lastPathComponent)
+        let engine = RustCoreEngineClient(store: store, executable: executable)
+        defer { engine.shutdown() }
+        let chat = store.current
+        var results: [Bool] = []
+        engine.onReplyCompleted = { _, ok in results.append(ok) }
+        chat.draft = "打开网页"
+        engine.send(chat)
+        try await waitUntil { BrowserRecovery.detect(in: chat.blocks) == .timeout }
+        chat.draft = "后续操作"
+        engine.enqueue(chat)
+        chat.draft = "保留编辑"
+        try Data().write(to: gate)
+        try await waitUntil { !chat.running }
+        if !recoversInTurn {
+            #expect(results == [false])
+            #expect(chat.queuedPrompts.map(\.text) == ["后续操作"])
+            #expect(!chat.blocks.contains(.prose("已继续")))
+            engine.sendNextQueued(in: chat)
+            try await waitUntil { !chat.running }
+        }
+        #expect(results.last == true)
+        #expect(chat.blocks.last == .prose("已继续"))
+        #expect(chat.queuedPrompts.isEmpty && chat.draft == "保留编辑")
+    }
+
     @Test func queuedPromptsDrainInFIFOOrderOverACP() async throws {
         let root = try makeFolder()
         defer { try? FileManager.default.removeItem(at: root) }

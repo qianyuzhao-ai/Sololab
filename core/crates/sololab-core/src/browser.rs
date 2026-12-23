@@ -1,4 +1,8 @@
 //! A session owns the grant. An injected connection keeps it alive during teardown.
+mod failure;
+pub(crate) use failure::BrowserCall;
+pub use failure::BrowserFailure;
+
 use super::{Engine, Provider};
 use serde_json::{Value, json};
 use std::{
@@ -420,6 +424,7 @@ pub(crate) fn tool(
         terminal_output: None,
         raw_input_json: None,
         raw_output_json: None,
+        browser_failure: None,
         detail: String::new(),
     }
 }
@@ -484,34 +489,43 @@ fn browser_media_is_live_only() {
         json!({"rawInput":{"ServerName":"sololab-browser","Arguments":"secret"}}),
     ] {
         first["sessionUpdate"] = json!("tool_call");
-        let frames=[first,json!({"sessionUpdate":"tool_call_update","content":[{"type":"image","mimeType":"image/png","data":"aGVsbG8="},{"type":"terminal","output":"secret"}],"rawOutput":"secret"}),json!({"sessionUpdate":"tool_call_update","status":"completed"})].map(|mut update|{
-            update["toolCallId"]=json!("browser-1");
+        let frames = [
+            first,
+            json!({"sessionUpdate":"tool_call_update","content":[
+                {"type":"image","mimeType":"image/png","data":"aGVsbG8=","uri":"secret","name":"secret"},
+                {"type":"content","content":{"type":"image","mimeType":"image/png","data":"d29ybGQ="}},
+                {"type":"image","mimeType":"image/svg+xml","data":"c2VjcmV0"},
+                {"type":"resource_link","uri":"file:///secret"},
+                {"type":"terminal","output":"secret"}
+            ],"rawOutput":"secret"}),
+            json!({"sessionUpdate":"tool_call_update","status":"completed","content":[]}),
+        ].map(|mut update| {
+            update["toolCallId"] = json!("browser-1");
             json!({"method":"session/update","params":{"sessionId":"s","update":update}}).to_string()
         });
-        let mut chat:ChatRecord=serde_json::from_value(json!({"id":"c","title":"test","model":"m","draft":"","files":[],"blocks":[],"interrupted":false})).unwrap();
+        let mut chat: ChatRecord = serde_json::from_value(json!({
+            "id":"c","title":"test","model":"m","draft":"","files":[],"blocks":[],"interrupted":false
+        })).unwrap();
         chat.blocks = super::session::replay_frames("s", &frames, false).blocks;
-        assert!(
-            matches!(&chat.blocks[..],[Output::Tool{media,status:super::ToolStatus::Completed,..}] if media.len()==1)
-        );
+        let [
+            Output::Tool {
+                media,
+                status: super::ToolStatus::Completed,
+                ..
+            },
+        ] = &chat.blocks[..]
+        else {
+            panic!("missing screenshot result")
+        };
+        assert_eq!(media.len(), 2);
+        assert!(media.iter().all(|m| m.uri.is_none() && m.name.is_none()));
+        assert!(!format!("{:?}", chat.blocks).contains("secret"));
         let saved = serde_json::to_string(&chat).unwrap();
-        assert!(!saved.contains("secret") && !saved.contains("aGVsbG8="));
+        assert!(
+            !saved.contains("secret") && !saved.contains("aGVsbG8=") && !saved.contains("d29ybGQ=")
+        );
         let replay = super::session::replay_frames("s", &frames, true);
         assert!(matches!(&replay.blocks[..],[Output::Tool{media,..}] if media.is_empty()));
-    }
-}
-
-// Return only a fixed explanation. Never copy the browser path or page text.
-pub(crate) fn access_denied(value: &Value) -> bool {
-    match value {
-        Value::String(s) => {
-            s.contains("DevToolsActivePort")
-                && ["EPERM", "EACCES", "blocked reading", "permission denied"]
-                    .iter()
-                    .any(|part| s.contains(part))
-        }
-        Value::Array(items) => items.iter().any(access_denied),
-        Value::Object(fields) => fields.values().any(access_denied),
-        _ => false,
     }
 }
 

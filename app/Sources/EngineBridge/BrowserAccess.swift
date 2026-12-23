@@ -2,24 +2,29 @@ import Foundation
 import Observation
 import SololabCore
 
-enum BrowserRecovery: Equatable {
-    case fileAccess, connection
+typealias BrowserRecovery = BrowserFailure
 
+extension BrowserFailure {
     static func detect(in blocks: [Block]) -> Self? {
-        // Some adapters put the cause only in the reply. Require a failed browser
-        // tool from this turn before considering any reply text.
-        guard let latest = blocks.reversed().compactMap({ block -> ToolItem? in
-            guard case let .tool(tool) = block, tool.kind == .mcp,
-                  tool.title == "Chrome · 浏览器操作" else { return nil }
-            return tool
-        }).first, latest.status == .failed else { return nil }
-        if latest.detail.contains("DevToolsActivePort") { return .fileAccess }
-        for case let .prose(text) in blocks where text.contains("DevToolsActivePort") {
-            if text.contains("EPERM") || text.contains("EACCES") || text.contains("blocked reading") {
-                return .fileAccess
+        // Prefer a typed cause from the latest call. A few adapters only mention
+        // file access in the subsequent reply. Never consult an older turn.
+        var denied = false
+        for block in blocks.reversed() {
+            switch block {
+            case .prompt:
+                return nil
+            case let .prose(text) where text.contains("DevToolsActivePort"):
+                denied = denied || text.contains("EPERM") || text.contains("EACCES") || text.contains("blocked reading")
+            case let .tool(tool) where tool.kind == .mcp && tool.title == "Chrome · 浏览器操作":
+                if tool.status == .interrupted { return .interrupted }
+                guard tool.status == .failed else { return nil }
+                if let cause = tool.browserFailure { return cause }
+                return denied ? .fileAccess : .operation
+            default:
+                continue
             }
         }
-        return .connection
+        return nil
     }
 }
 
@@ -30,6 +35,7 @@ enum BrowserRecovery: Equatable {
     private weak var store: WorkbenchStore?
     private let engines: [Agent: Engine]
     private var closed = false
+    @ObservationIgnored private var releasePoll: Task<Void, Never>?
 
     init(store: WorkbenchStore, engines: [Agent: Engine]) {
         self.store = store
@@ -54,11 +60,17 @@ enum BrowserRecovery: Equatable {
 
     func refresh() {
         status = engines.values.first?.browserStatus() ?? .available
-        if case .releasing = status {
-            Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(200))
-                self?.refresh()
-            }
+        guard !closed, case .releasing = status else {
+            releasePoll?.cancel()
+            releasePoll = nil
+            return
+        }
+        guard releasePoll == nil else { return }
+        releasePoll = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled else { return }
+            self?.releasePoll = nil
+            self?.refresh()
         }
     }
 
@@ -91,5 +103,9 @@ enum BrowserRecovery: Equatable {
         refresh()
     }
 
-    func shutdown() { closed = true }
+    func shutdown() {
+        closed = true
+        releasePoll?.cancel()
+        releasePoll = nil
+    }
 }

@@ -547,9 +547,10 @@ import SololabCore
                         }
                     }
                     if !view.running {
+                        let recovery = BrowserRecovery.detect(in: blocks)
                         if case let .authorized(owner, provider) = core.browserStatus(),
                            owner == id.uuidString, provider == agent.provider, !stoppedByUser.contains(id) {
-                            chat.browserRecovery = BrowserRecovery.detect(in: blocks)
+                            chat.browserRecovery = recovery
                         }
                         if chat.isComposerLocked || core.browserStatus() == .unconfirmed {
                             core.revokeBrowser(id: id.uuidString)
@@ -562,6 +563,7 @@ import SololabCore
                             return false
                         }()
                         let completedNormally = view.submitted
+                            && recovery == nil
                             && !view.sessionInUse
                             && !chat.isExternallyLocked
                             && view.diagnostic == nil
@@ -937,7 +939,7 @@ extension Block {
             self = .code(language, source)
         case let .text(text):
             self = .prose(text)
-        case let .tool(id, kind, title, status, locations, diffs, terminalOutput, media, rawInputJson, rawOutputJson, detail):
+        case let .tool(id, kind, title, status, locations, diffs, terminalOutput, media, rawInputJson, rawOutputJson, browserFailure, detail):
             self = .tool(ToolItem(
                 id: id,
                 kind: kind,
@@ -949,6 +951,7 @@ extension Block {
                 media: media,
                 rawInputJSON: rawInputJson,
                 rawOutputJSON: rawOutputJson,
+                browserFailure: browserFailure,
                 detail: detail
             ))
         case let .decisionRecord(category, title, choice, outcome):

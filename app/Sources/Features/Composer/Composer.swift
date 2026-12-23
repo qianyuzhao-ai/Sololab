@@ -162,6 +162,7 @@ struct Composer: View {
                     Label("本会话已授权 Chrome", systemImage: "globe")
                         .font(DS.Typography.captionMedium)
                         .foregroundStyle(DS.Color.contentPrimary)
+                        .lineLimit(1)
                     Spacer()
                     ActionButton(busy ? "停止并撤权" : "撤销授权") {
                         if busy { engine.stop(chat) }
@@ -170,13 +171,17 @@ struct Composer: View {
                 }
             } else if engine.browser.supports(chat.agent) {
                 if engine.browser.status == .unconfirmed {
-                    Text("无法确认 Chrome 已断开。请关闭 Chrome 远程调试，待旧进程退出后重试。")
+                    let warning = "无法确认 Chrome 已断开。请关闭 Chrome 远程调试，待旧进程退出后重试。"
+                    Text(warning)
                         .font(DS.Typography.caption)
                         .foregroundStyle(DS.Color.contentPrimary)
+                        .lineLimit(3)
+                        .help(warning)
                 } else if case .releasing = engine.browser.status {
                     Text("正在释放 Chrome 授权…")
                         .font(DS.Typography.caption)
                         .foregroundStyle(DS.Color.contentSecondary)
+                        .lineLimit(1)
                 }
             }
 
@@ -895,9 +900,24 @@ struct BrowserRecoveryRow: View {
     let recovery: BrowserRecovery
 
     private var message: String {
-        recovery == .fileAccess
-            ? "macOS 拒绝读取 Chrome 调试信息。请在「隐私与安全性 → 文件与文件夹」检查 SoloLab 的 Chrome 访问权限，再重新发送。"
-            : "Chrome 操作失败。请检查远程调试和连接确认弹窗，核对网页状态后再重试。"
+        switch recovery {
+        case .fileAccess:
+            "macOS 拒绝读取 Chrome 调试信息。请在「隐私与安全性 → 文件与文件夹」检查 SoloLab 的 Chrome 访问权限。"
+        case .connection:
+            "未能连接 Chrome。请确认 Chrome 已启动、远程调试已开启，并查看连接确认弹窗。"
+        case .timeout:
+            "Chrome 操作超时。请先查看网页是否已完成操作，避免重复提交。"
+        case .pageUnavailable:
+            "目标标签页不可用。请让 Agent 重新列出标签页并核对网址。"
+        case .elementChanged:
+            "网页内容已变化。请让 Agent 重新读取页面，再定位要操作的元素。"
+        case .dialog:
+            "网页有待处理的弹窗。请在 Chrome 中查看并处理后再继续。"
+        case .operation:
+            "Chrome 操作失败。请查看本轮回复，确认网页状态后再继续。"
+        case .interrupted:
+            "Chrome 操作已中断。请先确认操作是否生效，再决定是否继续。"
+        }
     }
 
     var body: some View {
@@ -916,7 +936,7 @@ struct BrowserRecoveryRow: View {
                         NSWorkspace.shared.open(url)
                     }
                 }
-            } else {
+            } else if recovery == .connection {
                 ActionButton("复制调试地址") { BrowserPicker.copyAddress() }
             }
         }

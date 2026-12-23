@@ -58,6 +58,7 @@ struct ToolItem: Equatable, Sendable {
     var media: [MediaPayload]
     var rawInputJSON: String?
     var rawOutputJSON: String?
+    var browserFailure: BrowserFailure?
     var detail: String
 
     init(
@@ -71,6 +72,7 @@ struct ToolItem: Equatable, Sendable {
         media: [MediaPayload] = [],
         rawInputJSON: String? = nil,
         rawOutputJSON: String? = nil,
+        browserFailure: BrowserFailure? = nil,
         detail: String = ""
     ) {
         self.id = id
@@ -83,6 +85,7 @@ struct ToolItem: Equatable, Sendable {
         self.media = media
         self.rawInputJSON = rawInputJSON
         self.rawOutputJSON = rawOutputJSON
+        self.browserFailure = browserFailure
         self.detail = detail
     }
 

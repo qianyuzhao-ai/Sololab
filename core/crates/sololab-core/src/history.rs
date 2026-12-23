@@ -734,6 +734,7 @@ mod tests {
                 media: vec![],
                 raw_input_json: None,
                 raw_output_json: None,
+                browser_failure: None,
                 detail: String::new(),
             },
             reply("done"),

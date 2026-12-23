@@ -1,6 +1,6 @@
 //! The only application engine. Swift owns editor state and renders turn snapshots.
 mod browser;
-pub use browser::BrowserStatus;
+pub use browser::{BrowserFailure, BrowserStatus};
 mod history;
 pub use history::*;
 mod prompt;
@@ -246,6 +246,9 @@ pub enum Output {
         #[serde(skip)]
         #[uniffi(default = None)]
         raw_output_json: Option<String>,
+        #[serde(skip)]
+        #[uniffi(default = None)]
+        browser_failure: Option<BrowserFailure>,
         // Raw tool arguments and output are for live display only.
         #[serde(skip)]
         #[uniffi(default = "")]
