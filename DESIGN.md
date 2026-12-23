@@ -298,6 +298,10 @@ roles:
     control-md: 32
     row-sidebar: 34
     bar-top: 44
+    window-min-width: 480
+    window-min-height: 460
+    compact-reading-threshold: 560
+    sidebar-auto-collapse-width: 680
     sidebar-width: 240
     sidebar-min-width: 200
     sidebar-max-width: 360
@@ -508,7 +512,7 @@ Follow Apple's macOS 27 Liquid Glass layering hierarchy strictly — never stack
 - **radius-xxl** (`20pt`): Use for the sculpted floating `Composer` (`20pt` outer − `12pt` padding aligns concentrically with inner `32pt` circular/capsule controls).
 - **radius-full** (`999pt`): Use for pills (`Capsule`) and circular action buttons (`Circle`).
 - **space-xxs..space-xxxl** (`2, 4, 6, 8, 12, 16, 24, 32pt`): Use the 4pt macOS spacing grid for all stacks and paddings.
-- **size** (`DS.Size`): `control-sm` (`28pt`), `control-md` (`32pt`), `row-sidebar` (`34pt`), `bar-top` (`44pt`), `sidebar-width` (`240pt`), `reading-max-width` (`720pt`), `conversation-bottom-buffer` (`140pt`), `traffic-light-inset` (`76pt`), `agent-dot` (`7pt`), `icon-sm/md/lg` (`11/14/16pt`), `editor-min/max-height` (`24/112pt`), `accent-bar-width` (`3pt`).
+- **size** (`DS.Size`): `control-sm` (`28pt`), `control-md` (`32pt`), `row-sidebar` (`34pt`), `bar-top` (`44pt`), `window-min-width` (`480pt`), `window-min-height` (`460pt`), `compact-reading-threshold` (`560pt`), `sidebar-auto-collapse-width` (`680pt`), `sidebar-width` (`240pt`), `reading-max-width` (`720pt`), `conversation-bottom-buffer` (`140pt`), `traffic-light-inset` (`76pt`), `agent-dot` (`7pt`), `icon-sm/md/lg` (`11/14/16pt`), `editor-min/max-height` (`24/112pt`), `accent-bar-width` (`3pt`).
 - **attachment-preview-width** (`96pt`), **attachment-preview-height** (`68pt`) define the thumbnail area in the composer.
 - **trend-height** (`56pt`), **metric-column** (`56pt`), **usage-table-min-width** (`496pt`): Compact trend plot and aligned numeric columns in settings.
 - **shadow-canvas** / **shadow-floating** (`DS.Shadow`): Use `shadow-canvas` on the framed main stage and `shadow-floating` on the floating composer and approval cards.

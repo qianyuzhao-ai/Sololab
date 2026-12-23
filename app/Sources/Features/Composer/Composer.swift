@@ -228,7 +228,7 @@ struct Composer: View {
                         .disabled(busy)
                 }
 
-                Spacer(minLength: DS.Space.md)
+                Spacer(minLength: DS.Space.xs)
 
                 if let pct = chat.contextUsagePercent, let ctx = chat.contextUsage {
                     ContextUsageRingView(usage: ctx, percent: pct)

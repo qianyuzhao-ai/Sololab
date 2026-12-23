@@ -12,6 +12,7 @@ struct Workbench: View {
     let sessionSummary: SessionSummaryController
     var onTriggerScreenshot: (() -> Void)? = nil
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var autoCollapsedSidebar = false
     @State private var lab = false
     @State private var draftSave: Task<Void, Never>?
     private var current: Conversation { store.current }
@@ -39,7 +40,29 @@ struct Workbench: View {
                 workspace
             }
         }
-        .frame(minWidth: 900, minHeight: 620)
+        .frame(minWidth: DS.Size.windowMinWidth, minHeight: DS.Size.windowMinHeight)
+        .onGeometryChange(for: Bool.self) { proxy in
+            proxy.size.width > 0 && proxy.size.width < DS.Size.sidebarAutoCollapseWidth
+        } action: { isNarrow in
+            if isNarrow {
+                if columnVisibility != .detailOnly {
+                    autoCollapsedSidebar = true
+                    withAnimation(DS.Motion.resolved(DS.Motion.panel, reduceMotion: reduced)) {
+                        columnVisibility = .detailOnly
+                    }
+                }
+            } else if autoCollapsedSidebar {
+                autoCollapsedSidebar = false
+                withAnimation(DS.Motion.resolved(DS.Motion.panel, reduceMotion: reduced)) {
+                    columnVisibility = .all
+                }
+            }
+        }
+        .onChange(of: columnVisibility) { _, newValue in
+            if newValue != .detailOnly {
+                autoCollapsedSidebar = false
+            }
+        }
         .preferredColorScheme(settings.colorScheme)
         .animation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduced), value: store.launchStatus)
         .task {
@@ -251,6 +274,7 @@ struct Workbench: View {
     }
 
     private func toggleSidebar() {
+        autoCollapsedSidebar = false
         withAnimation(DS.Motion.resolved(DS.Motion.panel, reduceMotion: reduced)) {
             columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
         }

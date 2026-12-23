@@ -162,6 +162,7 @@ struct ModelEffortPicker: View {
                 .font(DS.Typography.controlMedium)
                 .foregroundStyle(hovered ? DS.Color.contentPrimary : DS.Color.contentSecondary)
                 .lineLimit(1)
+                .truncationMode(.tail)
                 .padding(.horizontal, DS.Space.md)
                 .frame(height: DS.Size.controlSm)
                 .background(
@@ -172,7 +173,7 @@ struct ModelEffortPicker: View {
         }
         .buttonStyle(DSPressButtonStyle())
         .background(MenuAnchorView(anchorView: $anchorView))
-        .fixedSize()
+        .fixedSize(horizontal: false, vertical: true)
         .opacity(isEnabled ? 1.0 : 0.55)
         .onHover { hovered = $0 }
         .help("模型与思考强度：\(summaryTitle)")
@@ -368,6 +369,7 @@ struct AccessModePicker: View {
                     .font(DS.Typography.controlMedium)
                     .foregroundStyle(hovered ? DS.Color.contentPrimary : DS.Color.contentSecondary)
                     .lineLimit(1)
+                    .truncationMode(.tail)
                     .padding(.horizontal, DS.Space.md)
                     .frame(height: DS.Size.controlSm)
                     .background(
@@ -378,7 +380,7 @@ struct AccessModePicker: View {
             }
             .buttonStyle(DSPressButtonStyle())
             .background(MenuAnchorView(anchorView: $anchorView))
-            .fixedSize()
+            .fixedSize(horizontal: false, vertical: true)
             .opacity(isEnabled ? 1.0 : 0.55)
             .onHover { hovered = $0 }
             .help(tooltipText)

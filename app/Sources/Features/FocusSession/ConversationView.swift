@@ -14,6 +14,11 @@ struct ConversationView: View {
     var onTriggerScreenshot: (() -> Void)? = nil
     @State private var follow = true
     @State private var isNearBottom = true
+    @State private var isCompactWidth = false
+
+    private var horizontalInset: CGFloat {
+        isCompactWidth ? DS.Space.xl : DS.Space.xxxl
+    }
 
     nonisolated static func nearBottom(_ geometry: ScrollGeometry) -> Bool {
         // Pulling down on a conversation that already fits shouldn't show the button.
@@ -33,10 +38,15 @@ struct ConversationView: View {
                     projectMissing: projectInfo?.directoryMissing == true
                 )
                 .frame(maxWidth: DS.Size.readingMaxWidth)
-                .padding(.horizontal, DS.Space.xxxl)
+                .padding(.horizontal, horizontalInset)
                 .padding(.top, DS.Space.xl)
             }
             transcript
+        }
+        .onGeometryChange(for: Bool.self) { proxy in
+            proxy.size.width > 0 && proxy.size.width < DS.Size.compactReadingThreshold
+        } action: { compact in
+            isCompactWidth = compact
         }
     }
 
@@ -83,7 +93,7 @@ struct ConversationView: View {
                 }
                 .padding(.top, DS.Space.xl)
                 .frame(maxWidth: DS.Size.readingMaxWidth, alignment: .leading)
-                .padding(.horizontal, DS.Space.xxxl)
+                .padding(.horizontal, horizontalInset)
                 .frame(maxWidth: .infinity)
             }
             .defaultScrollAnchor(.bottom, for: .initialOffset)
@@ -143,7 +153,7 @@ struct ConversationView: View {
                         }
                     }
                     .frame(maxWidth: DS.Size.readingMaxWidth)
-                    .padding(.horizontal, DS.Space.xxxl)
+                    .padding(.horizontal, horizontalInset)
                     .padding(.top, DS.Space.sm)
                     .padding(.bottom, DS.Space.xl)
                     .frame(maxWidth: .infinity)

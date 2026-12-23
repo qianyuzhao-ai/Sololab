@@ -126,6 +126,7 @@ import SwiftUI
                 .windowToolbarFullScreenVisibility(.visible)
         }
         .defaultSize(width: 1180, height: 800)
+        .windowResizability(.contentMinSize)
         .windowToolbarStyle(.unified)
 
         Settings {

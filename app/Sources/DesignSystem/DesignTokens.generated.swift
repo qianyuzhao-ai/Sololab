@@ -172,6 +172,10 @@ enum DS {
         static let controlMd: CGFloat = 32
         static let rowSidebar: CGFloat = 34
         static let barTop: CGFloat = 44
+        static let windowMinWidth: CGFloat = 480
+        static let windowMinHeight: CGFloat = 460
+        static let compactReadingThreshold: CGFloat = 560
+        static let sidebarAutoCollapseWidth: CGFloat = 680
         static let sidebarWidth: CGFloat = 240
         static let sidebarMinWidth: CGFloat = 200
         static let sidebarMaxWidth: CGFloat = 360
