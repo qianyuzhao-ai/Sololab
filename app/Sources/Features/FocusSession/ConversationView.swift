@@ -212,6 +212,11 @@ private struct TranscriptTurn: View, Equatable {
     let chat: Conversation
     let engine: any CoreEngineClient
 
+    private var canSendChoice: Bool {
+        raw.followingPrompt == nil && !chat.running && !chat.waiting && !chat.syncing &&
+            !chat.isComposerLocked && chat.draft.isEmpty && chat.files.isEmpty
+    }
+
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.chat === rhs.chat && lhs.engine === rhs.engine &&
             lhs.running == rhs.running && lhs.raw == rhs.raw
@@ -222,7 +227,12 @@ private struct TranscriptTurn: View, Equatable {
             turn: TurnGrouping.render(raw, running: running),
             agent: chat.agent,
             workspaceName: chat.project,
-            answer: { engine.answer($0, in: chat) }
+            answer: { engine.answer($0, in: chat) },
+            sendChoice: canSendChoice ? { number in
+                guard canSendChoice else { return }
+                chat.draft = number
+                engine.send(chat)
+            } : nil
         )
     }
 }

@@ -181,6 +181,7 @@ enum TurnGrouping {
         let id: Int
         let prompt: TurnPrompt?
         var responseBlocks: [Block] = []
+        var followingPrompt: TurnPrompt?
     }
 
     static func split(_ blocks: [Block]) -> [RawTurn] {
@@ -188,6 +189,9 @@ enum TurnGrouping {
         for block in blocks {
             if case let .prompt(text, files, localPaths) = block {
                 let prompt = TurnPrompt(text: text, files: files, localPaths: localPaths)
+                if !rawTurns.isEmpty {
+                    rawTurns[rawTurns.count - 1].followingPrompt = prompt
+                }
                 rawTurns.append(RawTurn(id: rawTurns.count, prompt: prompt))
             } else {
                 if rawTurns.isEmpty {
@@ -203,6 +207,21 @@ enum TurnGrouping {
     static func build(blocks: [Block], isSessionRunning: Bool) -> [ConversationTurn] {
         let turns = split(blocks)
         return turns.map { render($0, running: isSessionRunning && $0.id == turns.count - 1) }
+    }
+
+    // Some agents repeat ask_question as a numbered Markdown prompt.
+    // Require a complete match so explanations and partial streams remain visible.
+    private static func repeats(_ item: QuestionPromptItem, in text: String) -> Bool {
+        let lines = text.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard !item.options.isEmpty, lines.count == item.options.count + 1,
+              lines.first == item.question else { return false }
+        return item.options.enumerated().allSatisfy { index, option in
+            let line = lines[index + 1]
+            let numbered = "[\(index + 1)] \(option)"
+            return ["", "- ", "* ", "+ ", "• "].contains { line == $0 + numbered }
+        }
     }
 
     static func render(_ raw: RawTurn, running turnRunning: Bool) -> ConversationTurn {
@@ -224,6 +243,7 @@ enum TurnGrouping {
             pendingSteps.removeAll(keepingCapacity: true)
         }
 
+        var repeatedProseIndex: Int?
         for (bIdx, block) in raw.responseBlocks.enumerated() {
             let itemID = "\(turnID)-b-\(bIdx)"
             let isTrailingBlock = bIdx == raw.responseBlocks.count - 1
@@ -250,7 +270,27 @@ enum TurnGrouping {
                 flushProcessGroup(followedByProseOrEnd: hasLaterProse || !turnRunning)
                 let planKey = snapshot.planId.map { "\(turnID)-plan-\($0)" } ?? itemID
                 items.append(.plan(id: planKey, snapshot: snapshot))
-            case let .questionSummary(summary):
+            case .questionSummary(var summary):
+                let next = bIdx + 1
+                if summary.items.count == 1, !summary.items[0].multiSelect,
+                   next < raw.responseBlocks.count,
+                   case let .prose(text) = raw.responseBlocks[next],
+                   repeats(summary.items[0], in: text) {
+                    repeatedProseIndex = next
+                    if next == raw.responseBlocks.count - 1, summary.status != .failed,
+                       summary.items[0].answer == nil {
+                        if let prompt = raw.followingPrompt, prompt.files.isEmpty {
+                            let reply = prompt.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let options = summary.items[0].options
+                            if let i = options.indices.first(where: { String($0 + 1) == reply || options[$0] == reply }) {
+                                summary.items[0].answer = options[i]
+                            }
+                        } else if raw.followingPrompt == nil {
+                            summary.acceptsNumberedReply = true
+                        }
+                    }
+                }
+                summary.superseded = raw.followingPrompt != nil
                 // Interactive Q&A summaries remain visible outside the collapsed process summary.
                 let hasLaterProse = raw.responseBlocks[(bIdx + 1)...].contains {
                     if case .prose = $0 { return true }
@@ -264,6 +304,7 @@ enum TurnGrouping {
                 flushProcessGroup(followedByProseOrEnd: true)
                 items.append(.media(id: itemID, payload: payload))
             case let .prose(text):
+                if repeatedProseIndex == bIdx { continue }
                 flushProcessGroup(followedByProseOrEnd: true)
                 items.append(.prose(id: itemID, text: text, isStreaming: turnRunning && isTrailingBlock))
             case let .code(lang, source):

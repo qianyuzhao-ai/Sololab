@@ -314,8 +314,18 @@ struct QuestionSummaryCardView: View {
     let summary: QuestionSummarySnapshot
     let agent: Agent
 
-    private var isPending: Bool {
-        summary.status == .pending || summary.status == .inProgress
+    var sendChoice: ((String) -> Void)? = nil
+
+    private var statusLabel: String {
+        if summary.status == .failed { return "提问失败" }
+        if !summary.items.isEmpty && summary.items.allSatisfy({ $0.answer?.isEmpty == false }) {
+            return "已回答"
+        }
+        if summary.superseded { return "未记录答案" }
+        if summary.acceptsNumberedReply || summary.status == .pending || summary.status == .inProgress {
+            return "等待回答"
+        }
+        return "已结束"
     }
 
     var body: some View {
@@ -341,9 +351,9 @@ struct QuestionSummaryCardView: View {
 
                 Spacer(minLength: DS.Space.sm)
 
-                Text(isPending ? "等待回答" : "已回答")
+                Text(statusLabel)
                     .font(DS.Typography.captionMedium)
-                    .foregroundStyle(isPending ? DS.Color.agent(agent) : DS.Color.contentSecondary)
+                    .foregroundStyle(statusLabel == "等待回答" ? DS.Color.agent(agent) : DS.Color.contentSecondary)
             }
 
             VStack(alignment: .leading, spacing: DS.Space.lg) {
@@ -357,18 +367,26 @@ struct QuestionSummaryCardView: View {
 
                         if !item.options.isEmpty {
                             VStack(alignment: .leading, spacing: DS.Space.xs) {
-                                ForEach(Array(item.options.enumerated()), id: \.offset) { _, opt in
+                                ForEach(Array(item.options.enumerated()), id: \.offset) { index, opt in
                                     let selected = optionMatchesAnswer(option: opt, answer: item.answer)
-                                    HStack(alignment: .firstTextBaseline, spacing: DS.Space.sm) {
+                                    let row = HStack(alignment: .firstTextBaseline, spacing: DS.Space.sm) {
                                         Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                                             .font(DS.Typography.caption)
                                             .foregroundStyle(selected ? DS.Color.agent(agent) : DS.Color.contentTertiary)
 
-                                        Text(opt)
+                                        Text("[\(index + 1)] \(opt)")
                                             .font(selected ? DS.Typography.controlMedium : DS.Typography.control)
                                             .foregroundStyle(selected ? DS.Color.contentPrimary : DS.Color.contentSecondary)
-                                            .textSelection(.enabled)
                                             .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    if summary.acceptsNumberedReply, let sendChoice {
+                                        Button { sendChoice(String(index + 1)) } label: {
+                                            row.contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help("点击发送选项 \(index + 1)")
+                                    } else {
+                                        row.textSelection(.enabled)
                                     }
                                 }
                             }

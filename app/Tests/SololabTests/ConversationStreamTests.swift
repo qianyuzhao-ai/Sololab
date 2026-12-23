@@ -4,6 +4,38 @@ import Testing
 @testable import Sololab
 
 @MainActor struct ConversationStreamTests {
+    @Test func numberedQuestionEchoAndReply() throws {
+        let question = QuestionSummarySnapshot(id: "qa", status: .inProgress, items: [
+            QuestionPromptItem(question: "格式？", options: ["表格", "列表"])
+        ])
+        let echo = "格式？\n\n- [1] 表格\n- [2] 列表"
+        let blocks: [Block] = [.questionSummary(question), .prose(echo)]
+        let turn = TurnGrouping.build(blocks: blocks, isSessionRunning: false)[0]
+        #expect(turn.items.count == 1)
+        #expect(turn.copyableReply == echo)
+        guard case let .questionSummary(_, pending) = turn.items.first else {
+            Issue.record("缺少问答卡片")
+            return
+        }
+        #expect(pending.acceptsNumberedReply)
+
+        for reply in ["1", "列表", "3", "换个话题"] {
+            let turns = TurnGrouping.build(blocks: blocks + [.prompt(reply, [])], isSessionRunning: true)
+            guard case let .questionSummary(_, previous) = turns[0].items.first else {
+                Issue.record("缺少历史问答卡片")
+                return
+            }
+            #expect(!previous.acceptsNumberedReply)
+            #expect(previous.superseded)
+            #expect(previous.items[0].answer == ["1": "表格", "列表": "列表"][reply])
+            #expect(turns[1].prompt?.text == reply)
+        }
+        for text in ["格式？\n- [1] 表格", echo + "\n额外说明", "格式？\n- [1] 列表\n- [2] 表格"] {
+            let partial = TurnGrouping.build(blocks: [.questionSummary(question), .prose(text)], isSessionRunning: true)
+            #expect(partial[0].items.count == 2)
+        }
+    }
+
     @Test func replyRevealKeepsGraphemesAndFormattingAndBoundsLag() {
         let text = MarkdownInlineFormatter.attributed("中👩🏽‍💻**文**结束")
         func visible(_ position: Double) -> AttributedString {

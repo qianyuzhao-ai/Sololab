@@ -204,6 +204,9 @@ struct QuestionSummarySnapshot: Equatable, Sendable {
     var title: String
     var status: ToolStatus
     var items: [QuestionPromptItem]
+    // Derived only for rendering. ACP tool state stays unchanged.
+    var acceptsNumberedReply = false
+    var superseded = false
 
     init(
         id: String = "",
