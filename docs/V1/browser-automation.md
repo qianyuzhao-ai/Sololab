@@ -1,6 +1,6 @@
 # 浏览器操作方案
 
-**状态**　2026-12-23 草案，尚未接入应用。Codex 和 Antigravity 已通过独立 ACP 客户端的隔离浏览器验证，四个 CLI 均未完成应用内验收。
+**状态**　2026-12-23 Rust 已实现会话授权和回收，Swift 界面尚未接入。Codex 和 Antigravity 已通过独立 ACP 客户端的隔离浏览器验证，四个 CLI 均未完成应用内验收。
 
 Sololab 复用用户电脑上正在运行的 Google Chrome。用户在 Chrome 中查看网页、登录和接管操作，在 Sololab 中发起任务、处理审批和查看结果。首版不内嵌浏览器、不打包 Chromium，也不在应用内传输实时画面。
 
@@ -33,7 +33,7 @@ Chrome DevTools MCP
 
 ### 注册工具与按需连接
 
-[Rust 会话实现](../../core/crates/sololab-core/src/session.rs) 当前在 `session/new` 和 `session/load` 中传入空的 `mcpServers`。根据 [ACP 会话规范](https://agentclientprotocol.com/protocol/v1/session-setup)，拟仅在已授权且通过兼容性验证的交互会话中加入以下配置。示例路径需替换为本机可信、固定版本的官方服务绝对路径。
+[Rust 会话实现](../../core/crates/sololab-core/src/session.rs) 在 `session/new` 和 `session/load` 中默认传入空的 `mcpServers`。根据 [ACP 会话规范](https://agentclientprotocol.com/protocol/v1/session-setup)，仅在已授权且通过兼容性验证的交互会话中加入以下配置。示例路径需替换为本机可信、固定版本的官方服务绝对路径。
 
 ```json
 {
@@ -41,7 +41,7 @@ Chrome DevTools MCP
     {
       "name": "sololab-browser",
       "command": "/absolute/path/to/chrome-devtools-mcp",
-      "args": ["--autoConnect", "--no-usage-statistics", "--no-performance-crux"],
+      "args": ["--autoConnect", "--no-usage-statistics", "--no-performance-crux", "--redactNetworkHeaders", "--no-javascript-evaluation", "--no-category-network"],
       "env": []
     }
   ]
@@ -78,7 +78,16 @@ Chrome DevTools MCP
 
 - Codex ACP 2.16.1 首次尝试曾在 MCP 已启动时回答工具不可用。复测使用绝对路径指定 Node，并提示先发现延迟加载的工具。两个因素未单独验证。本次未收到逐次 ACP 审批。
 - Antigravity 1.6.2 的取消审批对照组未触发点击。复测仅对当前测试会话、指定服务及测试操作选择 `allow_once`。同一个 `new_page` 的 `toolCallId` 出现两次审批请求，客户端应逐条响应 JSON-RPC 请求，不能仅按工具 ID 去重。
-- 测试未经过 Sololab 应用，未验证 macOS 应用控制权限、日常 Chrome 的连接确认弹窗、崩溃回收或会话独占。应用内新建和续接仍传入空配置。
+- 测试未经过 Sololab 应用，未验证 macOS 应用控制权限、日常 Chrome 的连接确认弹窗、崩溃回收或会话独占。
+
+### Rust 授权接口与回收
+
+- 显式运行 [安装脚本](../../scripts/install-browser-mcp.sh) 将固定版本服务装入 `~/.local/share/sololab/browser/1.17.0`。启动器记录 Node 的绝对路径。应用不自动安装，不接受来自工作区的 MCP 命令。
+- 由界面在用户确认后、提交前调用 `authorizeBrowser(id:)`，参数为本地聊天 ID。返回错误时保留草稿并停止提交。该操作涉及文件访问，放在后台执行。授权在当前引擎会话中跨轮保留，重启后不恢复。每轮握手核对 ACP 名称、版本和加载能力。只允许表中实测的 Codex 和反重力版本。
+- `browserStatus()` 返回本进程的可用、已授权、释放中或释放未确认状态。已授权只表示会话独占工具配置。跨应用实例的占用和上次崩溃遗留的进程组在申请时检查。预连接、能力探测、历史读取均无授权。
+- `cancel(id:)` 保留授权。`revokeBrowser(id:)` 撤掉后续注入并取消在途轮次，保留聊天与最终更新。关闭和退出也会释放授权。引擎在每轮结束后回收可续接的连接，下一轮由调用方传回原生 ID 和目录。
+- 注入前在带独占文件锁的 `browser/owner` 中记录 ACP 进程组。主进程退出后继续检查组是否消失。未确认时禁止移交，提示用户关闭 Chrome 远程调试，撤销旧授权，待旧组退出后重新申请。仅能检查所属进程组，无法证明已脱离该组的服务或外部工具断开。不得按名称清理 Chrome。
+- `cd core && cargo test -p sololab-core browser_lifecycle` 使用模拟 ACP 入口测试请求隔离、版本拒绝、续接、撤权和同组子进程滞留。测试不操作日常 Chrome。
 
 ## 并发、权限与失败处理
 

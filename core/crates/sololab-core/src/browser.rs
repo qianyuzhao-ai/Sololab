@@ -1,0 +1,351 @@
+//! A session owns the grant. An injected connection keeps it alive during teardown.
+use super::{Engine, Provider};
+use serde_json::{Value, json};
+use std::{
+    fs::{File, OpenOptions},
+    io::{Read, Seek, Write},
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum BrowserStatus {
+    Available,
+    Authorized { id: String, provider: Provider },
+    Releasing { id: String, provider: Provider },
+    Unconfirmed,
+}
+
+static STATUS: Mutex<BrowserStatus> = Mutex::new(BrowserStatus::Available);
+const WARNING: &str = "尚未确认旧浏览器连接已释放，请关闭 Chrome 远程调试并检查旧进程。";
+
+pub(crate) struct Grant {
+    command: PathBuf,
+    // A crash leaves the last injected ACP process group in the locked file.
+    marker: File,
+}
+
+impl Grant {
+    fn acquire(dir: &Path, id: String, provider: Provider) -> Result<Arc<Self>, String> {
+        let mut status = STATUS.lock().unwrap();
+        match &*status {
+            BrowserStatus::Authorized { id, .. } | BrowserStatus::Releasing { id, .. } => {
+                return Err(format!("Chrome 正由会话 {id} 占用或释放中。"));
+            }
+            _ => {}
+        }
+        let command = dir.join("1.17.0/chrome-devtools-mcp");
+        if !command.is_absolute()
+            || !command
+                .metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        {
+            return Err(
+                "请先运行 scripts/install-browser-mcp.sh 安装固定版本的浏览器服务。".into(),
+            );
+        }
+        let mut marker = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(dir.join("owner"))
+            .map_err(|e| format!("无法打开浏览器占用记录：{e}"))?;
+        marker
+            .try_lock()
+            .map_err(|_| "其他应用实例正在占用 Chrome。")?;
+        let mut previous = String::new();
+        marker.read_to_string(&mut previous).map_err(|_| WARNING)?;
+        if !previous.is_empty()
+            && !previous
+                .parse()
+                .is_ok_and(sololab_acp::Connection::group_exited)
+        {
+            *status = BrowserStatus::Unconfirmed;
+            return Err(WARNING.into());
+        }
+        *status = BrowserStatus::Authorized { id, provider };
+        Ok(Arc::new(Self { command, marker }))
+    }
+
+    pub fn servers(&self, pid: u32) -> Result<Value, String> {
+        if !matches!(*STATUS.lock().unwrap(), BrowserStatus::Authorized { .. }) {
+            return Err(WARNING.into());
+        }
+        let mut file = &self.marker;
+        file.rewind()
+            .and_then(|_| file.set_len(0))
+            .and_then(|_| write!(file, "{pid}"))
+            .and_then(|_| file.sync_data())
+            .map_err(|_| "无法记录浏览器进程组，已停止授权。")?;
+        Ok(json!([{"name":"sololab-browser","command": self.command,
+            "args":["--autoConnect","--no-usage-statistics","--no-performance-crux",
+                    "--redactNetworkHeaders","--no-javascript-evaluation","--no-category-network"],
+            "env":[]}]))
+    }
+
+    pub fn released(&self, confirmed: bool) {
+        let mut status = STATUS.lock().unwrap();
+        if *status != BrowserStatus::Unconfirmed && (!confirmed || self.marker.set_len(0).is_err())
+        {
+            *status = BrowserStatus::Unconfirmed;
+        }
+    }
+
+    pub fn revoke(self: Arc<Self>) {
+        let mut status = STATUS.lock().unwrap();
+        if let BrowserStatus::Authorized { id, provider } = &*status {
+            *status = BrowserStatus::Releasing {
+                id: id.clone(),
+                provider: *provider,
+            };
+        }
+    }
+}
+
+impl Drop for Grant {
+    fn drop(&mut self) {
+        let mut status = STATUS.lock().unwrap();
+        let _ = self.marker.unlock();
+        if *status != BrowserStatus::Unconfirmed {
+            *status = BrowserStatus::Available;
+        }
+    }
+}
+
+pub fn compatible(provider: Provider, info: &Value) -> bool {
+    let (name, version) = match provider {
+        Provider::Codex => ("@agentclientprotocol/codex-acp", "2.16.1"),
+        Provider::Antigravity => ("Antigravity ACP Server", "1.6.2"),
+        _ => return false,
+    };
+    info["name"] == name && info["version"] == version
+}
+
+#[uniffi::export]
+impl Engine {
+    pub fn browser_status(&self) -> BrowserStatus {
+        STATUS.lock().unwrap().clone()
+    }
+
+    pub fn authorize_browser(&self, id: String) -> Option<String> {
+        let Some(home) = std::env::var_os("HOME") else {
+            return Some("无法定位用户主目录。".into());
+        };
+        self.grant_browser(
+            id,
+            &PathBuf::from(home).join(".local/share/sololab/browser"),
+        )
+        .err()
+    }
+
+    pub fn revoke_browser(&self, id: String) {
+        if let Some(s) = self.sessions.lock().unwrap().get_mut(&id)
+            && let Some(grant) = s.browser.take()
+        {
+            grant.revoke();
+            let mut state = s.state.lock().unwrap();
+            if state.view.running && !state.cancel_requested {
+                state.cancel_requested = s.commands.try_send(super::Command::Cancel).is_ok();
+            }
+        }
+    }
+}
+
+impl Engine {
+    fn grant_browser(&self, id: String, dir: &Path) -> Result<(), String> {
+        let program = self.program.as_ref().map_err(Clone::clone)?;
+        if !matches!(program.provider, Provider::Antigravity | Provider::Codex)
+            || id.trim().is_empty()
+        {
+            return Err("仅支持已验证的 Codex 和反重力会话。".into());
+        }
+        let mut sessions = self.sessions.lock().unwrap();
+        if let Some(s) = sessions.get(&id) {
+            if s.state.lock().unwrap().view.running {
+                return Err("请等待当前轮次结束。".into());
+            }
+            if s.browser.is_some() && self.browser_status() == BrowserStatus::Unconfirmed {
+                return Err(WARNING.into());
+            }
+            if s.browser.is_some() {
+                return Ok(());
+            }
+        }
+        let grant = Grant::acquire(dir, id.clone(), program.provider)?;
+        sessions
+            .entry(id)
+            .or_insert_with(|| self.start_session(program))
+            .browser = Some(grant);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{NativeSession, TurnView};
+    use std::{fs, thread, time::Duration};
+
+    fn finished(engine: &Engine, id: &str) -> TurnView {
+        for _ in 0..500 {
+            if let Some(view) = engine.take_update(id.into())
+                && !view.running
+            {
+                return view;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        panic!("turn did not finish")
+    }
+
+    #[test]
+    fn browser_lifecycle_across_engines() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(dir.join("1.17.0")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let mock = dir.join("mock-acp");
+        fs::write(&mock,r#"#!/usr/bin/env python3
+import json, sys, os, time
+for line in sys.stdin:
+    req=json.loads(line)
+    method=req['method']
+    result={}
+    if method=='initialize':
+        version='unknown' if os.path.exists('unknown') else '2.16.1'
+        result={'protocolVersion':1,'agentCapabilities':{'loadSession':True},
+                'agentInfo':{'name':'@agentclientprotocol/codex-acp','version':version}}
+    elif method in ('session/new','session/load'):
+        with open('requests','a') as out: out.write(line)
+        result={'sessionId':'original'}
+    elif method=='session/prompt':
+        if os.path.exists('orphan'):
+            import signal
+            if not os.fork():
+                signal.signal(signal.SIGTERM,signal.SIG_IGN)
+                open('ready','w').close()
+                for _ in range(1000):
+                    if not os.path.exists('orphan'): break
+                    time.sleep(.01)
+                os._exit(0)
+            while not os.path.exists('ready'): time.sleep(.01)
+        if os.path.exists('pause'):
+            req_id=req['id']
+            open('waiting','w').close()
+            continue
+        result={'stopReason':'end_turn'}
+    elif method=='session/cancel':
+        time.sleep(.2)
+        print(json.dumps({'jsonrpc':'2.0','id':req_id,'result':{'stopReason':'cancelled'}}),flush=True)
+        continue
+    req_id=req['id']
+    print(json.dumps({'jsonrpc':'2.0','id':req_id,'result':result}),flush=True)
+"#).unwrap();
+        fs::set_permissions(&mock, fs::Permissions::from_mode(0o700)).unwrap();
+        let engine = Engine::new(Some(mock.to_str().unwrap().into()), Provider::Codex);
+        let other = Engine::new(Some(mock.to_str().unwrap().into()), Provider::Antigravity);
+        let id = "chat";
+        assert!(engine.grant_browser(id.into(), &dir).is_err());
+        fs::hard_link(&mock, dir.join("1.17.0/chrome-devtools-mcp")).unwrap();
+        let marker = dir.join("owner");
+        fs::write(&marker, unsafe { libc::getpgrp() }.to_string()).unwrap();
+        assert!(engine.grant_browser(id.into(), &dir).is_err());
+        assert_eq!(engine.browser_status(), BrowserStatus::Unconfirmed);
+        fs::write(&marker, "").unwrap();
+        engine.grant_browser(id.into(), &dir).unwrap();
+        assert!(other.grant_browser(id.into(), &dir).is_err());
+        let send = |key: &str, native: Option<NativeSession>| {
+            engine.submit(
+                key.into(),
+                Some(dir.to_str().unwrap().into()),
+                "test".into(),
+                vec![],
+                native,
+                vec![],
+                None,
+            )
+        };
+        fs::write(dir.join("unknown"), "").unwrap();
+        assert_eq!(send(id, None), None);
+        assert!(!finished(&engine, id).submitted);
+        assert!(!dir.join("requests").exists());
+        fs::remove_file(dir.join("unknown")).unwrap();
+        assert_eq!(send(id, None), None);
+        let native = finished(&engine, id).native.unwrap();
+        assert!(send(id, None).is_some());
+        assert_eq!(send(id, Some(native.clone())), None);
+        assert!(finished(&engine, id).submitted);
+        engine.read_history(native.clone()).unwrap();
+        assert_eq!(send("ordinary", None), None);
+        assert!(finished(&engine, "ordinary").submitted);
+        fs::write(dir.join("pause"), "").unwrap();
+        assert_eq!(send(id, Some(native.clone())), None);
+        for _ in 0..500 {
+            if dir.join("waiting").exists() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(dir.join("waiting").exists());
+        engine.revoke_browser(id.into());
+        assert!(matches!(
+            engine.browser_status(),
+            BrowserStatus::Releasing { .. }
+        ));
+        assert!(other.grant_browser("other".into(), &dir).is_err());
+        finished(&engine, id);
+        assert_eq!(engine.browser_status(), BrowserStatus::Available);
+        other.grant_browser("other".into(), &dir).unwrap();
+        fs::remove_file(dir.join("pause")).unwrap();
+        assert_eq!(send(id, Some(native)), None);
+        assert!(finished(&engine, id).submitted);
+        let requests = fs::read_to_string(dir.join("requests")).unwrap();
+        let frames: Vec<Value> = requests
+            .lines()
+            .map(|s| serde_json::from_str(s).unwrap())
+            .collect();
+        assert_eq!(frames.len(), 6);
+        for (i, frame) in frames.iter().enumerate() {
+            let servers = &frame["params"]["mcpServers"];
+            if matches!(i, 0 | 1 | 4) {
+                assert_eq!(servers[0]["name"], "sololab-browser");
+            } else {
+                assert_eq!(servers, &json!([]));
+            }
+            if matches!(i, 1 | 2 | 4 | 5) {
+                assert_eq!(frame["params"]["sessionId"], "original");
+            }
+        }
+        other.close("other".into());
+        assert_eq!(engine.browser_status(), BrowserStatus::Available);
+        // The adapter exits before a stubborn child. Never hand off on leader exit.
+        engine.grant_browser(id.into(), &dir).unwrap();
+        fs::write(dir.join("orphan"), "").unwrap();
+        let original = NativeSession {
+            session_id: "original".into(),
+            cwd: dir.to_str().unwrap().into(),
+        };
+        assert_eq!(send(id, Some(original)), None);
+        assert!(finished(&engine, id).submitted);
+        assert_eq!(engine.browser_status(), BrowserStatus::Unconfirmed);
+        engine.revoke_browser(id.into());
+        assert!(other.grant_browser("other".into(), &dir).is_err());
+        fs::remove_file(dir.join("orphan")).unwrap();
+        for _ in 0..100 {
+            if other.grant_browser("other".into(), &dir).is_ok() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(matches!(
+            other.browser_status(),
+            BrowserStatus::Authorized { .. }
+        ));
+        engine.shutdown();
+        other.shutdown();
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

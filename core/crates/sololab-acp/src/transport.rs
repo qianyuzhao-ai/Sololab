@@ -130,6 +130,30 @@ impl Connection {
         }
     }
 
+    pub fn process_group(&self) -> u32 {
+        self.child.id().expect("ACP child has not been reaped")
+    }
+
+    pub fn group_exited(pid: u32) -> bool {
+        // Signal zero only checks existence. EPERM is not evidence of exit.
+        (2..=i32::MAX as u32).contains(&pid)
+            && unsafe { libc::kill(-(pid as i32), 0) } == -1
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    }
+
+    pub async fn close_verified(self) -> bool {
+        let pid = self.process_group();
+        self.close().await;
+        // Do not signal a numeric group again after reaping its leader.
+        for _ in 0..40 {
+            if Self::group_exited(pid) {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        Self::group_exited(pid)
+    }
+
     pub async fn close(mut self) {
         self.writer.abort();
         self.stderr_reader.abort();

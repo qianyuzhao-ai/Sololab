@@ -1,4 +1,6 @@
 //! The only application engine. Swift owns editor state and renders turn snapshots.
+mod browser;
+pub use browser::BrowserStatus;
 mod history;
 pub use history::*;
 mod prompt;
@@ -374,6 +376,7 @@ struct State {
     session_cost: Option<UsageCost>,
     dirty: bool,
     cancel_requested: bool,
+    bound: Option<NativeSession>,
 }
 
 type Shared = Arc<Mutex<State>>;
@@ -386,6 +389,8 @@ fn update(state: &Shared, change: impl FnOnce(&mut TurnView)) {
 
 enum Command {
     Send(
+        Option<String>,
+        Option<Arc<browser::Grant>>,
         String,
         Vec<String>,
         Option<NativeSession>,
@@ -397,6 +402,7 @@ enum Command {
 }
 
 struct Session {
+    browser: Option<Arc<browser::Grant>>,
     commands: mpsc::Sender<Command>,
     state: Shared,
     worker: JoinHandle<()>,
@@ -514,25 +520,26 @@ impl Engine {
             return Some("原会话目录已改变，已阻止发送。".into());
         }
         let mut sessions = self.sessions.lock().unwrap();
-        let session = sessions.entry(id).or_insert_with(|| {
-            let (tx, rx) = mpsc::channel(8);
-            let state = Shared::default();
-            let worker =
-                self.runtime
-                    .spawn(session::run(exe.clone(), directory, rx, state.clone()));
-            Session {
-                commands: tx,
-                state,
-                worker,
-            }
-        });
+        let session = sessions
+            .entry(id)
+            .or_insert_with(|| self.start_session(exe));
         let mut state = session.state.lock().unwrap();
         if state.view.running {
             return Some("当前会话正在运行。".into());
         }
+        if session.browser.is_some()
+            && let Some(bound) = &state.bound
+            && !native.as_ref().is_some_and(|n| {
+                n.session_id == bound.session_id && history::same_dir(&n.cwd, &bound.cwd)
+            })
+        {
+            return Some("浏览器授权仅适用于原会话和目录。".into());
+        }
         if session
             .commands
             .try_send(Command::Send(
+                directory,
+                session.browser.clone(),
                 text,
                 files,
                 native,
@@ -601,6 +608,9 @@ impl Engine {
 
     pub fn close(&self, id: String) {
         if let Some(s) = self.sessions.lock().unwrap().remove(&id) {
+            if let Some(grant) = s.browser {
+                grant.revoke();
+            }
             drop(s.commands);
             let mut closing = self.closing.lock().unwrap();
             closing.retain(|job| !job.is_finished());
@@ -611,6 +621,9 @@ impl Engine {
     pub fn shutdown(&self) {
         let mut jobs = std::mem::take(&mut *self.closing.lock().unwrap());
         for (_, s) in self.sessions.lock().unwrap().drain() {
+            if let Some(grant) = s.browser {
+                grant.revoke();
+            }
             drop(s.commands);
             jobs.push(s.worker);
         }
@@ -626,5 +639,21 @@ impl Engine {
 impl Drop for Engine {
     fn drop(&mut self) {
         self.shutdown()
+    }
+}
+
+impl Engine {
+    fn start_session(&self, exe: &Program) -> Session {
+        let (tx, rx) = mpsc::channel(8);
+        let state = Shared::default();
+        let worker = self
+            .runtime
+            .spawn(session::run(exe.clone(), rx, state.clone()));
+        Session {
+            browser: None,
+            commands: tx,
+            state,
+            worker,
+        }
     }
 }

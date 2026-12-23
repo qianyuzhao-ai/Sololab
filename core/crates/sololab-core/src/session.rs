@@ -30,6 +30,8 @@ enum ArchiveProtocol {
 }
 
 struct Link {
+    browser: Option<std::sync::Arc<super::browser::Grant>>,
+    browser_supported: bool,
     io: Connection,
     provider: Provider,
     session: String,
@@ -100,16 +102,11 @@ fn finish(state: &Shared, message: Option<String>, diagnostic: Option<String>) {
     });
 }
 
-pub async fn run(
-    program: Program,
-    directory: Option<String>,
-    mut rx: Receiver<Command>,
-    state: Shared,
-) {
+pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
     let mut link: Option<Link> = None;
     let mut token = 0;
     while let Some(command) = rx.recv().await {
-        let Command::Send(text, files, native, cached, config) = command else {
+        let Command::Send(directory, browser, text, files, native, cached, config) = command else {
             continue;
         };
         let want_skip_permissions = program.provider == Provider::Antigravity
@@ -117,11 +114,14 @@ pub async fn run(
                 == Some(AGY_FULL_ACCESS_MODE_ID);
         let setup = async {
             let blocks = prompt::prepare(text, files).await?;
+            if browser.is_some() && link.is_some() {
+                return Err("当前连接无法重新加载浏览器配置。".into());
+            }
             if let Some(existing) = &link
                 && existing.skip_permissions != want_skip_permissions
                 && (existing.can_load || native.is_none())
             {
-                link.take().unwrap().io.close().await;
+                link.take().unwrap().close().await;
             }
             if let Some(client) = &mut link {
                 client.validate_prompt(&blocks)?;
@@ -149,6 +149,7 @@ pub async fn run(
                     want_skip_permissions,
                 )?);
                 let client = link.as_mut().unwrap();
+                client.browser = browser;
                 let replay = client
                     .initialize(&cwd, &state, native.as_ref(), config.as_deref(), &blocks)
                     .await?;
@@ -156,6 +157,7 @@ pub async fn run(
                     session_id: client.session.clone(),
                     cwd: cwd.to_string_lossy().into_owned(),
                 };
+                state.lock().unwrap().bound = Some(target.clone());
                 let merged = if native.is_some() {
                     Some(history::reconcile_history(cached, replay)?)
                 } else {
@@ -208,7 +210,7 @@ pub async fn run(
                     .as_ref()
                     .is_some_and(|l| l.session.is_empty() || l.can_load)
                 {
-                    link.take().unwrap().io.close().await;
+                    link.take().unwrap().close().await;
                 }
                 match message {
                     HistoryError::InUse => update(&state, |view| {
@@ -235,7 +237,7 @@ pub async fn run(
         // Release the native session between turns so a terminal can append to it.
         let client_can_reload = client.can_load;
         if client_can_reload {
-            link.take().unwrap().io.close().await;
+            link.take().unwrap().close().await;
         }
         match result {
             Ok(reason) => finish(&state, reason, None),
@@ -251,11 +253,19 @@ pub async fn run(
         }
     }
     if let Some(link) = link {
-        link.io.close().await
+        link.close().await
     }
 }
 
 impl Link {
+    async fn close(self) {
+        if let Some(grant) = self.browser {
+            grant.released(self.io.close_verified().await);
+        } else {
+            self.io.close().await;
+        }
+    }
+
     fn spawn(program: &Program, cwd: &Path) -> Result<Self> {
         Self::spawn_with_options(program, cwd, false)
     }
@@ -270,6 +280,8 @@ impl Link {
         let io = Connection::spawn(&program.path, args, cwd)?;
         Ok(Self {
             io,
+            browser: None,
+            browser_supported: false,
             provider: program.provider,
             session: String::new(),
             request: 0,
@@ -445,6 +457,8 @@ impl Link {
         self.resources = prompts["embeddedContext"] == true;
         self.images = prompts["image"] == true;
         self.can_load = init["agentCapabilities"]["loadSession"] == true;
+        self.browser_supported =
+            self.can_load && super::browser::compatible(self.provider, &init["agentInfo"]);
         self.grok_shell = self.provider == Provider::Grok && init["_meta"]["grokShell"] == true;
         self.pi_session_stats = self.provider == Provider::Pi
             && self.can_load
@@ -599,6 +613,13 @@ impl Link {
         blocks: &[Value],
     ) -> std::result::Result<Vec<Output>, HistoryError> {
         self.handshake().await?;
+        let servers = match &self.browser {
+            None => json!([]),
+            Some(_) if !self.browser_supported => {
+                return Err("该 ACP 版本未通过浏览器验证或不支持续接，未发送消息。".into());
+            }
+            Some(grant) => grant.servers(self.io.process_group())?,
+        };
         let replay = Shared::default();
         let session = if let Some(target) = native {
             if !self.can_load {
@@ -618,7 +639,7 @@ impl Link {
             }
             self.send(
                 "session/load",
-                json!({"sessionId":target.session_id,"cwd":cwd,"mcpServers":[]}),
+                json!({"sessionId":target.session_id,"cwd":cwd,"mcpServers":servers}),
             )?;
             let session = self
                 .receive_result(Some((&target.session_id, &replay)))
@@ -634,7 +655,7 @@ impl Link {
             session
         } else {
             self.validate_prompt(blocks)?;
-            self.send("session/new", json!({"cwd":cwd,"mcpServers":[]}))?;
+            self.send("session/new", json!({"cwd":cwd,"mcpServers":servers}))?;
             self.response().await?
         };
         self.session = session["sessionId"]
