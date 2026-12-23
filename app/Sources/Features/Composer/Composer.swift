@@ -83,6 +83,16 @@ struct Composer: View {
         )
     }
 
+    private var activeSlashCommandContext: (command: String, argumentHint: String?, showBrowserMCPHint: Bool)? {
+        guard !busy, !slashPicker.isVisible else { return nil }
+        return SkillCatalog.activeCommandContext(
+            in: chat.draft,
+            agent: chat.agent,
+            chatCommands: chat.availableCommands,
+            catalogCommands: catalog?.availableCommands ?? []
+        )
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.md) {
             if chat.agent == .pi && chat.blocks.isEmpty && chat.syncError == nil {
@@ -226,6 +236,39 @@ struct Composer: View {
                         .font(DS.Typography.caption)
                         .foregroundStyle(DS.Color.contentSecondary)
                         .lineLimit(1)
+                }
+            }
+
+            if let cmdCtx = activeSlashCommandContext {
+                let showBrowserTip = cmdCtx.showBrowserMCPHint
+                    && !engine.browser.owns(chat)
+                    && engine.browser.supports(chat.agent)
+                if showBrowserTip || cmdCtx.argumentHint != nil {
+                    HStack(spacing: DS.Space.sm) {
+                        if showBrowserTip {
+                            Image(systemName: "globe")
+                                .font(DS.Typography.caption)
+                                .foregroundStyle(DS.Color.contentSecondary)
+                                .accessibilityHidden(true)
+                            Text("也可点击下方地球图标开启本会话 Chrome DevTools MCP 协同")
+                                .font(DS.Typography.caption)
+                                .foregroundStyle(DS.Color.contentSecondary)
+                                .lineLimit(1)
+                        }
+                        if let hint = cmdCtx.argumentHint {
+                            if showBrowserTip {
+                                Text("·")
+                                    .font(DS.Typography.caption)
+                                    .foregroundStyle(DS.Color.contentTertiary)
+                            }
+                            Text("参数：/\(cmdCtx.command) \(hint)")
+                                .font(DS.Typography.code)
+                                .foregroundStyle(DS.Color.contentTertiary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, DS.Space.xs)
                 }
             }
 
@@ -903,12 +946,22 @@ private struct SlashPickerRow: View, Equatable {
             onSelect(entry.item)
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: DS.Space.md) {
-                Text("/\(entry.name)")
-                    .font(DS.Typography.code)
-                    .foregroundStyle(DS.Color.contentPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .layoutPriority(1)
+                HStack(alignment: .firstTextBaseline, spacing: DS.Space.xs) {
+                    Text("/\(entry.name)")
+                        .font(DS.Typography.code)
+                        .foregroundStyle(DS.Color.contentPrimary)
+                        .lineLimit(1)
+                        .layoutPriority(2)
+
+                    if !entry.inputHint.isEmpty {
+                        Text(entry.inputHint)
+                            .font(DS.Typography.code)
+                            .foregroundStyle(DS.Color.contentTertiary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .layoutPriority(1)
+                    }
+                }
 
                 if !entry.description.isEmpty {
                     Text(entry.description)

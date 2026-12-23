@@ -180,6 +180,7 @@ struct ConversationTurnView: View {
     let workspaceName: String?
     let answer: (String) -> Void
     var submitAnswers: ((String) -> Void)? = nil
+    var isQuestionnaireSuperseded: Bool = false
     @State private var turnHovered = false
 
     var body: some View {
@@ -214,7 +215,12 @@ struct ConversationTurnView: View {
             PlanBlockView(snapshot: snapshot)
 
         case let .questionSummary(_, summary):
-            QuestionSummaryCardView(summary: summary, agent: agent, submitAnswers: submitAnswers)
+            QuestionSummaryCardView(
+                summary: summary,
+                agent: agent,
+                isExternallyLockedOrInterjected: isQuestionnaireSuperseded,
+                submitAnswers: submitAnswers
+            )
 
         case let .media(_, payload):
             MediaBlockView(payload: payload)

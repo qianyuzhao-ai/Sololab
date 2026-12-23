@@ -17,17 +17,28 @@ struct SlashPickerItem: Identifiable, Equatable, Sendable {
     let id: String
     let item: SlashCommandItem
     let kind: SlashItemKind
+    let displayDescription: String
+    let inputHint: String
     let nameLowercased: String
     let descriptionLowercased: String
 
     var name: String { item.name }
-    var description: String { item.description }
+    var description: String { displayDescription }
 
-    init(item: SlashCommandItem, kind: SlashItemKind) {
+    init(
+        item: SlashCommandItem,
+        kind: SlashItemKind,
+        displayDescription: String? = nil,
+        inputHint: String? = nil
+    ) {
         self.item = item
         self.kind = kind
+        let resolvedDesc = displayDescription ?? item.description
+        let resolvedHint = inputHint ?? item.inputHint
+        self.displayDescription = resolvedDesc
+        self.inputHint = resolvedHint
         self.nameLowercased = item.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        self.descriptionLowercased = item.description.lowercased()
+        self.descriptionLowercased = "\(item.description) \(resolvedDesc) \(resolvedHint)".lowercased()
         self.id = "\(kind.rawValue):\(self.nameLowercased)"
     }
 }
@@ -62,7 +73,7 @@ enum SkillCatalog {
         "status", "mcp", "skills", "plan", "compact", "rename", "logout"
     ]
     private static let agyEphemeralCommands: Set<String> = [
-        "usage", "compact"
+        "usage", "compact", "status", "help", "skills", "mcp", "model", "rename", "clear", "logout"
     ]
     private static let grokEphemeralCommands: Set<String> = [
         "context", "session-info", "always-approve", "memory", "flush", "compact", "feedback"
@@ -76,8 +87,21 @@ enum SkillCatalog {
     /// commands and skills without an explicit prefix or metadata marker.
     private static let agyBuiltinCommands: Set<String> = [
         "goal", "compact", "schedule", "browser", "plan", "grill-me",
-        "teamwork", "learn", "boost", "swarm", "usage",
+        "teamwork", "learn", "boost", "swarm", "usage", "artifact",
         "help", "clear", "status", "skills", "mcp", "model", "rename", "logout"
+    ]
+
+    private static let agyCommandGuides: [String: (summary: String, hint: String)] = [
+        "plan": ("先制定分步实施计划，确认后再修改代码", "<功能或重构目标>"),
+        "grill-me": ("逐题追问澄清需求细节与设计边界", "<需求或设计想法>"),
+        "goal": ("长程自主推进并严格验证，直至完整达成目标", "<长程任务目标>"),
+        "boost": ("启用多视角深度推理、战略规划与严格验证", "<复杂研发或调研课题>"),
+        "teamwork": ("调度多个自主子 Agent 协同分工完成项目", "<大型多模块任务>"),
+        "learn": ("提炼当前会话中的纠正或配置经验为持久规则", "[需沉淀的规则或经验]"),
+        "browser": ("网页交互与调试（可点左下角地球图标开启会话级 Chrome）", "<网页或调试目标>"),
+        "compact": ("压缩并摘要当前上下文以释放窗口空间", "[保留重点]"),
+        "schedule": ("设置一次性计时器或周期性执行指令", "<定时或周期指令>"),
+        "usage": ("查询当前账号 5 小时与每周模型池剩余配额", "")
     ]
     private static let grokBuiltinCommands: Set<String> = [
         "compact", "always-approve", "memory", "flush", "dream",
@@ -186,7 +210,19 @@ enum SkillCatalog {
                 let key = item.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                 guard !key.isEmpty, seenExact.insert(key).inserted else { continue }
                 let kind = classifyACPItem(item, lowercasedName: key, for: agent)
-                let entry = SlashPickerItem(item: item, kind: kind)
+                let guide = (agent == .agy && kind == .command) ? agyCommandGuides[key] : nil
+                let resolvedDescription = guide?.summary ?? item.description
+                let resolvedHint = !item.inputHint.isEmpty ? item.inputHint : (guide?.hint ?? "")
+                let entry = SlashPickerItem(
+                    item: SlashCommandItem(
+                        name: item.name,
+                        description: item.description,
+                        inputHint: resolvedHint
+                    ),
+                    kind: kind,
+                    displayDescription: resolvedDescription,
+                    inputHint: resolvedHint
+                )
                 switch kind {
                 case .command:
                     commands.append(entry)
@@ -211,6 +247,35 @@ enum SkillCatalog {
         }
 
         return SlashPickerSections(commands: commands, skills: skills)
+    }
+
+    /// Resolves contextual argument hint and `/browser` guidance for the leading slash command in `draft`.
+    static func activeCommandContext(
+        in draft: String,
+        agent: Agent,
+        chatCommands: [SlashCommandItem],
+        catalogCommands: [SlashCommandItem]
+    ) -> (command: String, argumentHint: String?, showBrowserMCPHint: Bool)? {
+        guard let command = leadingSlashCommandName(in: draft) else { return nil }
+        let trimmedStart = draft.drop { $0.isWhitespace }
+        let afterSlash = trimmedStart.dropFirst() // drop "/"
+        let afterName = afterSlash.drop { !$0.isWhitespace && !$0.isNewline }
+        let hasTrailingSpace = afterName.first?.isWhitespace == true
+        let hasTypedArguments = !afterName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        let acpMatch = chatCommands.first {
+            $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == command
+        } ?? catalogCommands.first {
+            $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == command
+        }
+        let fallbackHint = (agent == .agy) ? (agyCommandGuides[command]?.hint ?? "") : ""
+        let rawHint = !(acpMatch?.inputHint.isEmpty ?? true) ? (acpMatch?.inputHint ?? "") : fallbackHint
+        let argumentHint = (hasTrailingSpace && !hasTypedArguments && !rawHint.isEmpty) ? rawHint : nil
+        let showBrowserHint = (agent == .agy && command == "browser")
+        if argumentHint == nil && !showBrowserHint {
+            return nil
+        }
+        return (command, argumentHint, showBrowserHint)
     }
 
     static func filter(
@@ -332,18 +397,23 @@ enum SkillCatalog {
             try? handle.close()
             let headText = String(decoding: headData, as: UTF8.self)
             let meta = parseSkillFrontMatter(headText, fallbackName: folder)
-            items.append(SlashCommandItem(name: meta.name, description: meta.description))
+            items.append(SlashCommandItem(
+                name: meta.name,
+                description: meta.description,
+                inputHint: meta.inputHint
+            ))
         }
         return items
     }
 
-    static func parseSkillFrontMatter(_ text: String, fallbackName: String) -> (name: String, description: String) {
+    static func parseSkillFrontMatter(_ text: String, fallbackName: String) -> (name: String, description: String, inputHint: String) {
         let lines = text.components(separatedBy: .newlines)
         guard lines.first?.trimmingCharacters(in: .whitespaces) == "---" else {
-            return (fallbackName, "")
+            return (fallbackName, "", "")
         }
         var name = fallbackName
         var description = ""
+        var inputHint = ""
         var readingBlockDescription = false
         for line in lines.dropFirst() {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
@@ -363,6 +433,12 @@ enum SkillCatalog {
             if trimmed.hasPrefix("name:") {
                 let val = unquoteYAML(String(trimmed.dropFirst("name:".count)))
                 if !val.isEmpty { name = val }
+            } else if trimmed.hasPrefix("argument-hint:") {
+                let val = unquoteYAML(String(trimmed.dropFirst("argument-hint:".count)))
+                if !val.isEmpty { inputHint = val }
+            } else if trimmed.hasPrefix("input-hint:") {
+                let val = unquoteYAML(String(trimmed.dropFirst("input-hint:".count)))
+                if !val.isEmpty { inputHint = val }
             } else if trimmed.hasPrefix("description:") {
                 let rawVal = String(trimmed.dropFirst("description:".count)).trimmingCharacters(in: .whitespaces)
                 if rawVal == ">" || rawVal == ">-" || rawVal == "|" || rawVal == "|-" {
@@ -373,7 +449,7 @@ enum SkillCatalog {
                 }
             }
         }
-        return (name, description)
+        return (name, description, inputHint)
     }
 
     private static func unquoteYAML(_ raw: String) -> String {

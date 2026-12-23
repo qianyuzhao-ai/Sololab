@@ -457,10 +457,102 @@ import Testing
         #expect(SkillCatalog.isEphemeralSlashCommand("/status 他是可以查询的啊", for: .codex))
         #expect(SkillCatalog.isEphemeralSlashCommand("/plan", for: .codex))
         #expect(!SkillCatalog.isEphemeralSlashCommand("/plan 制定方案", for: .agy))
-        #expect(SkillCatalog.isEphemeralSlashCommand("/usage", for: .agy))
+        for cmd in ["usage", "compact", "status", "help", "skills", "mcp", "model", "rename", "clear", "logout"] {
+            #expect(SkillCatalog.isEphemeralSlashCommand("/\(cmd)", for: .agy))
+        }
+        for workflow in ["plan", "grill-me", "goal", "boost", "teamwork", "learn", "browser"] {
+            #expect(!SkillCatalog.isEphemeralSlashCommand("/\(workflow)", for: .agy))
+        }
         #expect(SkillCatalog.isEphemeralSlashCommand("/context", for: .grok))
         #expect(SkillCatalog.isEphemeralSlashCommand("/session", for: .pi))
         #expect(!SkillCatalog.isEphemeralSlashCommand("/review", for: .codex))
         #expect(!SkillCatalog.isEphemeralSlashCommand("/$emil-animate", for: .codex))
+    }
+
+    @Test func grillMeQuestionnaireRecommendedBadgesKeyboardNavigationAndStopLocking() {
+        // 1. Recommended option parsing strips marker for display while keeping raw submission intact
+        #expect(Questionnaire.parseOption("(Recommended) 热连接驻留") == ParsedOptionDisplay(title: "热连接驻留", isRecommended: true))
+        #expect(Questionnaire.parseOption("每轮重启 (Recommended)") == ParsedOptionDisplay(title: "每轮重启", isRecommended: true))
+        #expect(Questionnaire.parseOption("（推荐）保留原会话模式") == ParsedOptionDisplay(title: "保留原会话模式", isRecommended: true))
+        #expect(Questionnaire.parseOption("普通选项") == ParsedOptionDisplay(title: "普通选项", isRecommended: false))
+
+        let items = [
+            QuestionPromptItem(
+                question: "连接策略？",
+                options: ["(Recommended) 同模式热连接驻留", "每轮关闭重连"]
+            ),
+            QuestionPromptItem(
+                question: "需要重点覆盖的命令？",
+                options: ["/plan", "/grill-me"],
+                multiSelect: true
+            )
+        ]
+
+        // 2. Full keyboard interaction: 1-9, arrow navigation, Other + Esc, Return to advance & submit
+        var page = 0
+        var drafts: [Int: QuestionDraft] = [:]
+
+        // Cannot advance before answering page 0
+        #expect(Questionnaire.handleKey(.nextPage, items: items, page: &page, drafts: &drafts, editingOther: false) == .unhandled)
+        #expect(page == 0)
+
+        // Press '1' -> selects option 0 ("(Recommended) 同模式热连接驻留")
+        #expect(Questionnaire.handleKey(.digit(1), items: items, page: &page, drafts: &drafts, editingOther: false) == .handled)
+        // Press Return -> advances to page 1
+        #expect(Questionnaire.handleKey(.confirmOrSubmit, items: items, page: &page, drafts: &drafts, editingOther: false) == .handled)
+        #expect(page == 1)
+
+        // Left arrow -> back to page 0, Right arrow -> forward to page 1
+        #expect(Questionnaire.handleKey(.previousPage, items: items, page: &page, drafts: &drafts, editingOther: false) == .handled)
+        #expect(page == 0)
+        #expect(Questionnaire.handleKey(.nextPage, items: items, page: &page, drafts: &drafts, editingOther: false) == .handled)
+        #expect(page == 1)
+
+        // On page 1 (2 options, multiSelect): press '1', then '3' ("其他") -> focuses custom input
+        #expect(Questionnaire.handleKey(.digit(1), items: items, page: &page, drafts: &drafts, editingOther: false) == .handled)
+        #expect(Questionnaire.handleKey(.digit(3), items: items, page: &page, drafts: &drafts, editingOther: false) == .focusOther(true))
+        // While editingOther is true, digits are ignored by shortcut handler, Esc exits editingOther
+        #expect(Questionnaire.handleKey(.digit(2), items: items, page: &page, drafts: &drafts, editingOther: true) == .unhandled)
+        #expect(Questionnaire.handleKey(.escape, items: items, page: &page, drafts: &drafts, editingOther: true) == .focusOther(false))
+
+        drafts[1]?.other = "/goal"
+        let submitOutcome = Questionnaire.handleKey(.confirmOrSubmit, items: items, page: &page, drafts: &drafts, editingOther: false)
+        #expect(submitOutcome == .submit("A1: (Recommended) 同模式热连接驻留\nA2: /plan, /goal"))
+
+        // 3. Stopping or disconnecting immediately locks unanswered questionnaire as superseded/read-only
+        let pendingQuestion = QuestionSummarySnapshot(id: "qa-stop", status: .pending, items: items)
+        let stoppedTurn = TurnGrouping.build(
+            blocks: [.prompt("/grill-me", []), .questionSummary(pendingQuestion), .note("已停止")],
+            isSessionRunning: false
+        )[0]
+        if case let .questionSummary(_, lockedSummary) = stoppedTurn.items.first {
+            #expect(!lockedSummary.acceptsAnswers)
+            #expect(lockedSummary.superseded)
+        } else {
+            Issue.record("Expected locked questionSummary after stop note")
+        }
+
+        // 4. Slash command workflow hints & /browser Chrome guidance
+        let agyWorkflows = SkillCatalog.groupedSections(
+            agent: .agy,
+            chatCommands: [
+                SlashCommandItem(name: "plan", description: "Plan first"),
+                SlashCommandItem(name: "grill-me", description: "Interview", inputHint: "<custom topic>"),
+                SlashCommandItem(name: "browser", description: "Browse web")
+            ],
+            catalogCommands: [],
+            localSkills: []
+        )
+        #expect(agyWorkflows.commands[0].inputHint == "<功能或重构目标>")
+        #expect(agyWorkflows.commands[0].displayDescription.contains("实施计划"))
+        #expect(agyWorkflows.commands[1].inputHint == "<custom topic>")
+        let browserCtx = SkillCatalog.activeCommandContext(
+            in: "/browser ",
+            agent: .agy,
+            chatCommands: agyWorkflows.commands.map(\.item),
+            catalogCommands: []
+        )
+        #expect(browserCtx?.showBrowserMCPHint == true)
+        #expect(browserCtx?.argumentHint == "<网页或调试目标>")
     }
 }

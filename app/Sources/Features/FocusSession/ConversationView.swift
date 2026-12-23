@@ -228,7 +228,11 @@ private struct TranscriptTurn: View, Equatable {
 
     private var canSubmitAnswers: Bool {
         raw.followingPrompt == nil && !chat.running && !chat.waiting && !chat.syncing &&
-            !chat.isComposerLocked
+            !chat.isComposerLocked && chat.pendingInterjection == nil
+    }
+
+    private var questionnaireExternallySuperseded: Bool {
+        chat.pendingInterjection != nil || chat.isComposerLocked
     }
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
@@ -245,7 +249,8 @@ private struct TranscriptTurn: View, Equatable {
             submitAnswers: canSubmitAnswers ? { text in
                 guard canSubmitAnswers else { return }
                 engine.submitAnswers(text, in: chat)
-            } : nil
+            } : nil,
+            isQuestionnaireSuperseded: questionnaireExternallySuperseded
         )
     }
 }

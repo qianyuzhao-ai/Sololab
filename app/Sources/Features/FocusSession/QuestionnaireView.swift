@@ -8,7 +8,9 @@ struct QuestionnaireView: View {
 
     @State private var page = 0
     @State private var drafts: [Int: QuestionDraft] = [:]
+    @State private var hasSubmitted = false
     @FocusState private var editingOther: Bool
+    @FocusState private var cardFocused: Bool
 
     var body: some View {
         let item = items[page]
@@ -29,15 +31,36 @@ struct QuestionnaireView: View {
 
             VStack(alignment: .leading, spacing: DS.Space.xs) {
                 ForEach(item.options.indices, id: \.self) { index in
-                    choice(item.options[index], selected: draft.selected.contains(index), multiple: item.multiSelect) {
+                    let parsed = Questionnaire.parseOption(item.options[index])
+                    choice(
+                        indexNumber: index + 1,
+                        title: parsed.title,
+                        isRecommended: parsed.isRecommended,
+                        selected: draft.selected.contains(index),
+                        multiple: item.multiSelect
+                    ) {
+                        guard !hasSubmitted else { return }
                         editingOther = false
+                        cardFocused = true
                         drafts[page, default: QuestionDraft()].toggle(index, multiple: item.multiSelect)
                     }
                 }
                 if !item.options.isEmpty {
-                    choice("其他", selected: draft.usesOther, multiple: item.multiSelect) {
+                    let otherNumber = item.options.count <= 8 ? item.options.count + 1 : nil
+                    choice(
+                        indexNumber: otherNumber,
+                        title: "其他",
+                        isRecommended: false,
+                        selected: draft.usesOther,
+                        multiple: item.multiSelect
+                    ) {
+                        guard !hasSubmitted else { return }
                         drafts[page, default: QuestionDraft()].toggleOther(multiple: item.multiSelect)
-                        editingOther = drafts[page]?.usesOther == true
+                        let activeOther = drafts[page]?.usesOther == true
+                        editingOther = activeOther
+                        if !activeOther {
+                            cardFocused = true
+                        }
                     }
                 }
                 if item.options.isEmpty || draft.usesOther {
@@ -62,6 +85,7 @@ struct QuestionnaireView: View {
                         .padding(DS.Space.md)
                         .background(DS.Color.surfaceRaised, in: .rect(cornerRadius: DS.Radius.sm))
                         .focused($editingOther)
+                        .disabled(hasSubmitted)
                         .id(page)
                 }
             }
@@ -71,40 +95,139 @@ struct QuestionnaireView: View {
                     .font(DS.Typography.captionMedium)
                     .foregroundStyle(DS.Color.contentSecondary)
                     .monospacedDigit()
+
+                if !item.options.isEmpty {
+                    Text("1–\(min(9, item.options.count + 1)) 快选 · ⏎ 确定")
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(DS.Color.contentTertiary)
+                        .lineLimit(1)
+                }
+
                 Spacer(minLength: DS.Space.sm)
                 if items.count > 1 {
                     ActionButton("上一题") {
                         editingOther = false
+                        cardFocused = true
                         page -= 1
                     }
-                    .disabled(page == 0)
+                    .disabled(page == 0 || hasSubmitted)
                 }
                 if page + 1 < items.count {
                     ActionButton("下一题") {
                         editingOther = false
+                        cardFocused = true
                         page += 1
                     }
-                    .disabled(draft.answer(for: item) == nil)
+                    .disabled(draft.answer(for: item) == nil || hasSubmitted)
                 } else {
-                    ActionButton("提交答案", variant: .primary) {
-                        if let message { submit?(message) }
+                    ActionButton(hasSubmitted ? "已提交" : "提交答案", variant: .primary) {
+                        submitOnce(message)
                     }
-                    .disabled(message == nil || submit == nil)
+                    .disabled(message == nil || submit == nil || hasSubmitted)
                 }
             }
         }
+        .focusable()
+        .focused($cardFocused)
+        .focusEffectDisabled()
+        .onKeyPress { press in
+            handleKeyPress(press)
+        }
     }
 
-    private func choice(_ title: String, selected: Bool, multiple: Bool, action: @escaping () -> Void) -> some View {
+    private func submitOnce(_ message: String?) {
+        guard !hasSubmitted, let message, let submit else { return }
+        hasSubmitted = true
+        editingOther = false
+        submit(message)
+    }
+
+    private func handleKeyPress(_ press: KeyPress) -> KeyPress.Result {
+        guard !hasSubmitted, press.modifiers.isEmpty else { return .ignored }
+        let mapped: QuestionnaireKey? = {
+            switch press.key {
+            case .escape:
+                return .escape
+            case .leftArrow:
+                return .previousPage
+            case .rightArrow:
+                return .nextPage
+            case .return:
+                return .confirmOrSubmit
+            default:
+                if press.characters.count == 1,
+                   let digit = press.characters.first?.wholeNumberValue,
+                   (1...9).contains(digit) {
+                    return .digit(digit)
+                }
+                return nil
+            }
+        }()
+        guard let key = mapped else { return .ignored }
+        let outcome = Questionnaire.handleKey(
+            key,
+            items: items,
+            page: &page,
+            drafts: &drafts,
+            editingOther: editingOther
+        )
+        switch outcome {
+        case .unhandled:
+            return .ignored
+        case .handled:
+            return .handled
+        case let .focusOther(focusOther):
+            editingOther = focusOther
+            if !focusOther {
+                cardFocused = true
+            }
+            return .handled
+        case let .submit(msg):
+            guard submit != nil else { return .ignored }
+            submitOnce(msg)
+            return .handled
+        }
+    }
+
+    private func choice(
+        indexNumber: Int?,
+        title: String,
+        isRecommended: Bool,
+        selected: Bool,
+        multiple: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
         let shape = multiple ? "square" : "circle"
+        let voiceLabel = isRecommended ? "\(title)，推荐" : title
         return Button(action: action) {
             HStack(alignment: .firstTextBaseline, spacing: DS.Space.md) {
                 Image(systemName: selected ? "checkmark.\(shape).fill" : shape)
                     .foregroundStyle(selected ? DS.Color.agent(agent) : DS.Color.contentSecondary)
+
+                if let indexNumber, indexNumber <= 9 {
+                    Text("\(indexNumber).")
+                        .font(DS.Typography.captionMedium.monospacedDigit())
+                        .foregroundStyle(DS.Color.contentSecondary)
+                }
+
                 Text(title)
                     .foregroundStyle(DS.Color.contentPrimary)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
+
+                Spacer(minLength: 0)
+
+                if isRecommended {
+                    Text("推荐")
+                        .font(DS.Typography.captionMedium)
+                        .foregroundStyle(DS.Color.agent(agent))
+                        .padding(.horizontal, DS.Space.sm)
+                        .padding(.vertical, DS.Space.xxs)
+                        .background(
+                            selected ? DS.Color.surfaceRaised : DS.Color.surfaceSelected,
+                            in: .rect(cornerRadius: DS.Radius.xs, style: .continuous)
+                        )
+                }
             }
             .font(DS.Typography.control)
             .padding(DS.Space.md)
@@ -114,7 +237,8 @@ struct QuestionnaireView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(title)
+        .disabled(hasSubmitted)
+        .accessibilityLabel(voiceLabel)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

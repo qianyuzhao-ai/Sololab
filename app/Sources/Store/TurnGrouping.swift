@@ -290,9 +290,14 @@ enum TurnGrouping {
                 items.append(.plan(id: planKey, snapshot: snapshot))
             case .questionSummary(var summary):
                 let next = bIdx + 1
-                let isLatest = raw.responseBlocks[next...].allSatisfy {
+                let abortedAfterQuestion = summary.status == .interrupted
+                    || raw.responseBlocks[next...].contains {
+                        if case .note = $0 { return true }
+                        return false
+                    }
+                let isLatest = !abortedAfterQuestion && raw.responseBlocks[next...].allSatisfy {
                     switch $0 {
-                    case .prose, .note: true
+                    case .prose: true
                     default: false
                     }
                 }
@@ -303,8 +308,9 @@ enum TurnGrouping {
                     return false
                 }()
                 if echo { repeatedProseIndex = next }
+                let hasNoAnswers = summary.items.allSatisfy { $0.answer == nil }
                 if isLatest, !summary.items.isEmpty,
-                   summary.status != .failed, summary.items.allSatisfy({ $0.answer == nil }) {
+                   summary.status != .failed, hasNoAnswers {
                     if let prompt = raw.followingPrompt, prompt.files.isEmpty {
                         let reply = prompt.text.trimmingCharacters(in: .whitespacesAndNewlines)
                         Questionnaire.restore(reply, into: &summary.items)
@@ -318,7 +324,7 @@ enum TurnGrouping {
                         summary.acceptsAnswers = echo || summary.status == .pending || summary.status == .inProgress
                     }
                 }
-                summary.superseded = raw.followingPrompt != nil
+                summary.superseded = raw.followingPrompt != nil || (abortedAfterQuestion && hasNoAnswers)
                 // Interactive Q&A summaries remain visible outside the collapsed process summary.
                 let hasLaterProse = raw.responseBlocks[(bIdx + 1)...].contains {
                     if case .prose = $0 { return true }

@@ -511,7 +511,25 @@ pub fn reconcile_history(
         let Some(cmd) = command else {
             return false;
         };
-        if !cmd.eq_ignore_ascii_case("compact") {
+        let is_ephemeral_cmd = [
+            "compact",
+            "usage",
+            "status",
+            "help",
+            "skills",
+            "mcp",
+            "model",
+            "rename",
+            "clear",
+            "logout",
+            "context",
+            "session-info",
+            "session",
+            "autocompact",
+        ]
+        .iter()
+        .any(|c| cmd.eq_ignore_ascii_case(c));
+        if !is_ephemeral_cmd {
             return false;
         }
         matches!(

@@ -313,16 +313,23 @@ private typealias u64Alias = UInt64
 struct QuestionSummaryCardView: View {
     let summary: QuestionSummarySnapshot
     let agent: Agent
+    var isExternallyLockedOrInterjected: Bool = false
 
     var submitAnswers: ((String) -> Void)? = nil
+
+    private var canInteract: Bool {
+        summary.acceptsAnswers && !summary.superseded && !isExternallyLockedOrInterjected
+    }
 
     private var statusLabel: String {
         if summary.status == .failed { return "提问失败" }
         if !summary.items.isEmpty && summary.items.allSatisfy({ $0.answer?.isEmpty == false }) {
             return "已回答"
         }
-        if summary.superseded { return "未记录答案" }
-        if summary.acceptsAnswers || summary.status == .pending || summary.status == .inProgress {
+        if summary.superseded || isExternallyLockedOrInterjected || summary.status == .interrupted {
+            return "已跳过"
+        }
+        if canInteract || summary.status == .pending || summary.status == .inProgress {
             return "等待回答"
         }
         return "已结束"
@@ -356,7 +363,7 @@ struct QuestionSummaryCardView: View {
                     .foregroundStyle(statusLabel == "等待回答" ? DS.Color.agent(agent) : DS.Color.contentSecondary)
             }
 
-            if summary.acceptsAnswers {
+            if canInteract {
                 QuestionnaireView(items: summary.items, agent: agent, submit: submitAnswers)
                     .id(summary.items)
             } else {
@@ -366,14 +373,42 @@ struct QuestionSummaryCardView: View {
                             .font(DS.Typography.controlSemibold)
                             .foregroundStyle(DS.Color.contentPrimary)
                         if let answer = item.answer, !answer.isEmpty {
-                            Label(answer, systemImage: "checkmark.circle.fill")
-                                .font(DS.Typography.controlMedium)
-                                .foregroundStyle(DS.Color.agent(agent))
+                            let parsedAnswer = Questionnaire.parseOption(answer)
+                            HStack(alignment: .firstTextBaseline, spacing: DS.Space.sm) {
+                                Label(parsedAnswer.title, systemImage: "checkmark.circle.fill")
+                                    .font(DS.Typography.controlMedium)
+                                    .foregroundStyle(DS.Color.agent(agent))
+                                if parsedAnswer.isRecommended {
+                                    Text("推荐")
+                                        .font(DS.Typography.captionMedium)
+                                        .foregroundStyle(DS.Color.agent(agent))
+                                        .padding(.horizontal, DS.Space.sm)
+                                        .padding(.vertical, DS.Space.xxs)
+                                        .background(
+                                            DS.Color.surfaceSelected,
+                                            in: .rect(cornerRadius: DS.Radius.xs, style: .continuous)
+                                        )
+                                }
+                            }
                         } else {
                             ForEach(Array(item.options.enumerated()), id: \.offset) { index, option in
-                                Text("[\(index + 1)] \(option)")
-                                    .font(DS.Typography.control)
-                                    .foregroundStyle(DS.Color.contentSecondary)
+                                let parsed = Questionnaire.parseOption(option)
+                                HStack(alignment: .firstTextBaseline, spacing: DS.Space.sm) {
+                                    Text("[\(index + 1)] \(parsed.title)")
+                                        .font(DS.Typography.control)
+                                        .foregroundStyle(DS.Color.contentSecondary)
+                                    if parsed.isRecommended {
+                                        Text("推荐")
+                                            .font(DS.Typography.captionMedium)
+                                            .foregroundStyle(DS.Color.agent(agent))
+                                            .padding(.horizontal, DS.Space.sm)
+                                            .padding(.vertical, DS.Space.xxs)
+                                            .background(
+                                                DS.Color.surfaceSelected,
+                                                in: .rect(cornerRadius: DS.Radius.xs, style: .continuous)
+                                            )
+                                    }
+                                }
                             }
                         }
                     }

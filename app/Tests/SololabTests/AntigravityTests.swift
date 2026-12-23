@@ -318,6 +318,79 @@ import Testing
         #expect(rawFrames.contains("\"optionId\":\"opt-b\""))
     }
 
+    @Test func ephemeralCommandsReconcileCleanlyAndExplicitEmptyCommandsClearStaleList() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let canonicalPath = root.resolvingSymlinksInPath().path
+        let executable = root.appendingPathComponent("agy")
+        let script = #"""
+        #!/bin/sh
+        cd "$(dirname "$0")"
+        while IFS= read -r line; do
+            id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+            case "$line" in
+            *'"method":"initialize"'*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}}}}' ;;
+            *'"method":"session/list"'*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessions":[{"sessionId":"slash-sess","cwd":"'"\#(canonicalPath)"'","title":"斜杠对账","updatedAt":"v2"}]}}' ;;
+            *'"method":"session/new"'*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessionId":"slash-sess"}}' ;;
+            *'"method":"session/load"'*)
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"slash-sess","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"hello"}}}}'
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"slash-sess","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"world"}}}}'
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessionId":"slash-sess"}}' ;;
+            *'"method":"session/set_config_option"'*|*'"method":"session/set_mode"'*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{}}' ;;
+            *'"method":"session/prompt"'*)
+                case "$line" in
+                *'"/status"'*)
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"slash-sess","update":{"sessionUpdate":"available_commands_update","availableCommands":[]}}}'
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"slash-sess","update":{"sessionUpdate":"tool_call","toolCallId":"ctl-1","kind":"think","title":"Inspect status","status":"completed"}}}'
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"slash-sess","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"Status: Ready"}}}}'
+                    echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"stopReason":"end_turn"}}' ;;
+                *)
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"slash-sess","update":{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"plan","description":"Plan task","input":{"hint":"<goal>"}}]}}}'
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"slash-sess","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"world"}}}}'
+                    echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"stopReason":"end_turn"}}' ;;
+                esac ;;
+            esac
+        done
+        """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+
+        let store = WorkbenchStore(chats: [])
+        store.addProject(root)
+        store.newChat(in: root.lastPathComponent, agent: .agy)
+        let engine = RustCoreEngineClient(store: store, executable: executable)
+        defer { engine.shutdown() }
+        let chat = store.current
+        chat.modeId = "default"
+
+        // Turn 1: regular persisted prompt populates availableCommands with input.hint
+        chat.draft = "hello"
+        engine.send(chat)
+        try await waitUntil { !chat.running }
+        #expect(chat.availableCommands == [SlashCommandItem(name: "plan", description: "Plan task", inputHint: "<goal>")])
+        #expect(chat.blocks.count == 2)
+
+        // Turn 2: ephemeral `/status` with passive control tool stays out of transcript & clears availableCommands via explicit `[]`
+        chat.draft = "/status"
+        engine.send(chat)
+        try await waitUntil { !chat.running }
+        #expect(chat.commandOutput?.command == "/status")
+        #expect(chat.commandOutput?.text.contains("Status: Ready") == true)
+        #expect(chat.availableCommands.isEmpty)
+        #expect(chat.blocks.count == 2)
+
+        // Subsequent history sync reconciles cleanly with zero mismatch lockups
+        await engine.sync(chat)
+        #expect(chat.syncError == nil)
+        #expect(!chat.isComposerLocked)
+        #expect(chat.blocks.count == 2)
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SOLOLAB_LIVE_AGY"] == "1"))
     func liveAntigravity() async throws {
         let store = WorkbenchStore(chats: [])

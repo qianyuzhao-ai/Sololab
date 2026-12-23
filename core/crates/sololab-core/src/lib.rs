@@ -114,6 +114,9 @@ pub struct SlashCommandItem {
     #[serde(default)]
     #[uniffi(default = "")]
     pub description: String,
+    #[serde(default)]
+    #[uniffi(default = "")]
+    pub input_hint: String,
 }
 
 #[derive(
@@ -402,6 +405,7 @@ pub struct TurnView {
     pub turn_usage: Option<TurnUsage>,
     pub session_title: Option<String>,
     pub available_commands: Vec<SlashCommandItem>,
+    pub has_available_commands: bool,
     pub diagnostic: Option<String>,
     pub blocks: Vec<Output>,
     pub decision: Option<Decision>,

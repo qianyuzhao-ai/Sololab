@@ -582,7 +582,7 @@ import SololabCore
                     if let usage = view.contextUsage {
                         chat.contextUsage = usage
                     }
-                    if !view.availableCommands.isEmpty {
+                    if view.hasAvailableCommands || !view.availableCommands.isEmpty {
                         chat.availableCommands = view.availableCommands
                     }
                     if let diag = view.diagnostic, !diag.isEmpty {
@@ -770,10 +770,10 @@ import SololabCore
     ) -> Bool {
         switch output {
         case let .tool(_, kind, _, _, locations, diffs, terminalOutput, media, _, _, browserFailure, _):
-            // Built-in `/compact` emits a passive control tool_call (e.g. Codex's
-            // `kind: "think"`, `title: "Compact conversation"`) without persisting a
-            // `user_message_chunk` on replay. Keep it ephemeral unless real work occurs.
-            if ephemeralCommand == "compact"
+            // Built-in ephemeral inspection/control commands (such as `/compact` or `/status`)
+            // may emit a passive control tool_call without persisting a `user_message_chunk`
+            // on replay. Keep it ephemeral unless real side-effectful work occurs.
+            if ephemeralCommand != nil
                 && kind == .other
                 && locations.isEmpty
                 && diffs.isEmpty

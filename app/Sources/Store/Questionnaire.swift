@@ -35,7 +35,125 @@ struct QuestionDraft {
     }
 }
 
+struct ParsedOptionDisplay: Equatable, Sendable {
+    let title: String
+    let isRecommended: Bool
+}
+
+enum QuestionnaireKey: Equatable, Sendable {
+    case digit(Int)
+    case previousPage
+    case nextPage
+    case confirmOrSubmit
+    case escape
+}
+
+enum QuestionnaireKeyOutcome: Equatable, Sendable {
+    case unhandled
+    case handled
+    case focusOther(Bool)
+    case submit(String)
+}
+
 enum Questionnaire {
+    private static let recommendationMarkers: [String] = [
+        "(recommended)",
+        "[recommended]",
+        "（推荐）",
+        "[推荐]",
+        "(推荐)"
+    ]
+
+    static func parseOption(_ raw: String) -> ParsedOptionDisplay {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return ParsedOptionDisplay(title: raw, isRecommended: false)
+        }
+        let lower = trimmed.lowercased()
+        for marker in recommendationMarkers {
+            if lower.hasPrefix(marker) {
+                var rest = String(trimmed.dropFirst(marker.count))
+                    .trimmingCharacters(in: .whitespaces)
+                for sep in [":", "：", "-", "—", "·"] where rest.hasPrefix(sep) {
+                    rest = String(rest.dropFirst(sep.count)).trimmingCharacters(in: .whitespaces)
+                }
+                if !rest.isEmpty {
+                    return ParsedOptionDisplay(title: rest, isRecommended: true)
+                }
+            }
+            if lower.hasSuffix(marker) {
+                var rest = String(trimmed.dropLast(marker.count))
+                    .trimmingCharacters(in: .whitespaces)
+                for sep in ["-", "—", "·"] where rest.hasSuffix(sep) {
+                    rest = String(rest.dropLast(sep.count)).trimmingCharacters(in: .whitespaces)
+                }
+                if !rest.isEmpty {
+                    return ParsedOptionDisplay(title: rest, isRecommended: true)
+                }
+            }
+        }
+        return ParsedOptionDisplay(title: trimmed, isRecommended: false)
+    }
+
+    static func handleKey(
+        _ key: QuestionnaireKey,
+        items: [QuestionPromptItem],
+        page: inout Int,
+        drafts: inout [Int: QuestionDraft],
+        editingOther: Bool
+    ) -> QuestionnaireKeyOutcome {
+        guard !items.isEmpty, items.indices.contains(page) else {
+            return .unhandled
+        }
+        if editingOther {
+            if key == .escape {
+                return .focusOther(false)
+            }
+            return .unhandled
+        }
+
+        let item = items[page]
+        switch key {
+        case .escape:
+            return .unhandled
+        case let .digit(number):
+            guard (1...9).contains(number) else { return .unhandled }
+            let index = number - 1
+            if index < item.options.count {
+                drafts[page, default: QuestionDraft()].toggle(index, multiple: item.multiSelect)
+                return .handled
+            }
+            if !item.options.isEmpty && index == item.options.count {
+                drafts[page, default: QuestionDraft()].toggleOther(multiple: item.multiSelect)
+                return .focusOther(drafts[page]?.usesOther == true)
+            }
+            return .unhandled
+        case .previousPage:
+            guard page > 0 else { return .unhandled }
+            page -= 1
+            return .handled
+        case .nextPage:
+            guard page + 1 < items.count,
+                  drafts[page]?.answer(for: item) != nil else {
+                return .unhandled
+            }
+            page += 1
+            return .handled
+        case .confirmOrSubmit:
+            if page + 1 < items.count {
+                guard drafts[page]?.answer(for: item) != nil else {
+                    return .unhandled
+                }
+                page += 1
+                return .handled
+            }
+            guard let msg = message(for: items, drafts: drafts) else {
+                return .unhandled
+            }
+            return .submit(msg)
+        }
+    }
+
     static func message(for items: [QuestionPromptItem], drafts: [Int: QuestionDraft]) -> String? {
         guard !items.isEmpty else { return nil }
         var lines: [String] = []

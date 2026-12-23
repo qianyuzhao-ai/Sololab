@@ -56,6 +56,7 @@ struct Link {
     previous_cost: Option<super::UsageCost>,
     commands_session: Option<String>,
     pending_commands: Vec<SlashCommandItem>,
+    has_pending_commands: bool,
 }
 
 struct Permission {
@@ -225,7 +226,8 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
                     .unwrap_or(Ok(false))?
             {
                 update(&state, |v| {
-                    v.available_commands = client.pending_commands.clone()
+                    v.available_commands = client.pending_commands.clone();
+                    v.has_available_commands = true;
                 });
                 // Do not submit a user prompt on a link with a pending stats request.
                 let report = timeout(Duration::from_secs(3), client.command_report("/session"))
@@ -364,6 +366,7 @@ impl Link {
             previous_cost: None,
             commands_session: None,
             pending_commands: Vec::new(),
+            has_pending_commands: false,
             resources: false,
             images: false,
             skip_permissions,
@@ -440,12 +443,14 @@ impl Link {
         if update["sessionUpdate"] == "available_commands_update" {
             self.commands_session = params["sessionId"].as_str().map(String::from);
             self.pending_commands = parse_slash_commands(&update["availableCommands"]);
+            self.has_pending_commands = true;
         }
     }
 
     async fn new_probe(&mut self, cwd: &Path) -> Result<Value> {
         self.commands_session = None;
         self.pending_commands.clear();
+        self.has_pending_commands = false;
         self.send("session/new", json!({"cwd": cwd, "mcpServers": []}))?;
         let session = self.response().await?;
         self.session = session["sessionId"]
@@ -762,8 +767,10 @@ impl Link {
             .filter(|s| !s.is_empty())
             .ok_or("缺少 ACP 会话 ID")?
             .to_owned();
+        let has_explicit_commands =
+            session.get("availableCommands").is_some() || self.has_pending_commands;
         let mut catalog = parse_session_catalog_for(Some(self.provider), &session);
-        if catalog.available_commands.is_empty() && !self.pending_commands.is_empty() {
+        if session.get("availableCommands").is_none() && self.has_pending_commands {
             catalog.available_commands = self.pending_commands.clone();
         }
         if self.skip_permissions {
@@ -789,6 +796,12 @@ impl Link {
         }
         // Publish only the configured session, never the process default during setup.
         apply_catalog_to_state(state, &catalog);
+        if has_explicit_commands {
+            update(state, |v| {
+                v.available_commands.clone_from(&catalog.available_commands);
+                v.has_available_commands = true;
+            });
+        }
         let mut replay = replay.lock().unwrap();
         self.new_session = native.is_none();
         self.previous_cost = replay.session_cost.take();
@@ -2607,6 +2620,7 @@ impl Turn {
                     let parsed = parse_slash_commands(&event["availableCommands"]);
                     update(state, |v| {
                         v.available_commands = parsed;
+                        v.has_available_commands = true;
                     });
                 }
             }
@@ -3249,9 +3263,19 @@ fn parse_slash_commands(raw: &Value) -> Vec<SlashCommandItem> {
                 .unwrap_or("")
                 .trim()
                 .to_owned();
+            let input_hint = item
+                .get("input")
+                .and_then(|inp| inp.get("hint"))
+                .and_then(Value::as_str)
+                .or_else(|| item.get("inputHint").and_then(Value::as_str))
+                .or_else(|| item.get("argumentHint").and_then(Value::as_str))
+                .unwrap_or("")
+                .trim()
+                .to_owned();
             Some(SlashCommandItem {
                 name: name.to_owned(),
                 description,
+                input_hint,
             })
         })
         .collect()
@@ -4159,6 +4183,53 @@ done
             let d = guard.view.decision.as_ref().unwrap();
             assert_eq!(d.step_index, 3);
             assert_eq!(d.batch_total, 3);
+        }
+    }
+
+    #[test]
+    fn slash_commands_parse_input_hints_and_explicit_empty_updates_mark_presence() {
+        let state = Shared::default();
+        let mut turn = Turn::new(0);
+        turn.apply(
+            &state,
+            &json!({
+                "sessionUpdate": "available_commands_update",
+                "availableCommands": [
+                    {
+                        "name": "/plan",
+                        "description": "Plan before coding",
+                        "input": { "hint": "<feature goal>" }
+                    },
+                    {
+                        "name": "grill-me",
+                        "description": "Clarify design decisions",
+                        "inputHint": "<topic>"
+                    }
+                ]
+            }),
+        );
+        {
+            let guard = state.lock().unwrap();
+            assert!(guard.view.has_available_commands);
+            assert_eq!(guard.view.available_commands.len(), 2);
+            assert_eq!(guard.view.available_commands[0].name, "plan");
+            assert_eq!(guard.view.available_commands[0].input_hint, "<feature goal>");
+            assert_eq!(guard.view.available_commands[1].name, "grill-me");
+            assert_eq!(guard.view.available_commands[1].input_hint, "<topic>");
+        }
+
+        // Explicit empty availableCommands list clears commands and keeps has_available_commands = true
+        turn.apply(
+            &state,
+            &json!({
+                "sessionUpdate": "available_commands_update",
+                "availableCommands": []
+            }),
+        );
+        {
+            let guard = state.lock().unwrap();
+            assert!(guard.view.has_available_commands);
+            assert!(guard.view.available_commands.is_empty());
         }
     }
 }
