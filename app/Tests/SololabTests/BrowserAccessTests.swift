@@ -41,6 +41,25 @@ import Testing
         #expect(BrowserRecovery.detect(in: [interrupted]) == .interrupted)
     }
 
+    @Test func browserScreenshotsStayOutOfSnapshotsAndReconciledHistory() throws {
+        let screenshot = MediaPayload(kind: .image, mimeType: "image/png", name: nil, uri: nil,
+                                      dataBase64: String(repeating: "A", count: 256 * 1024),
+                                      textPreview: nil, byteSize: 192 * 1024)
+        let prompt = Block.prompt("查看测试页面", [])
+        let item = ToolItem(id: "capture", kind: .mcp, title: "Chrome · 浏览器操作",
+                            media: [screenshot], detail: "仅供实时显示")
+        let live = Block.tool(item)
+        let expected = Block.tool(ToolItem(id: "capture", kind: .mcp, title: item.title))
+        let local = [prompt, live].compactMap(\.stored)
+        let remote = [prompt, expected].compactMap(\.stored)
+        let merged = try reconcileHistory(local: local, remote: remote).map(Block.init)
+        #expect(local == remote)
+        #expect(merged == [prompt, expected])
+        #expect(item.media.count == 1)
+        let other = Block.tool(ToolItem(kind: .mcp, title: "其他工具", media: [screenshot]))
+        #expect(try Block(#require(other.stored)) == other)
+    }
+
     @Test func authorizationFollowsChatAndProviderWithoutSending() async {
         let chat = Conversation("浏览器测试", .codex, project: nil)
         chat.draft = "保留草稿"

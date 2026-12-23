@@ -104,6 +104,10 @@ struct ToolItem: Equatable, Sendable {
         status == .pending || status == .inProgress
     }
 
+    var isBrowserOperation: Bool {
+        kind == .mcp && title == "Chrome · 浏览器操作"
+    }
+
     var hasExpandableContent: Bool {
         !diffs.isEmpty
             || !(terminalOutput?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)

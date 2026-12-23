@@ -15,7 +15,7 @@ extension BrowserFailure {
                 return nil
             case let .prose(text) where text.contains("DevToolsActivePort"):
                 denied = denied || text.contains("EPERM") || text.contains("EACCES") || text.contains("blocked reading")
-            case let .tool(tool) where tool.kind == .mcp && tool.title == "Chrome · 浏览器操作":
+            case let .tool(tool) where tool.isBrowserOperation:
                 if tool.status == .interrupted { return .interrupted }
                 guard tool.status == .failed else { return nil }
                 if let cause = tool.browserFailure { return cause }

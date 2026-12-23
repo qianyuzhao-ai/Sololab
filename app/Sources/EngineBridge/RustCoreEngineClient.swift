@@ -890,6 +890,10 @@ extension Block {
             .code(language: language, source: source)
         case let .prose(text):
             .text(text: text)
+        case let .tool(item) where item.isBrowserOperation:
+            // The same snapshot is sent to history reconciliation before the
+            // next prompt. Keep live screenshots out of that path as well.
+            .tool(id: item.id, kind: item.kind, title: item.title, status: item.status)
         case let .tool(item):
             .tool(
                 id: item.id,
