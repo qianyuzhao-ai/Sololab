@@ -891,17 +891,24 @@ private struct SlashPickerRow: View, Equatable {
     }
 }
 
-private struct BrowserRecoveryRow: View {
+struct BrowserRecoveryRow: View {
     let recovery: BrowserRecovery
+
+    private var message: String {
+        recovery == .fileAccess
+            ? "macOS 拒绝读取 Chrome 调试信息。请在「隐私与安全性 → 文件与文件夹」检查 SoloLab 的 Chrome 访问权限，再重新发送。"
+            : "Chrome 操作失败。请检查远程调试和连接确认弹窗，核对网页状态后再重试。"
+    }
 
     var body: some View {
         HStack(spacing: DS.Space.sm) {
-            Text(recovery == .fileAccess
-                ? "macOS 拒绝读取 Chrome 调试信息。请在「隐私与安全性 → 文件与文件夹」检查 SoloLab 的 Chrome 访问权限，再重新发送。"
-                : "Chrome 操作失败。请检查远程调试和连接确认弹窗，核对网页状态后再重试。")
+            // The split view probes the bottom inset at minimum width. An unbounded
+            // vertical ideal size here would reserve one line per character.
+            Text(message)
                 .font(DS.Typography.caption)
                 .foregroundStyle(DS.Color.contentPrimary)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(3)
+                .help(message)
             Spacer(minLength: DS.Space.xs)
             if recovery == .fileAccess {
                 ActionButton("打开隐私设置") {
