@@ -1,5 +1,8 @@
 # Sololab 文档中心
 
+> **置顶 · [Pi 详细适配方案](pi-adaptation.md)**（待实施与验收）
+> 优先整改用量来源、验证原会话续接，再完善模型与思考配置、扩展询问和 V2 多会话协同。
+
 **所有 CLI 连接只允许使用 ACP（Agent Client Protocol）。** 这一约束覆盖现有和后续接入的 CLI。详见[连接规则与能力缺失时的处理](V1/acp-compatibility.md#连接规则)。
 
 **Sololab** 是面向 macOS 开发者的原生多 Agent 工作台。项目文档按版本归档。
