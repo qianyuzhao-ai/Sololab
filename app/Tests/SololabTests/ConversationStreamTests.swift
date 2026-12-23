@@ -555,4 +555,142 @@ import Testing
         #expect(browserCtx?.showBrowserMCPHint == true)
         #expect(browserCtx?.argumentHint == "<网页或调试目标>")
     }
+
+    @Test func gfmAlertsCarouselMermaidWorkspaceFileLinksAndSubagentSummary() throws {
+        // 1. All 5 GFM Alerts (both multi-line and single-line header forms)
+        let alertsMarkdown = """
+        > [!NOTE] 单行说明内容
+
+        > [!TIP]
+        > 使用热连接减少首字延迟
+
+        > [!IMPORTANT]
+        > 必须通过 `ds-validate.swift` 校验
+
+        > [!WARNING]
+        > 切勿绕过 ACP 调用普通命令
+
+        > [!CAUTION]
+        > 高危删除前需确认
+        """
+        let alertBlocks = MarkdownBlockParser.parse(alertsMarkdown)
+        #expect(alertBlocks == [
+            .alert(kind: .note, body: "单行说明内容"),
+            .alert(kind: .tip, body: "使用热连接减少首字延迟"),
+            .alert(kind: .important, body: "必须通过 `ds-validate.swift` 校验"),
+            .alert(kind: .warning, body: "切勿绕过 ACP 调用普通命令"),
+            .alert(kind: .caution, body: "高危删除前需确认")
+        ])
+
+        // 2. 4-backtick Carousel with nested 3-backtick code fences and streaming unclosed state
+        let streamingCarousel = """
+        ````carousel
+        第一页说明
+        <!-- slide -->
+        ```html
+        <!-- slide -->
+        <div>内部示例不拆页</div>
+        ```
+        """
+        let partialCarouselBlocks = MarkdownBlockParser.parse(streamingCarousel)
+        #expect(partialCarouselBlocks == [
+            .carousel(
+                slides: [
+                    "第一页说明",
+                    "```html\n<!-- slide -->\n<div>内部示例不拆页</div>\n```"
+                ],
+                isClosed: false
+            )
+        ])
+
+        let closedCarouselBlocks = MarkdownBlockParser.parse(streamingCarousel + "\n````")
+        #expect(closedCarouselBlocks == [
+            .carousel(
+                slides: [
+                    "第一页说明",
+                    "```html\n<!-- slide -->\n<div>内部示例不拆页</div>\n```"
+                ],
+                isClosed: true
+            )
+        ])
+
+        // 3. Mermaid diagram kind recognition
+        #expect(CodeBlockView.mermaidDiagramKind(in: "%% comment\nflowchart TD\nA --> B") == "流程图")
+        #expect(CodeBlockView.mermaidDiagramKind(in: "sequenceDiagram\nAlice->>Bob: Hi") == "时序图")
+        #expect(CodeBlockView.mermaidDiagramKind(in: "stateDiagram-v2\n[*] --> Ready") == "状态图")
+        #expect(CodeBlockView.mermaidDiagramKind(in: "erDiagram\nCHAT ||--o{ TURN : has") == "实体关系图")
+
+        // 4. Strict workspace-scoped `file://` line-range validation & symlink escape prevention
+        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let workspaceDir = tempRoot.appendingPathComponent("workspace")
+        let srcDir = workspaceDir.appendingPathComponent("app/Sources")
+        let outsideFile = tempRoot.appendingPathComponent("outside-secret.txt")
+        let symlinkWorkspace = tempRoot.appendingPathComponent("workspace-link")
+        try FileManager.default.createDirectory(at: srcDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let validFile = srcDir.appendingPathComponent("BlockView.swift")
+        try "struct BlockView {}\n".write(to: validFile, atomically: true, encoding: .utf8)
+        try "secret".write(to: outsideFile, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: symlinkWorkspace, withDestinationURL: workspaceDir)
+
+        // Symlink inside workspace pointing outside must be rejected
+        let escapedSymlink = srcDir.appendingPathComponent("escape.swift")
+        try FileManager.default.createSymbolicLink(at: escapedSymlink, withDestinationURL: outsideFile)
+
+        // App bundle inside workspace must be rejected
+        let appBundleBin = workspaceDir.appendingPathComponent("Demo.app/Contents/MacOS")
+        try FileManager.default.createDirectory(at: appBundleBin, withIntermediateDirectories: true)
+        let bundleExec = appBundleBin.appendingPathComponent("Demo")
+        try "binary".write(to: bundleExec, atomically: true, encoding: .utf8)
+
+        let mdText = """
+        请查看 [BlockView.swift](file://\(validFile.path)#L10-L20)、\
+        软链接 [BlockView.swift](file://\(symlinkWorkspace.appendingPathComponent("app/Sources/BlockView.swift").path)#L42)、\
+        越界软链接 [escape.swift](file://\(escapedSymlink.path)#L1)、\
+        外部文件 [outside](file://\(outsideFile.path)) 与应用包 [Demo](file://\(bundleExec.path))。
+        """
+        let formatted = MarkdownInlineFormatter.attributed(mdText, workspaceRoot: symlinkWorkspace.path)
+        let activeURLs = formatted.attributed.runs.compactMap(\.link)
+        #expect(activeURLs.count == 2)
+        #expect(formatted.fileLinks.count == 2)
+        #expect(formatted.fileLinks[0].pillLabel == "BlockView.swift:10–20")
+        #expect(formatted.fileLinks[0].copyableReference == "app/Sources/BlockView.swift:10-20")
+        #expect(formatted.fileLinks[1].pillLabel == "BlockView.swift:42")
+        #expect(formatted.fileLinks[1].copyableReference == "app/Sources/BlockView.swift:42")
+        let renderedText = String(formatted.attributed.characters)
+        #expect(renderedText.contains("BlockView.swift:10–20"))
+        #expect(renderedText.contains("BlockView.swift:42"))
+
+        // Without a workspace root, all `file://` links stay disabled
+        let noWorkspace = MarkdownInlineFormatter.attributed(mdText, workspaceRoot: nil)
+        #expect(noWorkspace.attributed.runs.compactMap(\.link).isEmpty)
+
+        // 5. Subagent step summary & per-turn browser call counter
+        let subagentTool = ToolItem(
+            id: "sub-1",
+            kind: .other,
+            title: "invoke_subagent",
+            status: .inProgress,
+            rawInputJSON: #"{"TypeName":"research","Role":"Codebase Researcher","Prompt":"Audit ACP"}"#
+        )
+        #expect(subagentTool.symbolName == "person.2")
+        #expect(subagentTool.subagentInfo?.displayTitle == "子 Agent · Codebase Researcher")
+        let subGroup = ProcessGroup(
+            id: "g-sub",
+            steps: [.tool(id: "s1", item: subagentTool)],
+            isLiveFrontier: true
+        )
+        #expect(subGroup.summaryTitle.contains("子 Agent · Codebase Researcher"))
+
+        let browserTool = ToolItem(id: "b1", kind: .mcp, title: "Chrome · 浏览器操作", status: .completed)
+        let chat = Conversation("浏览器长页", .agy, [
+            .prompt("turn 1", []),
+            .tool(browserTool),
+            .tool(browserTool),
+            .prompt("turn 2", []),
+            .tool(browserTool)
+        ])
+        #expect(chat.currentTurnBrowserCallCount == 1)
+    }
 }

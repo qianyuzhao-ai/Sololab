@@ -221,7 +221,7 @@ struct ToolTimelineRowView: View {
             leadingIcon
                 .frame(width: DS.Size.iconLg, alignment: .center)
 
-            Text(item.title)
+            Text(item.subagentInfo?.displayTitle ?? item.title)
                 .font(DS.Typography.control)
                 .foregroundStyle(item.status == .failed ? DS.Color.contentPrimary : DS.Color.contentSecondary)
                 .lineLimit(1)

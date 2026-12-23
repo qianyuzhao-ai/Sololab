@@ -20,6 +20,16 @@ struct ConversationView: View {
         isCompactWidth ? DS.Space.xl : DS.Space.xxxl
     }
 
+    private var activeWorkspaceRoot: String? {
+        if let path = projectInfo?.path, !path.isEmpty {
+            return (path as NSString).expandingTildeInPath
+        }
+        if let cwd = chat.native?.cwd, !cwd.isEmpty {
+            return (cwd as NSString).expandingTildeInPath
+        }
+        return nil
+    }
+
     nonisolated static func nearBottom(_ geometry: ScrollGeometry) -> Bool {
         // Pulling down on a conversation that already fits shouldn't show the button.
         guard geometry.contentSize.height > geometry.containerSize.height else { return true }
@@ -92,6 +102,7 @@ struct ConversationView: View {
                         .id("bottom")
                 }
                 .padding(.top, DS.Space.xl)
+                .envWorkspaceRoot(activeWorkspaceRoot)
                 .frame(maxWidth: DS.Size.readingMaxWidth, alignment: .leading)
                 .padding(.horizontal, horizontalInset)
                 .frame(maxWidth: .infinity)
@@ -215,6 +226,12 @@ struct ConversationView: View {
         .padding(.vertical, DS.Space.xl)
         .background(DS.Color.surfaceCanvas, in: shape)
         .overlay(shape.strokeBorder(DS.Color.borderElevated, lineWidth: 1))
+    }
+}
+
+private extension View {
+    func envWorkspaceRoot(_ root: String?) -> some View {
+        environment(\.markdownWorkspaceRoot, root)
     }
 }
 

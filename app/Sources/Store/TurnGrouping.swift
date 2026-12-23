@@ -81,6 +81,8 @@ struct ProcessGroup: Equatable, Identifiable, Sendable {
         var editCount = 0
         var execCount = 0
         var searchCount = 0
+        var subagentCount = 0
+        var subagentRoles: [String] = []
         var otherToolCount = 0
         var failedCount = 0
         var interruptedCount = 0
@@ -89,6 +91,13 @@ struct ProcessGroup: Equatable, Identifiable, Sendable {
             guard case let .tool(_, item) = step else { continue }
             if item.status == .failed { failedCount += 1 }
             if item.status == .interrupted { interruptedCount += 1 }
+            if let subagent = item.subagentInfo {
+                subagentCount += 1
+                if let role = subagent.roleLabel, !role.isEmpty, !subagentRoles.contains(role) {
+                    subagentRoles.append(role)
+                }
+                continue
+            }
             switch item.kind {
             case .read:
                 readCount += 1
@@ -123,6 +132,13 @@ struct ProcessGroup: Equatable, Identifiable, Sendable {
             parts.append("已完成 \(totalTools) 步操作")
         }
 
+        if subagentCount > 0 {
+            if subagentRoles.count == 1, let role = subagentRoles.first {
+                parts.append("子 Agent · \(role)")
+            } else {
+                parts.append("子 Agent \(subagentCount) 项")
+            }
+        }
         if readCount > 0 {
             parts.append("读取 \(readCount) 处")
         }

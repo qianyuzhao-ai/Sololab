@@ -222,8 +222,21 @@ struct KitchenSinkConversationSection: View {
                 PlanEntry(content: "完成四家 CLI 真实多轮回放采样", status: .inProgress)
             ]
         )),
+        .tool(ToolItem(
+            id: "sub1",
+            kind: .other,
+            title: "invoke_subagent",
+            status: .completed,
+            rawInputJSON: #"{"TypeName":"research","Role":"Codebase Researcher","Prompt":"Inspect MarkdownStreamView"}"#
+        )),
         .prose("""
         已完成对话流视图层改造，核心调整如下：
+
+        > [!IMPORTANT]
+        > 所有色彩、圆角与间距严格读取 `DESIGN.md` 语义令牌，亮暗双主题自动适配。
+
+        > [!TIP]
+        > 工作区内 `file://` 行号引用已支持沙盒校验与快捷定位。
 
         | 模块 | 表面语义 | 关键行为 |
         | --- | :--- | ---: |
@@ -231,11 +244,25 @@ struct KitchenSinkConversationSection: View {
         | 单栏文件差异 | `surface-sunken` | 区分空文件与缺失快照 |
         | 扩展问答卡 | `surface-sunken` | 常驻可见不被工具组吞没 |
 
+        ````carousel
         ```swift
+        // 第 1 页：热连接驻留
         let turns = TurnGrouping.build(blocks: chat.blocks, isSessionRunning: chat.running)
+        ```
+        <!-- slide -->
+        ```swift
+        // 第 2 页：自动跟随最新消息
         if autoFollowOutput && follow {
             proxy.scrollTo("bottom", anchor: .bottom)
         }
+        ```
+        ````
+
+        ```mermaid
+        flowchart LR
+            A["SwiftUI 画布"] --> B["UniFFI 桥接"]
+            B --> C["Rust 内核"]
+            C --> D["agy acp 热连接"]
         ```
         """)
     ]

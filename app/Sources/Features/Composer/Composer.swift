@@ -210,18 +210,31 @@ struct Composer: View {
                 if let recovery = chat.browserReport?.failure {
                     BrowserRecoveryRow(recovery: recovery)
                 }
+                let browserLoopCount = chat.running ? chat.currentTurnBrowserCallCount : 0
+                let fullAccessBrowserTip = (chat.agent == .agy && chat.modeId == Agent.agyFullAccess)
+                    ? "浏览敏感网页时建议切换为「默认权限」，以覆盖对本地临时快照的独立读取。"
+                    : nil
                 HStack(spacing: DS.Space.sm) {
                     let noRecord = chat.browserReport == .noRecord
+                    let baseHelp = noRecord
+                        ? "本轮未收到 Chrome 工具记录，无法确认网页操作是否执行。"
+                        : "仅当前会话已获得 Chrome 授权。"
                     Label(noRecord ? "Chrome 已授权 · 本轮无操作记录" : "本会话已授权 Chrome", systemImage: "globe")
                         .font(DS.Typography.captionMedium)
                         .foregroundStyle(DS.Color.contentPrimary)
                         .lineLimit(1)
-                        .help(noRecord ? "本轮未收到 Chrome 工具记录，无法确认网页操作是否执行。" : "仅当前会话已获得 Chrome 授权。")
+                        .help(fullAccessBrowserTip.map { "\(baseHelp)\n\($0)" } ?? baseHelp)
                     Spacer()
                     ActionButton(busy ? "停止并撤权" : "撤销授权") {
                         if busy { engine.stop(chat) }
                         engine.browser.revoke(chat)
                     }
+                }
+                if browserLoopCount >= 10 {
+                    Text("当前网页内容较长（本轮已连续操作 \(browserLoopCount) 次），若长时间未定位到目标，可停止后在 Chrome 中滚至目标区域再继续。")
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(DS.Color.contentSecondary)
+                        .lineLimit(2)
                 }
             } else if engine.browser.supports(chat.agent) {
                 if engine.browser.status == .unconfirmed {

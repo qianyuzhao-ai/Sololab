@@ -14,12 +14,61 @@ struct MarkdownListItem: Equatable, Sendable {
     let text: String
 }
 
+enum MarkdownAlertKind: String, Equatable, Sendable, CaseIterable {
+    case note
+    case tip
+    case important
+    case warning
+    case caution
+
+    var localizedTitle: String {
+        switch self {
+        case .note: "说明"
+        case .tip: "技巧"
+        case .important: "重要"
+        case .warning: "注意"
+        case .caution: "警惕"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .note: "info.circle.fill"
+        case .tip: "lightbulb.fill"
+        case .important: "exclamationmark.bubble.fill"
+        case .warning: "exclamationmark.triangle.fill"
+        case .caution: "flame.fill"
+        }
+    }
+
+    fileprivate static func matchMarker(in firstLine: String) -> (kind: MarkdownAlertKind, trailingText: String)? {
+        let trimmed = firstLine.trimmingCharacters(in: .whitespaces)
+        let upper = trimmed.uppercased()
+        let mappings: [(String, MarkdownAlertKind)] = [
+            ("[!NOTE]", .note),
+            ("[!TIP]", .tip),
+            ("[!IMPORTANT]", .important),
+            ("[!WARNING]", .warning),
+            ("[!CAUTION]", .caution)
+        ]
+        for (marker, kind) in mappings where upper.hasPrefix(marker) {
+            let after = trimmed.dropFirst(marker.count)
+            if after.isEmpty || after.first?.isWhitespace == true {
+                return (kind, after.trimmingCharacters(in: .whitespaces))
+            }
+        }
+        return nil
+    }
+}
+
 enum MarkdownBlock: Equatable, Sendable {
     case heading(level: Int, text: String)
     case paragraph(text: String)
     case codeFence(language: String, code: String, isClosed: Bool)
+    case carousel(slides: [String], isClosed: Bool)
     case list(items: [MarkdownListItem])
     case blockquote(text: String)
+    case alert(kind: MarkdownAlertKind, body: String)
     case table(headers: [String], alignments: [MarkdownTableAlignment], rows: [[String]])
     case thematicBreak
 }
@@ -87,11 +136,16 @@ enum MarkdownBlockParser {
                     codeLines.append(lines[index])
                     index += 1
                 }
-                blocks.append(.codeFence(
-                    language: fence.language,
-                    code: codeLines.joined(separator: "\n"),
-                    isClosed: closed
-                ))
+                if fence.language.caseInsensitiveCompare("carousel") == .orderedSame {
+                    let slides = splitCarouselSlides(codeLines, outerCount: fence.count)
+                    blocks.append(.carousel(slides: slides, isClosed: closed))
+                } else {
+                    blocks.append(.codeFence(
+                        language: fence.language,
+                        code: codeLines.joined(separator: "\n"),
+                        isClosed: closed
+                    ))
+                }
                 continue
             }
 
@@ -145,7 +199,18 @@ enum MarkdownBlockParser {
                     quoteLines.append(stripped)
                     index += 1
                 }
-                blocks.append(.blockquote(text: quoteLines.joined(separator: "\n")))
+                if let first = quoteLines.first,
+                   let matched = MarkdownAlertKind.matchMarker(in: first) {
+                    var bodyLines: [String] = []
+                    if !matched.trailingText.isEmpty {
+                        bodyLines.append(matched.trailingText)
+                    }
+                    bodyLines.append(contentsOf: quoteLines.dropFirst())
+                    let body = bodyLines.joined(separator: "\n").trimmingCharacters(in: .newlines)
+                    blocks.append(.alert(kind: matched.kind, body: body))
+                } else {
+                    blocks.append(.blockquote(text: quoteLines.joined(separator: "\n")))
+                }
                 continue
             }
 
@@ -184,6 +249,49 @@ enum MarkdownBlockParser {
 
         flushParagraph()
         return blocks
+    }
+
+    private static func isCarouselSlideDelimiter(_ trimmed: String) -> Bool {
+        let lower = trimmed.lowercased()
+        guard lower.hasPrefix("<!--"), lower.hasSuffix("-->") else { return false }
+        let inner = lower.dropFirst(4).dropLast(3).trimmingCharacters(in: .whitespaces)
+        return inner == "slide"
+    }
+
+    private static func splitCarouselSlides(_ lines: [String], outerCount: Int) -> [String] {
+        var slides: [String] = []
+        var current: [String] = []
+        var innerFence: (marker: Character, count: Int)? = nil
+
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let activeInner = innerFence {
+                if isFenceClosing(trimmed, marker: activeInner.marker, minCount: activeInner.count) {
+                    innerFence = nil
+                }
+                current.append(line)
+                continue
+            }
+            if let opened = parseFenceOpening(trimmed), opened.count < outerCount {
+                innerFence = (opened.marker, opened.count)
+                current.append(line)
+                continue
+            }
+            if isCarouselSlideDelimiter(trimmed) {
+                let text = current.joined(separator: "\n").trimmingCharacters(in: .newlines)
+                if !text.isEmpty || !slides.isEmpty {
+                    slides.append(text)
+                }
+                current.removeAll(keepingCapacity: true)
+            } else {
+                current.append(line)
+            }
+        }
+        let tail = current.joined(separator: "\n").trimmingCharacters(in: .newlines)
+        if !tail.isEmpty || slides.isEmpty {
+            slides.append(tail)
+        }
+        return slides
     }
 
     private static func parseFenceOpening(_ trimmed: String) -> (marker: Character, count: Int, language: String)? {
@@ -309,16 +417,30 @@ enum MarkdownInlineFormatter {
     private static let allowedSchemes: Set<String> = ["http", "https", "mailto"]
 
     static func attributed(_ raw: String) -> AttributedString {
+        attributed(raw, workspaceRoot: nil).attributed
+    }
+
+    static func attributed(
+        _ raw: String,
+        workspaceRoot: String?
+    ) -> (attributed: AttributedString, fileLinks: [WorkspaceFileLink]) {
         guard var parsed = try? AttributedString(
             markdown: raw,
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         ) else {
-            return AttributedString(raw)
+            return (AttributedString(raw), [])
         }
 
-        for run in parsed.runs {
+        var resolvedMap: [String: WorkspaceFileLink] = [:]
+        var orderedLinks: [WorkspaceFileLink] = []
+        let runsSnapshot = Array(parsed.runs)
+
+        // Iterate in reverse so replacing a file link's display text with `File.swift:10–20`
+        // never invalidates earlier run ranges.
+        for run in runsSnapshot.reversed() {
             let range = run.range
-            if let intent = run.inlinePresentationIntent, intent.contains(.code) {
+            let isCodeSpan = run.inlinePresentationIntent?.contains(.code) == true
+            if isCodeSpan {
                 parsed[range].font = DS.Typography.code
                 parsed[range].backgroundColor = DS.Color.surfaceSunken
             }
@@ -326,12 +448,41 @@ enum MarkdownInlineFormatter {
                 let scheme = link.scheme?.lowercased() ?? ""
                 if allowedSchemes.contains(scheme) {
                     parsed[range].foregroundColor = DS.Color.accent
+                } else if scheme == "file",
+                          let safeFile = WorkspaceFileLink.resolve(url: link, workspaceRoot: workspaceRoot) {
+                    resolvedMap[safeFile.id] = safeFile
+                    orderedLinks.append(safeFile)
+                    let currentLabel = String(parsed[range].characters).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let shouldCompactToLinePill = safeFile.lineRangeDisplay != nil && (
+                        currentLabel == safeFile.fileName
+                        || currentLabel.hasSuffix("/" + safeFile.fileName)
+                        || currentLabel.contains("#L")
+                        || currentLabel.contains("#l")
+                    )
+                    if shouldCompactToLinePill {
+                        var replacement = AttributedString(safeFile.pillLabel)
+                        replacement.link = link
+                        replacement.font = DS.Typography.code
+                        replacement.foregroundColor = DS.Color.accent
+                        replacement.backgroundColor = DS.Color.surfaceSunken
+                        parsed.replaceSubrange(range, with: replacement)
+                    } else {
+                        parsed[range].font = DS.Typography.code
+                        parsed[range].foregroundColor = DS.Color.accent
+                        parsed[range].backgroundColor = DS.Color.surfaceSunken
+                    }
                 } else {
-                    // Strip unsafe or local schemes per output-and-ui.md security rules.
+                    // Strip unsafe or out-of-workspace schemes per output-and-ui.md security rules.
                     parsed[range].link = nil
                 }
             }
         }
-        return parsed
+
+        var seen = Set<String>()
+        var uniqueLinks: [WorkspaceFileLink] = []
+        for item in orderedLinks.reversed() where seen.insert(item.id).inserted {
+            uniqueLinks.append(item)
+        }
+        return (parsed, uniqueLinks)
     }
 }

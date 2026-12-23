@@ -44,8 +44,11 @@ import Testing
         defer { window.contentView = nil }
         for reason in [nil, "原工作目录不可访问。", String(repeating: "offline\n", count: 1500)] {
             chat.syncError = reason
-            try await Task.sleep(for: .milliseconds(40))
-            host.layoutSubtreeIfNeeded()
+            for _ in 0..<25 {
+                try await Task.sleep(for: .milliseconds(20))
+                host.layoutSubtreeIfNeeded()
+                if window.contentMinSize.height > 0 { break }
+            }
             #expect(window.contentMinSize.height > 0)
             #expect(window.contentMinSize.height <= bounds.height)
             #expect(host.bounds.height <= bounds.height)

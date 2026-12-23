@@ -96,8 +96,57 @@ struct ToolItem: Equatable, Sendable {
         case .execute: "terminal"
         case .search: "magnifyingglass"
         case .mcp: "puzzlepiece.extension"
-        case .other: "wrench"
+        case .other: subagentInfo != nil ? "person.2" : "wrench"
         }
+    }
+
+    struct SubagentActivityInfo: Equatable, Sendable {
+        let displayTitle: String
+        let roleLabel: String?
+    }
+
+    var subagentInfo: SubagentActivityInfo? {
+        let lowerTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let parsedObj: [String: Any]? = {
+            guard let raw = rawInputJSON?.data(using: .utf8) else { return nil }
+            return try? JSONSerialization.jsonObject(with: raw) as? [String: Any]
+        }()
+
+        if lowerTitle.contains("invoke_subagent")
+            || (parsedObj?["TypeName"] != nil && parsedObj?["Role"] != nil) {
+            let role = (parsedObj?["Role"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let typeName = (parsedObj?["TypeName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let label = (role?.isEmpty == false ? role : typeName)
+            if let label, !label.isEmpty {
+                return SubagentActivityInfo(displayTitle: "子 Agent · \(label)", roleLabel: label)
+            }
+            return SubagentActivityInfo(displayTitle: "启动子 Agent", roleLabel: nil)
+        }
+        if lowerTitle.contains("define_subagent") {
+            let name = (parsedObj?["Name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let display = (name?.isEmpty == false) ? "定义子 Agent · \(name!)" : "定义子 Agent"
+            return SubagentActivityInfo(displayTitle: display, roleLabel: name)
+        }
+        if lowerTitle.contains("send_message") && parsedObj?["Recipient"] != nil {
+            return SubagentActivityInfo(displayTitle: "子 Agent 协同通信", roleLabel: nil)
+        }
+        if lowerTitle.contains("manage_subagents")
+            || (parsedObj?["ConversationIds"] != nil && parsedObj?["Action"] != nil) {
+            let action = ((parsedObj?["Action"] as? String) ?? "").lowercased()
+            let display = action.hasPrefix("kill") ? "结束子 Agent" : "查询子 Agent 状态"
+            return SubagentActivityInfo(displayTitle: display, roleLabel: nil)
+        }
+        if lowerTitle.contains("run_workflow") {
+            let desc = (parsedObj?["Description"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let display = (desc?.isEmpty == false) ? "多 Agent 工作流 · \(desc!)" : "运行多 Agent 工作流"
+            return SubagentActivityInfo(displayTitle: display, roleLabel: desc)
+        }
+        if lowerTitle.contains("manage_task") && (parsedObj?["Action"] != nil || parsedObj?["TaskId"] != nil) {
+            let taskID = (parsedObj?["TaskId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let display = (taskID?.isEmpty == false) ? "后台任务 · \(taskID!)" : "检查后台任务"
+            return SubagentActivityInfo(displayTitle: display, roleLabel: nil)
+        }
+        return nil
     }
 
     var isRunning: Bool {
@@ -563,6 +612,22 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
             if case .pendingDecision = $0 { return true }
             return false
         }
+    }
+
+    /// Number of Chrome browser operations accumulated in the active (latest) turn.
+    var currentTurnBrowserCallCount: Int {
+        var count = 0
+        for block in blocks.reversed() {
+            switch block {
+            case .prompt:
+                return count
+            case let .tool(item) where item.isBrowserOperation:
+                count += 1
+            default:
+                continue
+            }
+        }
+        return count
     }
 
     @discardableResult
