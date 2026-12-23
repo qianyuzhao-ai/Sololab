@@ -498,10 +498,31 @@ pub fn reconcile_history(
         ephemeral_slash: bool,
     }
 
-    fn is_slash_command(text: &str) -> bool {
-        text.strip_prefix('/')
-            .and_then(|rest| rest.chars().next())
-            .is_some_and(|ch| !ch.is_whitespace())
+    fn slash_command_name(text: &str) -> Option<&str> {
+        let rest = text.strip_prefix('/')?;
+        let name = rest.split_whitespace().next()?;
+        (!name.is_empty()).then_some(name)
+    }
+
+    fn is_ephemeral_control_tool(command: Option<&str>, block: &Output) -> bool {
+        let Some(cmd) = command else {
+            return false;
+        };
+        if !cmd.eq_ignore_ascii_case("compact") {
+            return false;
+        }
+        matches!(
+            block,
+            Output::Tool {
+                kind: crate::ToolKind::Other,
+                locations,
+                diffs,
+                terminal_output: None,
+                media,
+                browser_failure: None,
+                ..
+            } if locations.is_empty() && diffs.is_empty() && media.is_empty()
+        )
     }
 
     fn collect_turns(blocks: &[Output]) -> Vec<TurnSpan<'_>> {
@@ -522,7 +543,11 @@ pub fn reconcile_history(
             .enumerate()
             .map(|(idx, &(start, text, no_files))| {
                 let end = positions.get(idx + 1).map_or(blocks.len(), |v| v.0);
+                let command = slash_command_name(text);
                 let has_agent_work = blocks[start + 1..end].iter().any(|b| {
+                    if is_ephemeral_control_tool(command, b) {
+                        return false;
+                    }
                     matches!(
                         b,
                         Output::Tool { .. }
@@ -536,7 +561,7 @@ pub fn reconcile_history(
                     start,
                     end,
                     text,
-                    ephemeral_slash: no_files && is_slash_command(text) && !has_agent_work,
+                    ephemeral_slash: no_files && command.is_some() && !has_agent_work,
                 }
             })
             .collect()
@@ -739,7 +764,75 @@ mod tests {
             },
             reply("done"),
         ];
-        assert!(reconcile_history(tool_slash_local, remote).is_err());
+        assert!(reconcile_history(tool_slash_local, remote.clone()).is_err());
+
+        // Built-in /compact with passive control tool_call ("Compact conversation")
+        // is skipped on replay even when the CLI replays that tool_call at the end of
+        // the previous turn without a /compact user_message_chunk.
+        let compact_tool = Output::Tool {
+            id: "01a2a1d5-70bd-7442-be59-045f8b82345e".into(),
+            kind: crate::ToolKind::Other,
+            title: "Compact conversation".into(),
+            status: crate::ToolStatus::Completed,
+            locations: vec![],
+            diffs: vec![],
+            terminal_output: None,
+            media: vec![],
+            raw_input_json: None,
+            raw_output_json: None,
+            browser_failure: None,
+            detail: String::new(),
+        };
+        let polluted_compact_local = vec![
+            prompt("a"),
+            reply("yes"),
+            prompt("/compact"),
+            compact_tool.clone(),
+            note.clone(),
+            note,
+        ];
+        let remote_with_trailing_compact = vec![prompt("a"), reply("yes"), compact_tool.clone()];
+        assert_eq!(
+            reconcile_history(
+                polluted_compact_local.clone(),
+                remote_with_trailing_compact.clone()
+            )
+            .unwrap(),
+            vec![prompt("a"), reply("yes")]
+        );
+        let remote_with_compact_and_next = vec![
+            prompt("a"),
+            reply("yes"),
+            compact_tool,
+            prompt("next"),
+            reply("ok"),
+        ];
+        assert_eq!(
+            reconcile_history(polluted_compact_local, remote_with_compact_and_next).unwrap(),
+            vec![prompt("a"), reply("yes"), prompt("next"), reply("ok")]
+        );
+
+        // /compact containing real side-effectful tool work must still fail on truncated replay.
+        let side_effect_compact_local = vec![
+            prompt("a"),
+            reply("yes"),
+            prompt("/compact"),
+            Output::Tool {
+                id: "t2".into(),
+                kind: crate::ToolKind::Execute,
+                title: "rm -rf".into(),
+                status: crate::ToolStatus::Completed,
+                locations: vec![],
+                diffs: vec![],
+                terminal_output: Some("done".into()),
+                media: vec![],
+                raw_input_json: None,
+                raw_output_json: None,
+                browser_failure: None,
+                detail: String::new(),
+            },
+        ];
+        assert!(reconcile_history(side_effect_compact_local, remote).is_err());
     }
 
     #[test]

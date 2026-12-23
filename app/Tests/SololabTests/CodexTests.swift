@@ -245,6 +245,115 @@ import Testing
         ])
     }
 
+    @Test func compactCommandStaysEphemeralAndRecoversLegacyTranscript() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = root.appendingPathComponent("codex-acp")
+        let script = #"""
+        #!/bin/sh
+        cd "$(dirname "$0")"
+        while IFS= read -r line; do
+            id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+            case "$line" in
+            *initialize*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}}}}' ;;
+            *session/list*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessions":[{"sessionId":"cx","cwd":"'"$PWD"'","updatedAt":"1"}]}}' ;;
+            *session/new*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessionId":"cx","models":{"currentModelId":"gpt-test"}}}' ;;
+            *session/load*)
+                if test -f turn1; then
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"hello"}}}}'
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}}}}'
+                fi
+                if test -f compacted; then
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx","update":{"sessionUpdate":"tool_call","toolCallId":"cmp-1","kind":"think","title":"Compact conversation","status":"completed"}}}'
+                fi
+                if test -f turn2; then
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"after compact"}}}}'
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"continued"}}}}'
+                fi
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessionId":"cx"}}' ;;
+            *session/prompt*'"/compact'* )
+                touch compacted
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx","update":{"sessionUpdate":"tool_call","toolCallId":"cmp-1","kind":"think","title":"Compact conversation","status":"in_progress"}}}'
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx","update":{"sessionUpdate":"tool_call_update","toolCallId":"cmp-1","status":"completed"}}}'
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"stopReason":"end_turn"}}' ;;
+            *session/prompt*'"hello"'*)
+                touch turn1
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}}}}'
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"stopReason":"end_turn"}}' ;;
+            *session/prompt*'"after compact"'*)
+                touch turn2
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"continued"}}}}'
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"stopReason":"end_turn"}}' ;;
+            *) exit 1 ;;
+            esac
+        done
+        """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+
+        let db = root.appendingPathComponent("state.db")
+        let store = WorkbenchStore.openWorkspace(at: db, legacy: nil)
+        store.addProject(root)
+        store.newChat(in: root.lastPathComponent, agent: .codex)
+        let engine = RustCoreEngineClient(store: store, endpoints: [.codex: executable])
+        defer { engine.shutdown() }
+
+        let chat = store.current
+        chat.draft = "hello"
+        engine.send(chat)
+        for _ in 0..<400 where chat.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(chat.blocks == [.prompt("hello", []), .prose("hi")])
+
+        // Running /compact emits a passive think/Compact conversation tool_call.
+        // It must remain in commandOutput and never pollute chat.blocks or SQLite.
+        chat.draft = "/compact"
+        engine.send(chat)
+        for _ in 0..<400 where chat.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(chat.blocks == [.prompt("hello", []), .prose("hi")])
+        let output = try #require(chat.commandOutput)
+        #expect(output.command == "/compact")
+        #expect(!output.isRunning && !output.isError)
+        #expect(output.text == "命令已执行。")
+
+        // Subsequent message reloads the session (whose replay appends Compact conversation
+        // to turn 1 without a /compact user_message_chunk) and continues without mismatch.
+        chat.draft = "after compact"
+        engine.send(chat)
+        for _ in 0..<400 where chat.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(chat.commandOutput == nil)
+        #expect(chat.blocks == [
+            .prompt("hello", []), .prose("hi"),
+            .prompt("after compact", []), .prose("continued")
+        ])
+        await engine.sync(chat, checkAccess: true)
+        #expect(chat.syncError == nil)
+
+        // Legacy cached session already polluted with /compact + Compact conversation tool_call
+        // + duplicate mismatch notes recovers cleanly on sync while preserving draft.
+        let legacy = Conversation("旧压缩会话", .codex, [
+            .prompt("hello", []), .prose("hi"),
+            .prompt("/compact", []),
+            .tool(ToolItem(id: "cmp-1", kind: .other, title: "Compact conversation", status: .completed)),
+            .note("CLI 回放与本地记录不一致，已保留本地记录。"),
+            .note("CLI 回放与本地记录不一致，已保留本地记录。")
+        ], project: root.lastPathComponent)
+        legacy.native = NativeSession(sessionId: "cx", cwd: root.path)
+        legacy.syncError = "CLI 回放与本地记录不一致，已保留本地记录。"
+        legacy.draft = "继续开发"
+        await engine.sync(legacy, checkAccess: true)
+        #expect(legacy.syncError == nil)
+        #expect(!legacy.isComposerLocked)
+        #expect(legacy.draft == "继续开发")
+        #expect(legacy.blocks == [
+            .prompt("hello", []), .prose("hi"),
+            .prompt("after compact", []), .prose("continued")
+        ])
+    }
+
     // Use a disposable external ACP session. Only load the supplied ID.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SOLOLAB_CODEX_TEST_ID"] != nil))
     func liveCodexHistory() async throws {

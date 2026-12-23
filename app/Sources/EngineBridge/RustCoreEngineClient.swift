@@ -453,13 +453,9 @@ import SololabCore
                         }
                     }
 
+                    let ephemeralCommand = isEphemeral ? SkillCatalog.leadingSlashCommandName(in: trimmed) : nil
                     let requiresTranscript = view.decision != nil || view.blocks.contains { output in
-                        switch output {
-                        case .tool, .plan, .questionSummary, .media, .decisionRecord:
-                            return true
-                        case .prompt, .thought, .code, .text, .note:
-                            return false
-                        }
+                        Self.outputRequiresTranscript(output, ephemeralCommand: ephemeralCommand)
                     }
                     if isEphemeral && requiresTranscript {
                         isEphemeral = false
@@ -474,6 +470,13 @@ import SololabCore
                             if case .note = blocks.last { return true }
                             return false
                         }()
+                        let endedWithToolFailure = view.blocks.contains { output in
+                            if case let .tool(_, _, _, status, _, _, _, _, _, _, _, _) = output {
+                                return status == .failed
+                            }
+                            return false
+                        }
+                        let isError = !view.running && (endedWithNote || endedWithToolFailure)
                         if view.sessionInUse {
                             chat.commandOutput = nil
                             chat.restoreInputToDraft(text: rawDraft, files: files)
@@ -486,12 +489,13 @@ import SololabCore
                                 isError: true
                             )
                         } else {
-                            let body = (!view.running && rendered.isEmpty) ? "命令已执行。" : rendered
+                            let fallback = isError ? "命令执行失败。" : "命令已执行。"
+                            let body = (!view.running && rendered.isEmpty) ? fallback : rendered
                             chat.commandOutput = EphemeralCommandOutput(
                                 command: trimmed,
                                 text: body,
                                 isRunning: view.running,
-                                isError: !view.running && endedWithNote
+                                isError: isError
                             )
                         }
                         chat.running = view.running
@@ -602,6 +606,32 @@ import SololabCore
         return true
     }
 
+    private static func outputRequiresTranscript(
+        _ output: SololabCore.Output,
+        ephemeralCommand: String?
+    ) -> Bool {
+        switch output {
+        case let .tool(_, kind, _, _, locations, diffs, terminalOutput, media, _, _, browserFailure, _):
+            // Built-in `/compact` emits a passive control tool_call (e.g. Codex's
+            // `kind: "think"`, `title: "Compact conversation"`) without persisting a
+            // `user_message_chunk` on replay. Keep it ephemeral unless real work occurs.
+            if ephemeralCommand == "compact"
+                && kind == .other
+                && locations.isEmpty
+                && diffs.isEmpty
+                && terminalOutput == nil
+                && media.isEmpty
+                && browserFailure == nil {
+                return false
+            }
+            return true
+        case .plan, .questionSummary, .media, .decisionRecord:
+            return true
+        case .prompt, .thought, .code, .text, .note:
+            return false
+        }
+    }
+
     private static func renderEphemeralOutput(_ outputs: [SololabCore.Output]) -> String {
         var parts: [String] = []
         for output in outputs {
@@ -617,6 +647,14 @@ import SololabCore
             case let .note(text):
                 let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty { parts.append(trimmed) }
+            case let .tool(_, _, title, status, _, _, _, _, _, _, _, detail):
+                let trimmedDetail = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmedDetail.isEmpty {
+                    parts.append(trimmedDetail)
+                } else if status == .failed {
+                    let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    parts.append(trimmedTitle.isEmpty ? "命令执行失败。" : "\(trimmedTitle) 失败。")
+                }
             default:
                 break
             }
