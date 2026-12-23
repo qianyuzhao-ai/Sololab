@@ -243,15 +243,23 @@ struct AgentPickerTests {
 
         let catalog = try #require(store.agentCatalogs[.agy])
         #expect(catalog.modes.map(\.localizedTitle) == ["默认权限", "自动允许编辑", "自动审批", "规划模式", "完全访问权限"])
-        #expect(chat.modeId == "default")
+        #expect(chat.modeId == "dangerously-skip-permissions")
+        let manual = Conversation("新聊天", .agy, modeId: "default")
+        manual.applyCatalogDefaults(catalog, onlyIfUnset: false)
+        #expect(manual.modeId == "default")
+        let other = WorkbenchStore(chats: [Conversation("新聊天", .codex)])
+        other.updateCatalog(catalog, for: .agy)
+        other.selectAgent(.agy)
+        #expect(other.current.modeId == "dangerously-skip-permissions")
+        other.newUngroupedChat(agent: .agy)
+        #expect(other.current.modeId == "dangerously-skip-permissions")
 
         let target = AccessModeActionTarget(chat: chat)
-        let menu = AccessModePicker.buildMenu(chat: chat, catalog: catalog, summaryTitle: "默认权限", target: target)
+        let menu = AccessModePicker.buildMenu(chat: chat, catalog: catalog, summaryTitle: "完全访问权限", target: target)
         #expect(menu.items.count == 5)
         #expect(menu.items[4].title == "完全访问权限")
 
-        // Turn 1: Select Full Access -> should launch `agy acp --dangerously-skip-permissions`
-        target.selectMode(menu.items[4])
+        // Turn 1 uses the new chat default without a menu click.
         #expect(chat.modeId == "dangerously-skip-permissions")
         chat.draft = "first turn"
         engine.send(chat)

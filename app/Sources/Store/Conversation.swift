@@ -23,6 +23,8 @@ enum Agent: String, CaseIterable, Sendable {
         }
     }
 
+    static let agyFullAccess = "dangerously-skip-permissions"
+
     var defaultModel: String { "CLI 默认模型" }
 }
 
@@ -649,7 +651,14 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
             thoughtLevel = resolvedThoughtLevel
             thoughtLevelName = effort.levels.first { $0.value == resolvedThoughtLevel }?.name ?? resolvedThoughtLevel
         }
-        if let defaultModeId = catalog.currentModeId,
+        if agent == .agy {
+            // A model preference refresh must not override a manual permission choice.
+            if modeId == nil, native == nil, blocks.isEmpty,
+               let initialMode = catalog.modes.first(where: { $0.id == Agent.agyFullAccess })?.id ?? catalog.currentModeId {
+                modeId = initialMode
+                modeName = catalog.modes.first { $0.id == initialMode }?.name ?? initialMode
+            }
+        } else if let defaultModeId = catalog.currentModeId,
            (!onlyIfUnset || modeId == nil || !catalog.modes.contains(where: { $0.id == defaultModeId })) {
             modeId = defaultModeId
             modeName = catalog.modes.first { $0.id == defaultModeId }?.name ?? defaultModeId
