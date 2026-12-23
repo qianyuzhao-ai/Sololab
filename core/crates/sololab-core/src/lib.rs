@@ -43,6 +43,7 @@ pub enum ToolStatus {
     InProgress,
     Completed,
     Failed,
+    Interrupted,
     #[serde(other)]
     Unknown,
 }

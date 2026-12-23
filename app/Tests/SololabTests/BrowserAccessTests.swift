@@ -4,6 +4,27 @@ import Testing
 @testable import Sololab
 
 @MainActor struct BrowserAccessTests {
+    @Test func cancelledBrowserCallStopsSpinningAndDoesNotLookSuccessful() throws {
+        let call = #"{"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"tool_call","toolCallId":"b","title":"sololab-browser: new_page","status":"in_progress"}}}"#
+        let cancelled = #"{"result":{"stopReason":"cancelled"}}"#
+        func group(_ frames: [String], history: Bool = false) throws -> ProcessGroup {
+            let view = replayAcpFrames(sessionId: "s", lines: frames, asHistory: history)
+            let turns = TurnGrouping.build(blocks: view.blocks.map(Block.init), isSessionRunning: view.running)
+            return try #require(turns.first?.items.compactMap { item -> ProcessGroup? in
+                guard case let .processGroup(group) = item else { return nil }
+                return group
+            }.first)
+        }
+        let running = try group([call])
+        #expect(running.isLiveFrontier && running.hasActiveTool)
+        for stopped in [try group([call, cancelled]), try group([call], history: true)] {
+            #expect(!stopped.isLiveFrontier && !stopped.hasActiveTool)
+            #expect(stopped.hasInterruption && !stopped.hasFailure)
+            #expect(stopped.summaryTitle.contains("1 项已中断"))
+            #expect(!stopped.summaryTitle.contains("已完成"))
+        }
+    }
+
     @Test func recoveryRequiresCurrentBrowserFailure() {
         let response = Block.prose("EPERM DevToolsActivePort")
         let failure = Block.tool(ToolItem(kind: .mcp, title: "Chrome · 浏览器操作", status: .failed))

@@ -74,6 +74,7 @@ struct Turn {
 fn finish(state: &Shared, message: Option<String>, diagnostic: Option<String>) {
     update(state, |v| {
         v.running = false;
+        super::browser::finish_tools(&mut v.blocks);
         if let Some(pending) = v.decision.take() {
             v.blocks.push(Output::DecisionRecord {
                 category: pending.category,
@@ -360,6 +361,9 @@ impl Link {
                 }
                 if !frame["result"].is_object() {
                     return Err("ACP 响应缺少结果。".into());
+                }
+                if let Some((_, state)) = replay {
+                    super::browser::finish_tools(&mut state.lock().unwrap().view.blocks);
                 }
                 return Ok(frame["result"].take());
             }
@@ -2048,8 +2052,13 @@ impl Turn {
                     self.browser_calls.insert(tool_id.to_owned());
                 }
                 if self.browser_calls.contains(tool_id) {
-                    if !self.is_replay && (super::browser::access_denied(&event["rawOutput"])
-                        || super::browser::access_denied(&event["content"]))
+                    let parsed_status = match event["status"].as_str() {
+                        Some("cancelled" | "canceled") => Some(ToolStatus::Interrupted),
+                        _ => parsed_status,
+                    };
+                    if !self.is_replay
+                        && (super::browser::access_denied(&event["rawOutput"])
+                            || super::browser::access_denied(&event["content"]))
                     {
                         self.browser_denied.insert(tool_id.to_owned());
                     }
@@ -2445,6 +2454,7 @@ impl Turn {
 
 pub(super) fn replay_frames(session_id: &str, lines: &[String], as_history: bool) -> TurnView {
     let state = Shared::default();
+    state.lock().unwrap().view.running = !as_history;
     let mut turn = Turn::new_with_mode(0, as_history);
     let mut token: u64 = 0;
 
@@ -2495,7 +2505,9 @@ pub(super) fn replay_frames(session_id: &str, lines: &[String], as_history: bool
     }
 
     let mut view = state.lock().unwrap().view.clone();
-    view.running = !as_history;
+    if as_history {
+        super::browser::finish_tools(&mut view.blocks);
+    }
     view
 }
 

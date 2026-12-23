@@ -77,6 +77,10 @@ struct ProcessGroupView: View {
             Image(systemName: "exclamationmark.circle.fill")
                 .font(DS.Typography.captionMedium)
                 .foregroundStyle(DS.Color.statusDanger)
+        } else if group.hasInterruption {
+            Image(systemName: "stop.circle")
+                .font(DS.Typography.captionMedium)
+                .foregroundStyle(DS.Color.contentSecondary)
         } else if group.toolCount == 0 {
             Image(systemName: "text.line.first.and.arrowtriangle.forward")
                 .font(DS.Typography.caption)
@@ -239,6 +243,10 @@ struct ToolTimelineRowView: View {
                 Text("失败")
                     .font(DS.Typography.captionMedium)
                     .foregroundStyle(DS.Color.statusDanger)
+            } else if item.status == .interrupted {
+                Text("已中断")
+                    .font(DS.Typography.captionMedium)
+                    .foregroundStyle(DS.Color.contentSecondary)
             }
 
             if item.hasExpandableContent {

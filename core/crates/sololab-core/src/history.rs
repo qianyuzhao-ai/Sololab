@@ -44,7 +44,10 @@ pub struct ChatRecord {
     pub native: Option<NativeSession>,
     pub draft: String,
     pub files: Vec<String>,
-    #[serde(serialize_with = "serialize_chat_blocks")]
+    #[serde(
+        serialize_with = "serialize_chat_blocks",
+        deserialize_with = "deserialize_chat_blocks"
+    )]
     pub blocks: Vec<Output>,
     pub interrupted: bool,
     // Only commit the version after a complete, reconciled replay.
@@ -58,6 +61,14 @@ pub struct ChatRecord {
     #[serde(default)]
     #[uniffi(default = [])]
     pub usage: Vec<super::TurnUsage>,
+}
+
+fn deserialize_chat_blocks<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<Output>, D::Error> {
+    let mut blocks = Vec::deserialize(deserializer)?;
+    super::browser::finish_tools(&mut blocks);
+    Ok(blocks)
 }
 
 // Shared by normal saves, imported history and archives, including Swift round trips.

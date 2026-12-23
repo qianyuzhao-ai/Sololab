@@ -382,6 +382,28 @@ pub(crate) fn is_browser_call(call: &Value) -> bool {
 
 pub(crate) const TOOL_TITLE: &str = "Chrome · 浏览器操作";
 
+// ACP cancellation and transport loss need not produce a final tool update.
+// Historical blocks and checkpoints can never own an active browser call.
+pub(crate) fn finish_tools(blocks: &mut [super::Output]) {
+    use super::{Output, ToolKind, ToolStatus};
+    for block in blocks {
+        if let Output::Tool {
+            kind: ToolKind::Mcp,
+            title,
+            status,
+            ..
+        } = block
+            && title == TOOL_TITLE
+            && matches!(
+                status,
+                ToolStatus::Pending | ToolStatus::InProgress | ToolStatus::Unknown
+            )
+        {
+            *status = ToolStatus::Interrupted;
+        }
+    }
+}
+
 pub(crate) fn tool(
     id: String,
     status: super::ToolStatus,
@@ -399,6 +421,58 @@ pub(crate) fn tool(
         raw_input_json: None,
         raw_output_json: None,
         detail: String::new(),
+    }
+}
+
+#[test]
+fn browser_interruption_is_terminal_in_live_replay_and_local_history() {
+    use super::{ChatRecord, Output, ToolStatus, session::replay_frames};
+    let frames = ["pending", "in_progress", "completed", "failed", "cancelled"]
+        .into_iter()
+        .map(|status| {
+            json!({"method":"session/update","params":{"sessionId":"s","update":{
+                "sessionUpdate":"tool_call","title":"sololab-browser: new_page",
+                "toolCallId":status,"status":status
+            }}})
+            .to_string()
+        })
+        .collect::<Vec<_>>();
+    let live = replay_frames("s", &frames, false);
+    assert!(live.running);
+    assert!(matches!(
+        &live.blocks[1],
+        Output::Tool {
+            status: ToolStatus::InProgress,
+            ..
+        }
+    ));
+    let check = |blocks: &[Output]| {
+        use ToolStatus::*;
+        let statuses = blocks
+            .iter()
+            .filter_map(|b| match b {
+                Output::Tool { status, .. } => Some(*status),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            statuses,
+            [Interrupted, Interrupted, Completed, Failed, Interrupted]
+        );
+    };
+    let record: ChatRecord = serde_json::from_value(json!({
+        "id":"c","title":"test","model":"m","draft":"","files":[],
+        "blocks":live.blocks,"interrupted":true
+    }))
+    .unwrap();
+    check(&record.blocks);
+    check(&replay_frames("s", &frames, true).blocks);
+    for reason in ["cancelled", "end_turn", "max_tokens"] {
+        let mut frames = frames.clone();
+        frames.push(json!({"result":{"stopReason":reason}}).to_string());
+        let stopped = replay_frames("s", &frames, false);
+        assert!(!stopped.running);
+        check(&stopped.blocks);
     }
 }
 

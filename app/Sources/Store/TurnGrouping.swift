@@ -20,11 +20,17 @@ struct ProcessGroup: Equatable, Identifiable, Sendable {
     var isLiveFrontier: Bool
 
     var hasFailure: Bool {
-        steps.contains {
-            if case let .tool(_, item) = $0 {
-                return item.status == .failed
-            }
-            return false
+        containsTool(with: .failed)
+    }
+
+    var hasInterruption: Bool {
+        containsTool(with: .interrupted)
+    }
+
+    private func containsTool(with status: ToolStatus) -> Bool {
+        steps.contains { step in
+            guard case let .tool(_, item) = step else { return false }
+            return item.status == status
         }
     }
 
@@ -77,10 +83,12 @@ struct ProcessGroup: Equatable, Identifiable, Sendable {
         var searchCount = 0
         var otherToolCount = 0
         var failedCount = 0
+        var interruptedCount = 0
 
         for step in steps {
             guard case let .tool(_, item) = step else { continue }
             if item.status == .failed { failedCount += 1 }
+            if item.status == .interrupted { interruptedCount += 1 }
             switch item.kind {
             case .read:
                 readCount += 1
@@ -104,8 +112,11 @@ struct ProcessGroup: Equatable, Identifiable, Sendable {
         }
 
         var parts: [String] = []
-        if failedCount > 0 {
-            parts.append("\(totalTools) 步操作（\(failedCount) 项失败）")
+        var outcomes: [String] = []
+        if failedCount > 0 { outcomes.append("\(failedCount) 项失败") }
+        if interruptedCount > 0 { outcomes.append("\(interruptedCount) 项已中断") }
+        if !outcomes.isEmpty {
+            parts.append("\(totalTools) 步操作（\(outcomes.joined(separator: "，"))）")
         } else if isLiveFrontier {
             parts.append("正在执行 \(totalTools) 步操作")
         } else {
