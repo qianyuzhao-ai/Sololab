@@ -13,6 +13,7 @@ mkdir -p "$dest"
 npm install --prefix "$dest" --no-audit --no-fund --ignore-scripts --save-exact "chrome-devtools-mcp@$version"
 entry="$dest/node_modules/.bin/chrome-devtools-mcp"
 test -r "$entry"
+node "$(dirname "$0")/prepare-browser-mcp.mjs" "$dest"
 tmp="$(mktemp "$dest/.launcher.XXXXXX")"
 trap 'rm -f "$tmp"' EXIT
 printf '#!/bin/bash\nexec %q %q "$@"\n' "$node_path" "$entry" > "$tmp"
