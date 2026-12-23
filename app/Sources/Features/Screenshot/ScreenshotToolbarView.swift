@@ -18,6 +18,9 @@ struct ScreenshotToolbarActions {
 }
 
 struct ScreenshotToolbarView: View {
+    static let secondaryRowHeight: CGFloat = DS.Size.controlMd + DS.Space.xs
+    static let rowSpacing: CGFloat = DS.Space.sm
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let activeTool: AnnotationTool?
     let activeWeight: AnnotationStrokeWeight
@@ -31,17 +34,29 @@ struct ScreenshotToolbarView: View {
     let translationEnabled: Bool
     let isTranslationVisible: Bool
     let canAttachToConversation: Bool
+    var secondaryBarAbove: Bool = false
     let actions: ScreenshotToolbarActions
 
     var body: some View {
+        VStack(alignment: .leading, spacing: Self.rowSpacing) {
+            if secondaryBarAbove, let activeTool {
+                secondaryToolbarRow(for: activeTool)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+
+            mainToolbarRow
+
+            if !secondaryBarAbove, let activeTool {
+                secondaryToolbarRow(for: activeTool)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .animation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion), value: activeTool)
+    }
+
+    private var mainToolbarRow: some View {
         HStack(spacing: DS.Space.xs) {
             toolButtons
-
-            if let activeTool {
-                barDivider
-                toolStyleOptions(for: activeTool)
-                    .transition(.opacity)
-            }
 
             barDivider
 
@@ -96,8 +111,7 @@ struct ScreenshotToolbarView: View {
             .help(canAttachToConversation ? "合成高清截图并挂入当前对话附件栏  ⏎" : "复制到剪贴板  ⏎")
         }
         .padding(.horizontal, DS.Space.md)
-        .padding(.vertical, DS.Space.xs)
-        .frame(minHeight: DS.Size.screenshotToolbarHeight)
+        .frame(height: DS.Size.screenshotToolbarHeight)
         .dsGlass(DS.Glass.floating, in: .rect(cornerRadius: DS.Radius.xl, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous)
@@ -105,7 +119,19 @@ struct ScreenshotToolbarView: View {
                 .allowsHitTesting(false)
         )
         .dsShadow(DS.Shadow.floating)
-        .animation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion), value: activeTool)
+    }
+
+    private func secondaryToolbarRow(for tool: AnnotationTool) -> some View {
+        toolStyleOptions(for: tool)
+            .padding(.horizontal, DS.Space.md)
+            .frame(height: Self.secondaryRowHeight)
+            .dsGlass(DS.Glass.floating, in: .rect(cornerRadius: DS.Radius.lg, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
+                    .strokeBorder(DS.Color.borderElevated, lineWidth: 0.5)
+                    .allowsHitTesting(false)
+            )
+            .dsShadow(DS.Shadow.floating)
     }
 
     private var toolButtons: some View {
@@ -147,6 +173,7 @@ struct ScreenshotToolbarView: View {
             }
 
             if tool == .rectangle {
+                barDivider
                 selectedIconWrapper(isSelected: highlightFillEnabled) {
                     IconButton("rectangle.inset.filled", label: "切换半透明荧光填充") {
                         actions.onToggleHighlightFill()
@@ -154,6 +181,7 @@ struct ScreenshotToolbarView: View {
                     .help(highlightFillEnabled ? "当前：荧光高亮填充" : "切换半透明荧光填充")
                 }
             } else if tool == .text {
+                barDivider
                 selectedIconWrapper(isSelected: textPillBackgroundEnabled) {
                     IconButton("text.bubble", label: "切换文字背景胶囊") {
                         actions.onToggleTextPill()
@@ -161,6 +189,7 @@ struct ScreenshotToolbarView: View {
                     .help(textPillBackgroundEnabled ? "当前：胶囊色底文字" : "当前：无底描边文字")
                 }
             } else if tool == .redact {
+                barDivider
                 HStack(spacing: DS.Space.xxs) {
                     modeToggleChip(
                         title: ScreenshotRedactionStyle.mosaic.title,
@@ -175,6 +204,7 @@ struct ScreenshotToolbarView: View {
                         actions.onSelectRedactionStyle(.blur)
                     }
                 }
+                barDivider
                 HStack(spacing: DS.Space.xxs) {
                     modeToggleChip(
                         title: RedactionGeometryMode.rectangle.title,
@@ -192,6 +222,7 @@ struct ScreenshotToolbarView: View {
             }
 
             if tool.usesColorPalette {
+                barDivider
                 HStack(spacing: DS.Space.xs) {
                     ForEach(AnnotationPaletteColor.allCases) { swatch in
                         Button {

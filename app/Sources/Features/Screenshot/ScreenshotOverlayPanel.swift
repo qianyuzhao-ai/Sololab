@@ -330,7 +330,7 @@ struct ScreenshotDisplayOverlayView: View {
 
         // Floating toolbar (visible once initial drag finishes in editing/translating mode)
         if !isDrawingSelection && (controller.phase == .editing || controller.phase == .translatingInplace) {
-            let toolbarPos = computedToolbarPosition(for: rect, in: bounds)
+            let toolbarLayout = computedToolbarLayout(for: rect, in: bounds)
             ScreenshotToolbarView(
                 activeTool: controller.activeTool,
                 activeWeight: controller.activeWeight,
@@ -344,6 +344,7 @@ struct ScreenshotDisplayOverlayView: View {
                 translationEnabled: controller.isTranslationEnabled,
                 isTranslationVisible: controller.phase == .translatingInplace,
                 canAttachToConversation: controller.canAttachToCurrentConversation,
+                secondaryBarAbove: toolbarLayout.secondaryAbove,
                 actions: ScreenshotToolbarActions(
                     onSelectTool: { controller.toggleTool($0) },
                     onSelectWeight: { controller.activeWeight = $0 },
@@ -361,7 +362,7 @@ struct ScreenshotDisplayOverlayView: View {
                     onPrimaryConfirm: { controller.performPrimaryConfirm() }
                 )
             )
-            .position(toolbarPos)
+            .position(toolbarLayout.center)
         }
 
         // In-place DeepSeek Flash translation card positioned beside selection
@@ -535,9 +536,14 @@ struct ScreenshotDisplayOverlayView: View {
             }
     }
 
-    private func computedToolbarPosition(for rect: CGRect, in bounds: CGRect) -> CGPoint {
-        let estimatedWidth: CGFloat = controller.activeTool == nil ? 520 : 760
-        let barHeight = DS.Size.screenshotToolbarHeight
+    private func computedToolbarLayout(for rect: CGRect, in bounds: CGRect) -> (center: CGPoint, secondaryAbove: Bool) {
+        let estimatedWidth: CGFloat = 560
+        let mainHeight = DS.Size.screenshotToolbarHeight
+        let subHeight = ScreenshotToolbarView.secondaryRowHeight
+        let gap = ScreenshotToolbarView.rowSpacing
+        let hasSecondary = controller.activeTool != nil
+        let totalHeight = hasSecondary ? (mainHeight + gap + subHeight) : mainHeight
+        let maxStackHeight = mainHeight + gap + subHeight
         let margin = DS.Space.md
 
         let x = min(
@@ -545,15 +551,21 @@ struct ScreenshotDisplayOverlayView: View {
             max(estimatedWidth / 2 + margin, bounds.width - estimatedWidth / 2 - margin)
         )
 
-        let belowY = rect.maxY + margin + barHeight / 2
-        if belowY + barHeight / 2 <= bounds.height - margin {
-            return CGPoint(x: x, y: belowY)
+        // Prefer below selection; reserve space for the secondary row so toggling tools never shifts the main bar.
+        let belowTop = rect.maxY + margin
+        if belowTop + maxStackHeight <= bounds.height - margin {
+            return (CGPoint(x: x, y: belowTop + totalHeight / 2), false)
         }
-        let aboveY = rect.minY - margin - barHeight / 2
-        if aboveY - barHeight / 2 >= margin {
-            return CGPoint(x: x, y: aboveY)
+
+        // Flip above selection with secondary row stacked upwards so it never covers the selection.
+        let aboveBottom = rect.minY - margin
+        if aboveBottom - maxStackHeight >= margin {
+            return (CGPoint(x: x, y: aboveBottom - totalHeight / 2), true)
         }
-        return CGPoint(x: x, y: max(barHeight / 2 + margin, rect.maxY - barHeight / 2 - margin))
+
+        // Fallback inside bottom of selection with secondary row opening upwards.
+        let innerBottom = min(bounds.height - margin, max(maxStackHeight + margin, rect.maxY - margin))
+        return (CGPoint(x: x, y: innerBottom - totalHeight / 2), true)
     }
 
     private func computedTranslationCardPosition(for rect: CGRect, in bounds: CGRect) -> CGPoint {
