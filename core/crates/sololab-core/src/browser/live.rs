@@ -133,6 +133,7 @@ impl Drop for Fixture {
 #[test]
 #[ignore = "requires explicit provider, real ACP account, Chrome and local MCP installation"]
 fn browser_live_recovery() {
+    let _guard = TEST_GRANT.lock().unwrap();
     let provider = match std::env::var("SOLOLAB_LIVE_BROWSER").as_deref() {
         Ok("codex") => Provider::Codex,
         Ok("agy") => Provider::Antigravity,
