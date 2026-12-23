@@ -1,4 +1,5 @@
 import AppKit
+import SololabCore
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -54,6 +55,9 @@ struct SettingsView: View {
     let databaseURL: URL
     @Binding var selection: SettingsSection
     @State private var probeTick = 0
+    @State private var agentProbes: [Agent: EndpointProbe] = [:]
+    @State private var probingAgents: Set<Agent> = []
+    @State private var reloadNotices: [Agent: String] = [:]
     @State private var showingDesignLab = false
 
     var body: some View {
@@ -331,7 +335,7 @@ struct SettingsView: View {
                     Text("仅通过本地 stdio ACP 协议连接")
                         .font(DS.Typography.controlMedium)
                         .foregroundStyle(DS.Color.contentPrimary)
-                    Text("SoloLab 仅探测可执行文件路径并通过 ACP 协议通信，不读取或保存各 CLI 的登录凭据与私有历史。修改自定义可执行文件路径后需重启应用生效。")
+                    Text("SoloLab 通过本地 stdio ACP 协议实时校验握手与登录就绪状态，不读取各 CLI 的登录凭据。修改自定义可执行文件路径后将立即重新握手并刷新模型列表，无需重启应用。")
                         .font(DS.Typography.caption)
                         .foregroundStyle(DS.Color.contentSecondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -339,10 +343,17 @@ struct SettingsView: View {
                 Spacer(minLength: 0)
                 ActionButton("重新检测", systemImage: "arrow.clockwise", variant: .secondary) {
                     probeTick += 1
+                    Task { await probeAllAgents() }
                 }
+                .disabled(!probingAgents.isEmpty)
             }
             .padding(DS.Space.lg)
             .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.md, style: .continuous))
+            .task {
+                if agentProbes.isEmpty {
+                    await probeAllAgents()
+                }
+            }
 
             ForEach(orderedAgents, id: \.self) { agent in
                 agentCard(agent)
@@ -352,13 +363,18 @@ struct SettingsView: View {
     }
 
     private func agentCard(_ agent: Agent) -> some View {
-        let probe = settings.locateExecutable(for: agent)
+        let localProbe = settings.locateExecutable(for: agent)
+        let liveProbe = agentProbes[agent]
+        let isProbing = probingAgents.contains(agent)
         let pathSubtitle: String = {
-            if probe.exists {
-                return probe.isCustom ? "自定义路径：\(probe.path)" : "已检测到：\(probe.path)"
+            if let resolvedPath = liveProbe?.executablePath, !resolvedPath.isEmpty {
+                return localProbe.isCustom ? "自定义路径：\(resolvedPath)" : "已检测到：\(resolvedPath)"
             }
-            if probe.isCustom {
-                return "自定义路径不可执行：\(probe.path)"
+            if localProbe.exists {
+                return localProbe.isCustom ? "自定义路径：\(localProbe.path)" : "已检测到：\(localProbe.path)"
+            }
+            if localProbe.isCustom {
+                return "自定义路径不可执行：\(localProbe.path)"
             }
             return "未在 PATH 中检测到 \(agent.acpBinaryName)"
         }()
@@ -372,15 +388,46 @@ struct SettingsView: View {
                     .padding(.horizontal, DS.Space.md)
                     .padding(.vertical, DS.Space.xxs)
                     .background(DS.Color.surfaceCanvas, in: .rect(cornerRadius: DS.Radius.xs, style: .continuous))
-                Spacer()
-                HStack(spacing: DS.Space.xs) {
-                    Circle()
-                        .fill(statusDotColor(integrated: agent.isACPIntegrated, exists: probe.exists))
-                        .frame(width: DS.Size.agentDot, height: DS.Size.agentDot)
-                    Text(agentStatusText(integrated: agent.isACPIntegrated, exists: probe.exists))
-                        .font(DS.Typography.captionMedium)
+
+                if let version = liveProbe?.agentVersion, !version.isEmpty {
+                    Text("v\(version)")
+                        .font(DS.Typography.code)
                         .foregroundStyle(DS.Color.contentSecondary)
                 }
+
+                Spacer()
+                HStack(spacing: DS.Space.xs) {
+                    if isProbing {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text("正在检测…")
+                            .font(DS.Typography.captionMedium)
+                            .foregroundStyle(DS.Color.contentSecondary)
+                    } else {
+                        Circle()
+                            .fill(statusDotColor(agent: agent, localExists: localProbe.exists, probe: liveProbe))
+                            .frame(width: DS.Size.agentDot, height: DS.Size.agentDot)
+                        Text(agentStatusText(agent: agent, localExists: localProbe.exists, probe: liveProbe))
+                            .font(DS.Typography.captionMedium)
+                            .foregroundStyle(DS.Color.contentSecondary)
+                    }
+                }
+            }
+
+            if let summaryLine = probeDetailSummary(for: agent, probe: liveProbe) {
+                Text(summaryLine)
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(
+                        liveProbe?.health == .ready ? DS.Color.contentSecondary : DS.Color.contentPrimary
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let notice = reloadNotices[agent], !notice.isEmpty {
+                Text(notice)
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Color.contentSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             rowDivider
@@ -398,18 +445,22 @@ struct SettingsView: View {
 
             SettingRow("可执行文件路径", subtitle: pathSubtitle) {
                 HStack(spacing: DS.Space.sm) {
-                    if probe.isCustom {
+                    if localProbe.isCustom {
                         ActionButton("恢复默认", variant: .secondary) {
                             settings.setCustomExecutablePath(nil, for: agent)
                             probeTick += 1
+                            Task { await applyExecutableChange(for: agent) }
                         }
+                        .disabled(isProbing)
                     }
                     ActionButton("选择…", variant: .secondary) {
-                        if let selected = chooseExecutableFile(startingAt: probe.exists ? probe.path : nil) {
+                        if let selected = chooseExecutableFile(startingAt: localProbe.exists ? localProbe.path : nil) {
                             settings.setCustomExecutablePath(selected.path, for: agent)
                             probeTick += 1
+                            Task { await applyExecutableChange(for: agent) }
                         }
                     }
+                    .disabled(isProbing)
                 }
             }
         }
@@ -530,16 +581,89 @@ struct SettingsView: View {
         }
     }
 
-    private func statusDotColor(integrated: Bool, exists: Bool) -> Color {
-        if integrated && exists { return DS.Color.folderGreen }
-        if integrated && !exists { return DS.Color.statusWarning }
-        return DS.Color.contentTertiary
+    private func statusDotColor(agent: Agent, localExists: Bool, probe: EndpointProbe?) -> Color {
+        guard agent.isACPIntegrated else { return DS.Color.contentTertiary }
+        if let probe {
+            switch probe.health {
+            case .ready:
+                return DS.Color.statusSuccess
+            case .needsLogin, .missingBinary:
+                return DS.Color.statusWarning
+            case .handshakeFailed:
+                return DS.Color.statusDanger
+            }
+        }
+        return localExists ? DS.Color.statusSuccess : DS.Color.statusWarning
     }
 
-    private func agentStatusText(integrated: Bool, exists: Bool) -> String {
-        if integrated && exists { return "已接入 ACP · 已就绪" }
-        if integrated && !exists { return "已接入 ACP · 未找到可执行文件" }
-        return exists ? "已检测到 · 待接入" : "待接入"
+    private func agentStatusText(agent: Agent, localExists: Bool, probe: EndpointProbe?) -> String {
+        guard agent.isACPIntegrated else {
+            return localExists ? "已检测到 · 待接入" : "待接入"
+        }
+        if let probe {
+            switch probe.health {
+            case .ready:
+                return "已接入 ACP · 已就绪"
+            case .needsLogin:
+                return "已握手 · 需在终端登录"
+            case .handshakeFailed:
+                return "ACP 握手异常"
+            case .missingBinary:
+                return "未找到可执行文件"
+            }
+        }
+        return localExists ? "已检测到可执行文件" : "未找到可执行文件"
+    }
+
+    private func probeDetailSummary(for agent: Agent, probe: EndpointProbe?) -> String? {
+        guard let probe else { return nil }
+        switch probe.health {
+        case .ready:
+            var parts: [String] = []
+            if let name = probe.agentName, !name.isEmpty {
+                parts.append(name)
+            }
+            if !probe.capabilities.isEmpty {
+                parts.append("支持：" + probe.capabilities.joined(separator: " · "))
+            }
+            return parts.isEmpty ? nil : parts.joined(separator: " — ")
+        case .needsLogin, .handshakeFailed, .missingBinary:
+            return probe.detail
+        }
+    }
+
+    @MainActor
+    private func probeAllAgents() async {
+        let targets = AgentPicker.orderedAgents.filter(\.isACPIntegrated)
+        for agent in targets {
+            probingAgents.insert(agent)
+        }
+        await withTaskGroup(of: (Agent, EndpointProbe).self) { group in
+            for agent in targets {
+                group.addTask {
+                    let result = await engine.probeEndpoint(for: agent)
+                    return (agent, result)
+                }
+            }
+            for await (agent, result) in group {
+                agentProbes[agent] = result
+                probingAgents.remove(agent)
+            }
+        }
+    }
+
+    @MainActor
+    private func applyExecutableChange(for agent: Agent) async {
+        probingAgents.insert(agent)
+        reloadNotices.removeValue(forKey: agent)
+        let outcome = await engine.reloadEndpoint(settings.executableURL(for: agent), for: agent)
+        agentProbes[agent] = outcome.probe
+        if outcome.deferred {
+            reloadNotices[agent] = "当前有正在运行的 \(agent.rawValue) 会话，待回复结束后将自动切换至新路径。"
+        } else {
+            reloadNotices[agent] = "已应用新路径并完成 ACP 重新握手。"
+        }
+        probingAgents.remove(agent)
     }
 
     // MARK: - Storage & Workspace

@@ -188,6 +188,8 @@ impl Engine {
             let mut state = s.state.lock().unwrap();
             if state.view.running && !state.cancel_requested {
                 state.cancel_requested = s.commands.try_send(super::Command::Cancel).is_ok();
+            } else if !state.view.running {
+                let _ = s.commands.try_send(super::Command::Release);
             }
         }
     }
@@ -214,10 +216,11 @@ impl Engine {
             }
         }
         let grant = Grant::acquire(dir, id.clone(), program.provider)?;
-        sessions
+        let session = sessions
             .entry(id)
-            .or_insert_with(|| self.start_session(program))
-            .browser = Some(grant);
+            .or_insert_with(|| self.start_session(program));
+        session.browser = Some(grant);
+        let _ = session.commands.try_send(super::Command::Release);
         Ok(())
     }
 }

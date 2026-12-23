@@ -1,4 +1,5 @@
 import Foundation
+import SololabCore
 import Testing
 @testable import Sololab
 
@@ -137,6 +138,109 @@ import Testing
             try await Task.sleep(for: .milliseconds(10))
         }
         try #require(ready())
+    }
+
+    @Test func warmLinkReusesPIDSwitchesFullAccessSeamlesslyAndHotReloadsEndpoint() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let realProject = root.appendingPathComponent("real_workspace")
+        let symlinkProject = root.appendingPathComponent("symlink_workspace")
+        try FileManager.default.createDirectory(at: realProject, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: symlinkProject, withDestinationURL: realProject)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let canonicalPath = realProject.resolvingSymlinksInPath().path
+        let executable = root.appendingPathComponent("agy")
+        let script = #"""
+        #!/bin/sh
+        mode_flag="standard"
+        if [ "$#" -eq 2 ] && [ "$1" = "acp" ] && [ "$2" = "--dangerously-skip-permissions" ]; then
+            mode_flag="full"
+        elif [ "$#" -ne 1 ] || [ "$1" != "acp" ]; then
+            exit 64
+        fi
+        cd "$(dirname "$0")"
+        printf '%s:%s\n' "$$" "$mode_flag" >> spawns
+        while IFS= read -r line; do
+            id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+            case "$line" in
+            *initialize*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocolVersion":1,"agentInfo":{"name":"Antigravity ACP Server","version":"1.6.2"},"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":true,"audio":true,"embeddedContext":true},"sessionCapabilities":{"list":{},"close":{}}}}}' ;;
+            *session/list*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessions":[{"sessionId":"sym-sess","cwd":"'"\#(canonicalPath)"'","title":"软链接会话"}]}}' ;;
+            *session/new*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessionId":"probe","configOptions":[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"gemini-4-neon","name":"Gemini Neon"}]},{"id":"mode","category":"mode","currentValue":"default","options":[{"value":"default","name":"Default"},{"value":"plan","name":"Plan"}]}]}}' ;;
+            *session/load*)
+                if [ -f history_turns ]; then
+                    while IFS='|' read -r u_msg a_msg; do
+                        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sym-sess","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"'"$u_msg"'"}}}}'
+                        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sym-sess","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"'"$a_msg"'"}}}}'
+                    done < history_turns
+                fi
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessionId":"sym-sess","configOptions":[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"gemini-4-neon","name":"Gemini Neon"}]},{"id":"mode","category":"mode","currentValue":"default","options":[{"value":"default","name":"Default"},{"value":"plan","name":"Plan"}]}]}}' ;;
+            *session/set_config_option*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"configOptions":[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"gemini-4-neon","name":"Gemini Neon"}]},{"id":"mode","category":"mode","currentValue":"default","options":[{"value":"default","name":"Default"},{"value":"plan","name":"Plan"}]}]}}' ;;
+            *session/prompt*)
+                p_text=$(printf '%s' "$line" | sed -E 's/.*"text":"([^"]+)".*/\1/')
+                printf '%s|reply-%s\n' "$p_text" "$mode_flag" >> history_turns
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sym-sess","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"reply-'"$mode_flag"'"}}}}'
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"stopReason":"end_turn"}}' ;;
+            *session/close*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{}}' ;;
+            esac
+        done
+        """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+
+        // Start with a missing path, verify MissingBinary/HandshakeFailed probe, then hot-reload without restarting.
+        let store = WorkbenchStore(chats: [])
+        store.addProject(symlinkProject)
+        let engine = RustCoreEngineClient(store: store, endpoints: [.agy: root.appendingPathComponent("missing-agy")])
+        defer { engine.shutdown() }
+
+        let initialProbe = await engine.probeEndpoint(for: .agy)
+        #expect(initialProbe.health != .ready)
+
+        let reloaded = await engine.reloadEndpoint(executable, for: .agy)
+        #expect(!reloaded.deferred)
+        #expect(reloaded.probe.health == .ready)
+        #expect(reloaded.probe.agentVersion == "1.6.2")
+        #expect(store.agentCatalogs[.agy]?.models.first?.id == "gemini-4-neon")
+
+        let chat = try #require(store.chats.first { $0.native?.sessionId == "sym-sess" })
+        #expect(chat.project == symlinkProject.lastPathComponent)
+        store.current = chat
+        chat.modeId = "default"
+
+        // Turn 1 & Turn 2 in standard mode reuse the exact same warm process.
+        chat.draft = "first"
+        engine.send(chat)
+        try await waitUntil { !chat.running }
+        #expect(engine.hasWarmLink(for: chat))
+
+        let spawnsAfterFirst = try String(contentsOf: root.appendingPathComponent("spawns"), encoding: .utf8)
+            .split(separator: "\n")
+        chat.draft = "second"
+        engine.send(chat)
+        try await waitUntil { !chat.running }
+        let spawnsAfterSecond = try String(contentsOf: root.appendingPathComponent("spawns"), encoding: .utf8)
+            .split(separator: "\n")
+        #expect(spawnsAfterSecond.count == spawnsAfterFirst.count)
+        #expect(spawnsAfterSecond.last?.hasSuffix(":standard") == true)
+
+        // Switching to full access mode respawns with --dangerously-skip-permissions and reloads sym-sess seamlessly.
+        chat.modeId = Agent.agyFullAccess
+        chat.draft = "third"
+        engine.send(chat)
+        try await waitUntil { !chat.running }
+        let spawnsAfterThird = try String(contentsOf: root.appendingPathComponent("spawns"), encoding: .utf8)
+            .split(separator: "\n")
+        #expect(spawnsAfterThird.count == spawnsAfterSecond.count + 1)
+        #expect(spawnsAfterThird.last?.hasSuffix(":full") == true)
+        #expect(chat.blocks.last == .prose("reply-full"))
+
+        engine.releaseIdleSessions()
+        try await waitUntil { !engine.hasWarmLink(for: chat) }
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SOLOLAB_LIVE_AGY"] == "1"))

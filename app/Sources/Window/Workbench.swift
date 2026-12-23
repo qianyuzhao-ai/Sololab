@@ -15,6 +15,7 @@ struct Workbench: View {
     @State private var autoCollapsedSidebar = false
     @State private var lab = false
     @State private var draftSave: Task<Void, Never>?
+    @State private var deselectedReleaseTasks: [UUID: Task<Void, Never>] = [:]
     private var current: Conversation { store.current }
 
     private var themeBinding: Binding<ColorScheme?> {
@@ -194,7 +195,8 @@ struct Workbench: View {
                                 projectInfo: current.project.flatMap { name in
                                     store.workspaceProjects.first { $0.name == name }
                                 },
-                                controller: sessionSummary
+                                controller: sessionSummary,
+                                engine: engine
                             )
                         }
                     }
@@ -225,7 +227,19 @@ struct Workbench: View {
             .opacity(0)
             .accessibilityHidden(true)
         )
-        .onChange(of: current.id) {
+        .onChange(of: current.id) { oldID, newID in
+            deselectedReleaseTasks[newID]?.cancel()
+            deselectedReleaseTasks.removeValue(forKey: newID)
+            if oldID != newID, let previous = store.chats.first(where: { $0.id == oldID }) {
+                deselectedReleaseTasks[oldID]?.cancel()
+                deselectedReleaseTasks[oldID] = Task { [weak previous] in
+                    do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                    guard let previous, !Task.isCancelled, store.current.id != previous.id,
+                          !previous.running, !previous.waiting else { return }
+                    engine.releaseSession(previous)
+                    deselectedReleaseTasks.removeValue(forKey: oldID)
+                }
+            }
             notifications.handleChatSelected(current)
             sessionSummary.handleChatSelected(
                 current,
@@ -247,6 +261,9 @@ struct Workbench: View {
             if settings.autoRefreshHistory && store.launchStatus == nil {
                 Task { await engine.synchronizeRecent() }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            engine.releaseIdleSessions()
         }
         .onChange(of: settings.autoRefreshHistory) { _, enabled in
             if enabled { Task { await engine.synchronizeRecent() } }

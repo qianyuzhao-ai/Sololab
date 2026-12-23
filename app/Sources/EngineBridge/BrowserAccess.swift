@@ -40,13 +40,18 @@ enum BrowserTurnReport: Equatable {
     private(set) var status: BrowserStatus = .available
     private(set) var pending: UUID?
     private weak var store: WorkbenchStore?
-    private let engines: [Agent: Engine]
+    private var engines: [Agent: Engine]
     private var closed = false
     @ObservationIgnored private var releasePoll: Task<Void, Never>?
 
     init(store: WorkbenchStore, engines: [Agent: Engine]) {
         self.store = store
         self.engines = engines
+        refresh()
+    }
+
+    func updateEngine(_ engine: Engine, for agent: Agent) {
+        engines[agent] = engine
         refresh()
     }
 

@@ -105,19 +105,20 @@ import Testing
         cd "$(dirname "$0")"
         while IFS= read -r line; do
             echo "$line" >> requests
+            id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
             case "$line" in
-            *initialize*) echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}}}}' ;;
+            *initialize*) echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}}}}' ;;
             *session/list*)
-                if test -f gone; then echo '{"jsonrpc":"2.0","id":2,"result":{"sessions":[]}}'
-                else echo '{"jsonrpc":"2.0","id":2,"result":{"sessions":[{"sessionId":"orig","cwd":"'"$PWD"'","title":"example"}]}}'; fi ;;
+                if test -f gone; then echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessions":[]}}'
+                else echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessions":[{"sessionId":"orig","cwd":"'"$PWD"'","title":"example"}]}}'; fi ;;
             *session/load*)
                 echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"orig","update":{"sessionUpdate":"user_message_chunk","content":{"text":"first"}}}}'
                 echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"orig","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"reply"}}}}'
                 if test -f extra; then
                     echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"orig","update":{"sessionUpdate":"user_message_chunk","content":{"text":"terminal"}}}}'
                 fi
-                echo '{"jsonrpc":"2.0","id":3,"result":{"sessionId":"orig"}}' ;;
-            *session/prompt*) echo '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}' ;;
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessionId":"orig"}}' ;;
+            *session/prompt*) echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"stopReason":"end_turn"}}' ;;
             *) exit 1 ;;
             esac
         done
@@ -142,6 +143,10 @@ import Testing
         engine.send(chat)
         for _ in 0..<300 where chat.running { try await Task.sleep(for: .milliseconds(10)) }
         #expect(chat.blocks == [.prompt("first", []), .prose("reply"), .prompt("terminal", []), .prompt("from app", [])])
+        #expect(engine.hasWarmLink(for: chat))
+        engine.releaseSession(chat)
+        for _ in 0..<100 where engine.hasWarmLink(for: chat) { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!engine.hasWarmLink(for: chat))
         try Data().write(to: root.appendingPathComponent("gone"))
         chat.draft = "keep this"
         engine.send(chat)

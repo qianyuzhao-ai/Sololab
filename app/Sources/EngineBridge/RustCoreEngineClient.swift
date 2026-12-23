@@ -4,7 +4,8 @@ import SololabCore
 /// Routes by conversation owner, never by the currently visible picker.
 @MainActor final class RustCoreEngineClient: CoreEngineClient {
     let browser: BrowserAccess
-    private let clients: [Agent: AgentConnection]
+    private var clients: [Agent: AgentConnection]
+    private var pendingEndpointReloads: [Agent: URL?] = [:]
     var configuredAgents: [Agent] { Agent.allCases.filter { clients[$0] != nil } }
     var onTurnWillStart: ((Conversation) -> Void)?
     var onReplyCompleted: ((Conversation, Bool) -> Void)?
@@ -34,19 +35,7 @@ import SololabCore
         browser = BrowserAccess(store: store, engines: connections.mapValues { $0.core })
         store.onChangingAgent = { [weak browser] chat in browser?.revoke(chat) }
         for connection in connections.values {
-            connection.refreshBrowser = { [weak browser] in browser?.refresh() }
-            connection.onTurnWillStart = { [weak self] chat in
-                self?.onTurnWillStart?(chat)
-            }
-            connection.onReplyCompleted = { [weak self] chat, succeeded in
-                self?.onReplyCompleted?(chat, succeeded)
-            }
-            connection.onActionRequired = { [weak self] chat, decision in
-                self?.onActionRequired?(chat, decision)
-            }
-            connection.onDecisionResolved = { [weak self] chat, token in
-                self?.onDecisionResolved?(chat, token)
-            }
+            wireCallbacks(for: connection)
         }
         store.onRemoveChat = { [weak self] id in
             self?.clients.values.forEach { $0.close(id) }
@@ -64,6 +53,110 @@ import SololabCore
             }
             try await self.unarchiveNativeSession(native, for: agent)
         }
+    }
+
+    private func wireCallbacks(for connection: AgentConnection) {
+        connection.refreshBrowser = { [weak browser] in browser?.refresh() }
+        connection.onTurnWillStart = { [weak self] chat in
+            self?.onTurnWillStart?(chat)
+        }
+        connection.onReplyCompleted = { [weak self] chat, succeeded in
+            self?.onReplyCompleted?(chat, succeeded)
+            self?.applyDeferredReloadIfIdle(for: chat.agent)
+        }
+        connection.onActionRequired = { [weak self] chat, decision in
+            self?.onActionRequired?(chat, decision)
+        }
+        connection.onDecisionResolved = { [weak self] chat, token in
+            self?.onDecisionResolved?(chat, token)
+        }
+    }
+
+    private func isAgentBusy(_ agent: Agent) -> Bool {
+        store?.chats.contains { $0.agent == agent && ($0.running || $0.waiting || $0.syncing) } == true
+    }
+
+    private func applyDeferredReloadIfIdle(for agent: Agent) {
+        guard let pendingURL = pendingEndpointReloads[agent], !isAgentBusy(agent) else { return }
+        pendingEndpointReloads.removeValue(forKey: agent)
+        Task { [weak self] in
+            _ = await self?.reloadEndpoint(pendingURL, for: agent)
+        }
+    }
+
+    func hasWarmLink(for chat: Conversation) -> Bool {
+        clients[chat.agent]?.hasWarmLink(id: chat.id) ?? false
+    }
+
+    func releaseSession(_ chat: Conversation) {
+        clients[chat.agent]?.releaseSession(id: chat.id)
+    }
+
+    func releaseIdleSessions() {
+        clients.values.forEach { $0.releaseIdleSessions() }
+    }
+
+    func probeEndpoint(for agent: Agent) async -> EndpointProbe {
+        guard let client = clients[agent] else {
+            return EndpointProbe(
+                health: .missingBinary,
+                executablePath: nil,
+                agentName: nil,
+                agentVersion: nil,
+                capabilities: [],
+                detail: "尚未接入 ACP"
+            )
+        }
+        return await client.probeEndpoint()
+    }
+
+    @discardableResult
+    func reloadEndpoint(_ executableURL: URL?, for agent: Agent) async -> (probe: EndpointProbe, deferred: Bool) {
+        guard let store, let provider = agent.provider else {
+            return (
+                EndpointProbe(
+                    health: .missingBinary,
+                    executablePath: nil,
+                    agentName: nil,
+                    agentVersion: nil,
+                    capabilities: [],
+                    detail: "尚未接入 ACP"
+                ),
+                false
+            )
+        }
+        if isAgentBusy(agent) {
+            pendingEndpointReloads[agent] = executableURL
+            let path = executableURL?.path
+            let previewProbe = await Task.detached(priority: .userInitiated) {
+                Engine(executable: path, provider: provider).probeEndpoint()
+            }.value
+            return (previewProbe, true)
+        }
+
+        pendingEndpointReloads.removeValue(forKey: agent)
+        for chat in store.chats where chat.agent == agent && browser.owns(chat) {
+            browser.revoke(chat)
+        }
+        clients[agent]?.shutdown()
+
+        let nextCore = Engine(executable: executableURL?.path, provider: provider)
+        let connection = AgentConnection(store: store, agent: agent, core: nextCore)
+        wireCallbacks(for: connection)
+        clients[agent] = connection
+        browser.updateEngine(nextCore, for: agent)
+
+        store.agentCatalogs.removeValue(forKey: agent)
+        store.catalogErrors.removeValue(forKey: agent)
+        store.historyErrors.removeValue(forKey: agent)
+
+        let probe = await connection.probeEndpoint()
+        if probe.health == .ready {
+            await connection.reloadCatalogAndHistory()
+        } else if let detail = probe.detail, !detail.isEmpty {
+            store.historyErrors[agent] = detail
+        }
+        return (probe, false)
     }
 
     func send(_ chat: Conversation) { clients[chat.agent]?.send(chat) }
@@ -215,6 +308,31 @@ import SololabCore
         decisions[id] = nil
         stoppedByUser.remove(id)
         core.close(id: id.uuidString)
+    }
+
+    func hasWarmLink(id: UUID) -> Bool {
+        core.hasWarmLink(id: id.uuidString)
+    }
+
+    func releaseSession(id: UUID) {
+        core.releaseSession(id: id.uuidString)
+    }
+
+    func releaseIdleSessions() {
+        core.releaseIdleSessions()
+    }
+
+    func probeEndpoint() async -> EndpointProbe {
+        await Task.detached(priority: .userInitiated) { [core] in
+            core.probeEndpoint()
+        }.value
+    }
+
+    func reloadCatalogAndHistory() async {
+        guard !closed else { return }
+        _ = await refreshSidebar()
+        guard !closed else { return }
+        await discoverModels()
     }
 
     func submitAnswers(_ text: String, in chat: Conversation) {

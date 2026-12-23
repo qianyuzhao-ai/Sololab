@@ -174,6 +174,38 @@ pub struct ContextUsage {
     pub size: u64,
 }
 
+#[derive(
+    Default, Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum EndpointHealth {
+    #[default]
+    MissingBinary,
+    HandshakeFailed,
+    NeedsLogin,
+    Ready,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+pub struct EndpointProbe {
+    pub health: EndpointHealth,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub executable_path: Option<String>,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub agent_name: Option<String>,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub agent_version: Option<String>,
+    #[serde(default)]
+    #[uniffi(default = [])]
+    pub capabilities: Vec<String>,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub detail: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
 pub enum Output {
     Prompt {
@@ -380,6 +412,7 @@ struct State {
     session_cost: Option<UsageCost>,
     dirty: bool,
     cancel_requested: bool,
+    warm_link: bool,
     bound: Option<NativeSession>,
 }
 
@@ -403,6 +436,7 @@ enum Command {
     ),
     Answer(u64, String),
     Cancel,
+    Release,
 }
 
 struct Session {
@@ -450,7 +484,12 @@ impl Program {
             Provider::Codex | Provider::Grok | Provider::Pi => path
                 .canonicalize()
                 .map_err(|e| format!("无法访问会话目录：{e}")),
-            Provider::Antigravity => Ok(path.to_owned()),
+            Provider::Antigravity => {
+                if !path.is_dir() {
+                    return Err(format!("无法访问会话目录：{}", path.display()));
+                }
+                Ok(path.to_owned())
+            }
         }
     }
 }
@@ -619,6 +658,45 @@ impl Engine {
             let mut closing = self.closing.lock().unwrap();
             closing.retain(|job| !job.is_finished());
             closing.push(s.worker);
+        }
+    }
+
+    pub fn has_warm_link(&self, id: String) -> bool {
+        self.sessions
+            .lock()
+            .unwrap()
+            .get(&id)
+            .is_some_and(|s| s.state.lock().unwrap().warm_link)
+    }
+
+    pub fn release_session(&self, id: String) {
+        if let Some(s) = self.sessions.lock().unwrap().get(&id)
+            && !s.state.lock().unwrap().view.running
+        {
+            let _ = s.commands.try_send(Command::Release);
+        }
+    }
+
+    pub fn release_idle_sessions(&self) {
+        let sessions = self.sessions.lock().unwrap();
+        for s in sessions.values() {
+            if !s.state.lock().unwrap().view.running {
+                let _ = s.commands.try_send(Command::Release);
+            }
+        }
+    }
+
+    pub fn probe_endpoint(&self) -> EndpointProbe {
+        match &self.program {
+            Err(error) => EndpointProbe {
+                health: EndpointHealth::MissingBinary,
+                executable_path: None,
+                agent_name: None,
+                agent_version: None,
+                capabilities: Vec::new(),
+                detail: Some(error.clone()),
+            },
+            Ok(exe) => self.runtime.block_on(session::probe_endpoint(exe)),
         }
     }
 

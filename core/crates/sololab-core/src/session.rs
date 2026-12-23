@@ -1,10 +1,10 @@
 use super::history::HistoryError;
 use super::{
     Command, ConfigOptionChoice, ContextUsage, Decision, DecisionCategory, DecisionChoice,
-    DecisionOutcomeState, FileDiff, HistoryEntry, MediaKind, MediaPayload, ModeOption, ModelOption,
-    NativeSession, Output, PlanEntry, PlanStatus, Program, Provider, QuestionPromptItem,
-    SessionCatalog, Shared, SlashCommandItem, ToolKind, ToolStatus, TurnConfig, TurnView, history,
-    prompt, update,
+    DecisionOutcomeState, EndpointHealth, EndpointProbe, FileDiff, HistoryEntry, MediaKind,
+    MediaPayload, ModeOption, ModelOption, NativeSession, Output, PlanEntry, PlanStatus, Program,
+    Provider, QuestionPromptItem, SessionCatalog, Shared, SlashCommandItem, ToolKind, ToolStatus,
+    TurnConfig, TurnView, history, prompt, update,
 };
 use serde_json::{Value, json};
 use sololab_acp::Connection;
@@ -21,6 +21,11 @@ use tokio::{
 type Result<T> = std::result::Result<T, String>;
 
 const AGY_FULL_ACCESS_MODE_ID: &str = "dangerously-skip-permissions";
+const WARM_LINK_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
+
+fn set_warm_link(state: &Shared, warm: bool) {
+    state.lock().unwrap().warm_link = warm;
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ArchiveProtocol {
@@ -44,6 +49,7 @@ struct Link {
     grok_shell: bool,
     pi_session_stats: bool,
     can_read_session: bool,
+    can_close_session: bool,
     archive_protocol: ArchiveProtocol,
     skip_permissions: bool,
     new_session: bool,
@@ -107,8 +113,32 @@ fn finish(state: &Shared, message: Option<String>, diagnostic: Option<String>) {
 pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
     let mut link: Option<Link> = None;
     let mut token = 0;
-    while let Some(command) = rx.recv().await {
+    loop {
+        let command = if link.is_some() {
+            match timeout(WARM_LINK_IDLE_TIMEOUT, rx.recv()).await {
+                Ok(Some(cmd)) => cmd,
+                Ok(None) => break,
+                Err(_) => {
+                    if let Some(existing) = link.take() {
+                        existing.close().await;
+                    }
+                    set_warm_link(&state, false);
+                    continue;
+                }
+            }
+        } else {
+            let Some(cmd) = rx.recv().await else {
+                break;
+            };
+            cmd
+        };
         let Command::Send(directory, browser, text, files, native, cached, config) = command else {
+            if matches!(command, Command::Release) {
+                if let Some(existing) = link.take() {
+                    existing.close().await;
+                }
+                set_warm_link(&state, false);
+            }
             continue;
         };
         let want_skip_permissions = program.provider == Provider::Antigravity
@@ -116,19 +146,35 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
                 == Some(AGY_FULL_ACCESS_MODE_ID);
         let setup = async {
             let blocks = prompt::prepare(text, files).await?;
-            if browser.is_some() && link.is_some() {
-                return Err("当前连接无法重新加载浏览器配置。".into());
-            }
-            if let Some(existing) = &link
-                && existing.skip_permissions != want_skip_permissions
-                && (existing.can_load || native.is_none())
-            {
-                link.take().unwrap().close().await;
+            if let Some(existing) = &link {
+                let browser_changed = existing.browser.is_some() != browser.is_some();
+                let permission_flag_changed = existing.skip_permissions != want_skip_permissions;
+                let session_changed = native
+                    .as_ref()
+                    .is_some_and(|n| !existing.session.is_empty() && existing.session != n.session_id);
+                if browser_changed || permission_flag_changed || session_changed {
+                    if existing.can_load || native.is_none() {
+                        link.take().unwrap().close().await;
+                        set_warm_link(&state, false);
+                    } else if browser_changed {
+                        return Err("当前连接无法重新加载浏览器配置。".into());
+                    } else {
+                        return Err("当前 ACP 入口不支持续接，无法在已有会话中切换完全访问权限进程模式。".into());
+                    }
+                }
             }
             if let Some(client) = &mut link {
                 client.validate_prompt(&blocks)?;
                 if let Some(cfg) = config.as_deref() {
                     client.apply_config(cfg, &state).await?;
+                }
+                let current_catalog = state.lock().unwrap().view.catalog.clone();
+                if let Some(cat) = &current_catalog {
+                    apply_catalog_to_state(&state, cat);
+                }
+                let bound = state.lock().unwrap().bound.clone();
+                if let Some(target) = bound {
+                    update(&state, |view| view.native = Some(target));
                 }
             } else {
                 let cwd = match native.as_ref().map(|n| &n.cwd).or(directory.as_ref()) {
@@ -210,9 +256,10 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
                     .and_then(|raw| redact_diagnostic(&raw));
                 if link
                     .as_ref()
-                    .is_some_and(|l| l.session.is_empty() || l.can_load)
+                    .is_some_and(|l| l.session.is_empty() || l.can_load || l.browser.is_some())
                 {
                     link.take().unwrap().close().await;
+                    set_warm_link(&state, false);
                 }
                 match message {
                     HistoryError::InUse => update(&state, |view| {
@@ -236,9 +283,14 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
         } else {
             None
         };
-        // Release the native session between turns so a terminal can append to it.
         let client_can_reload = client.can_load;
-        if client_can_reload {
+        let keep_warm = result.is_ok()
+            && client.provider == Provider::Antigravity
+            && client.browser.is_none();
+        if keep_warm {
+            set_warm_link(&state, true);
+        } else if client_can_reload || client.browser.is_some() {
+            set_warm_link(&state, false);
             link.take().unwrap().close().await;
         }
         match result {
@@ -248,19 +300,30 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
                     finish(&state, Some(message), stderr_diag);
                     continue;
                 }
+                set_warm_link(&state, false);
                 rx.close();
                 finish(&state, Some(message), stderr_diag);
                 break;
             }
         }
     }
+    set_warm_link(&state, false);
     if let Some(link) = link {
         link.close().await
     }
 }
 
 impl Link {
-    async fn close(self) {
+    async fn close(mut self) {
+        if self.browser.is_none()
+            && self.can_close_session
+            && !self.session.is_empty()
+            && self
+                .send("session/close", json!({"sessionId": self.session}))
+                .is_ok()
+        {
+            let _ = timeout(Duration::from_millis(250), self.response()).await;
+        }
         if let Some(grant) = self.browser {
             grant.released(self.io.close_verified().await);
         } else {
@@ -293,6 +356,7 @@ impl Link {
             grok_shell: false,
             pi_session_stats: false,
             can_read_session: false,
+            can_close_session: false,
             archive_protocol: ArchiveProtocol::None,
             new_session: false,
             previous_cost: None,
@@ -472,6 +536,8 @@ impl Link {
         self.can_query_quota = init["agentCapabilities"]["quota"].is_object();
         self.can_list = init["agentCapabilities"]["sessionCapabilities"]["list"].is_object();
         self.can_read_session = init["_meta"]["sessionRead"]["supported"] == true;
+        self.can_close_session =
+            init["agentCapabilities"]["sessionCapabilities"]["close"].is_object();
         self.archive_protocol = parse_archive_protocol(&init);
         Ok(())
     }
@@ -630,21 +696,46 @@ impl Link {
             if !self.can_load {
                 return Err("当前 ACP 入口 不支持续接，历史仍可查看。".into());
             }
-            if self.can_list
-                && !self
-                    .entries(Some(&cwd.to_string_lossy()))
-                    .await?
-                    .iter()
-                    .any(|e| {
-                        e.native.session_id == target.session_id
-                            && history::same_dir(&e.native.cwd, &target.cwd)
-                    })
-            {
-                return Err("在原目录未找到该 CLI 会话，已保留本地记录。".into());
+            let mut load_cwd = cwd.to_path_buf();
+            if self.can_list {
+                let mut candidates = vec![cwd.to_string_lossy().into_owned()];
+                if let Ok(canon) = cwd.canonicalize() {
+                    let canon_str = canon.to_string_lossy().into_owned();
+                    if !candidates.contains(&canon_str) {
+                        candidates.push(canon_str);
+                    }
+                }
+                if !candidates.contains(&target.cwd) {
+                    candidates.push(target.cwd.clone());
+                }
+                if let Ok(target_canon) = Path::new(&target.cwd).canonicalize() {
+                    let target_canon_str = target_canon.to_string_lossy().into_owned();
+                    if !candidates.contains(&target_canon_str) {
+                        candidates.push(target_canon_str);
+                    }
+                }
+                let mut matched_cwd: Option<String> = None;
+                for query_dir in &candidates {
+                    if let Some(entry) =
+                        self.entries(Some(query_dir)).await?.into_iter().find(|e| {
+                            e.native.session_id == target.session_id
+                                && history::same_dir(&e.native.cwd, &target.cwd)
+                        })
+                    {
+                        matched_cwd = Some(entry.native.cwd);
+                        break;
+                    }
+                }
+                let Some(found_cwd) = matched_cwd else {
+                    return Err("在原目录未找到该 CLI 会话，已保留本地记录。".into());
+                };
+                if self.provider == Provider::Antigravity {
+                    load_cwd = PathBuf::from(found_cwd);
+                }
             }
             self.send(
                 "session/load",
-                json!({"sessionId":target.session_id,"cwd":cwd,"mcpServers":servers}),
+                json!({"sessionId":target.session_id,"cwd":load_cwd,"mcpServers":servers}),
             )?;
             let session = self
                 .receive_result(Some((&target.session_id, &replay)))
@@ -2789,6 +2880,182 @@ impl Catalog {
     }
 }
 
+fn is_login_required_error(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    message.contains("请先通过对应 CLI 完成登录")
+        || message.contains("未登录")
+        || lower.contains("not logged in")
+        || lower.contains("unauthenticated")
+        || lower.contains("unauthorized")
+        || lower.contains("authentication required")
+        || lower.contains("sign in")
+        || lower.contains("login required")
+}
+
+fn login_guidance(provider: Provider) -> String {
+    match provider {
+        Provider::Antigravity => "尚未完成登录，请在终端运行 agy 登录账号后点击「重新检测」。".into(),
+        Provider::Codex => "尚未完成登录，请在终端完成 Codex 认证后点击「重新检测」。".into(),
+        Provider::Grok => "尚未完成登录，请在终端运行 grok 登录账号后点击「重新检测」。".into(),
+        Provider::Pi => "尚未配置可用模型或登录，请在终端运行 pi 完成配置后点击「重新检测」。".into(),
+    }
+}
+
+fn summarize_capabilities(provider: Provider, init: &Value) -> Vec<String> {
+    let mut caps = Vec::new();
+    let agent_caps = &init["agentCapabilities"];
+    let prompts = &agent_caps["promptCapabilities"];
+    let session_caps = &agent_caps["sessionCapabilities"];
+    if agent_caps["loadSession"] == true {
+        caps.push("会话续接".into());
+    }
+    if session_caps["list"].is_object() {
+        caps.push("历史同步".into());
+    }
+    if prompts["image"] == true {
+        caps.push("图片".into());
+    }
+    if prompts["audio"] == true {
+        caps.push("音频".into());
+    }
+    if prompts["embeddedContext"] == true {
+        caps.push("内嵌上下文".into());
+    }
+    if session_caps["fork"].is_object() {
+        caps.push("会话分叉".into());
+    }
+    if agent_caps["quota"].is_object() || provider == Provider::Antigravity {
+        caps.push("配额查询".into());
+    }
+    if agent_caps["loadSession"] == true && super::browser::compatible(provider, &init["agentInfo"])
+    {
+        caps.push("Chrome 协同".into());
+    }
+    caps
+}
+
+pub async fn probe_endpoint(program: &Program) -> EndpointProbe {
+    let exe_path = program.path.to_string_lossy().into_owned();
+    let probe_dir = match program.cwd(&std::env::temp_dir()) {
+        Ok(dir) => dir,
+        Err(err) => {
+            return EndpointProbe {
+                health: EndpointHealth::HandshakeFailed,
+                executable_path: Some(exe_path),
+                agent_name: None,
+                agent_version: None,
+                capabilities: Vec::new(),
+                detail: Some(err),
+            };
+        }
+    };
+    let mut link = match Link::spawn(program, &probe_dir) {
+        Ok(client) => client,
+        Err(err) => {
+            return EndpointProbe {
+                health: EndpointHealth::HandshakeFailed,
+                executable_path: Some(exe_path),
+                agent_name: None,
+                agent_version: None,
+                capabilities: Vec::new(),
+                detail: Some(err),
+            };
+        }
+    };
+
+    let check = async {
+        link.send(
+            "initialize",
+            json!({"protocolVersion": 1, "clientCapabilities": {"plan": {}}}),
+        )
+        .map_err(|e| (e, None))?;
+        let init = link.response().await.map_err(|e| (e, None))?;
+        if init["protocolVersion"] != 1 {
+            return Err(("需要支持 ACP v1 的入口。".to_owned(), None));
+        }
+        let agent_name = init["agentInfo"]["name"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        let agent_version = init["agentInfo"]["version"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        let capabilities = summarize_capabilities(program.provider, &init);
+        link.can_close_session =
+            init["agentCapabilities"]["sessionCapabilities"]["close"].is_object();
+
+        match link.new_probe(&probe_dir).await {
+            Ok(_) => Ok((
+                EndpointHealth::Ready,
+                agent_name,
+                agent_version,
+                capabilities,
+                None,
+            )),
+            Err(err) if is_login_required_error(&err) => Ok((
+                EndpointHealth::NeedsLogin,
+                agent_name,
+                agent_version,
+                capabilities,
+                Some(login_guidance(program.provider)),
+            )),
+            Err(err) => Err((err, Some((agent_name, agent_version, capabilities)))),
+        }
+    };
+
+    let outcome = timeout(Duration::from_secs(6), check).await;
+    let stderr_diag = link
+        .io
+        .stderr_tail()
+        .and_then(|raw| redact_diagnostic(&raw));
+    link.close().await;
+
+    match outcome {
+        Ok(Ok((health, agent_name, agent_version, capabilities, detail))) => EndpointProbe {
+            health,
+            executable_path: Some(exe_path),
+            agent_name,
+            agent_version,
+            capabilities,
+            detail,
+        },
+        Ok(Err((err, meta))) => {
+            let (agent_name, agent_version, capabilities) = meta.unwrap_or((None, None, Vec::new()));
+            if is_login_required_error(&err) {
+                return EndpointProbe {
+                    health: EndpointHealth::NeedsLogin,
+                    executable_path: Some(exe_path),
+                    agent_name,
+                    agent_version,
+                    capabilities,
+                    detail: Some(login_guidance(program.provider)),
+                };
+            }
+            let detail = match stderr_diag {
+                Some(diag) if !err.contains(&diag) => format!("{err}（{diag}）"),
+                _ => err,
+            };
+            EndpointProbe {
+                health: EndpointHealth::HandshakeFailed,
+                executable_path: Some(exe_path),
+                agent_name,
+                agent_version,
+                capabilities,
+                detail: Some(detail),
+            }
+        }
+        Err(_) => EndpointProbe {
+            health: EndpointHealth::HandshakeFailed,
+            executable_path: Some(exe_path),
+            agent_name: None,
+            agent_version: None,
+            capabilities: Vec::new(),
+            detail: Some("ACP 握手探测超时。".into()),
+        },
+    }
+}
+
 fn parse_archive_protocol(init: &Value) -> ArchiveProtocol {
     if init["agentCapabilities"]["sessionCapabilities"]["archive"].is_object() {
         return ArchiveProtocol::Standard;
@@ -3489,5 +3756,182 @@ mod tests {
             })),
             ArchiveProtocol::None
         );
+    }
+
+    #[test]
+    fn probe_endpoint_distinguishes_ready_login_and_handshake_errors() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&root).unwrap();
+        let agy = root.join("agy");
+        let script = r#"#!/bin/sh
+cd "$(dirname "$0")"
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+    case "$line" in
+    *initialize*)
+        if [ -f fail_init ]; then exit 1; fi
+        echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocolVersion":1,"agentInfo":{"name":"Antigravity ACP Server","version":"1.6.2"},"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":true,"audio":true,"embeddedContext":true},"sessionCapabilities":{"list":{},"close":{},"fork":{}}}}}' ;;
+    *session/new*)
+        if [ -f need_login ]; then
+            echo '{"jsonrpc":"2.0","id":'"$id"',"error":{"code":-32000,"message":"Authentication required"}}'
+        else
+            echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessionId":"probe-1"}}'
+        fi ;;
+    *session/close*)
+        touch closed
+        echo '{"jsonrpc":"2.0","id":'"$id"',"result":{}}' ;;
+    esac
+done
+"#;
+        std::fs::write(&agy, script).unwrap();
+        std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let missing = crate::Engine::new(
+            Some(root.join("missing").to_string_lossy().into_owned()),
+            Provider::Antigravity,
+        );
+        assert_eq!(missing.probe_endpoint().health, EndpointHealth::HandshakeFailed);
+
+        let engine = crate::Engine::new(
+            Some(agy.to_string_lossy().into_owned()),
+            Provider::Antigravity,
+        );
+        let ready = engine.probe_endpoint();
+        assert_eq!(ready.health, EndpointHealth::Ready);
+        assert_eq!(ready.agent_version.as_deref(), Some("1.6.2"));
+        assert!(ready.capabilities.contains(&"会话续接".to_owned()));
+        assert!(ready.capabilities.contains(&"Chrome 协同".to_owned()));
+        assert!(root.join("closed").exists());
+
+        std::fs::write(root.join("need_login"), "").unwrap();
+        let unauth = engine.probe_endpoint();
+        assert_eq!(unauth.health, EndpointHealth::NeedsLogin);
+        assert!(unauth.detail.as_deref().unwrap_or("").contains("agy"));
+
+        std::fs::write(root.join("fail_init"), "").unwrap();
+        let broken = engine.probe_endpoint();
+        assert_eq!(broken.health, EndpointHealth::HandshakeFailed);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn antigravity_symlink_cwd_resolves_listed_session_and_keeps_warm_link() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let real_dir = root.join("real_proj");
+        let sym_dir = root.join("sym_proj");
+        std::fs::create_dir_all(&real_dir).unwrap();
+        symlink(&real_dir, &sym_dir).unwrap();
+        let canon_real = real_dir.canonicalize().unwrap();
+        let agy = root.join("agy");
+        let script = format!(
+            r#"#!/bin/sh
+cd "$(dirname "$0")"
+echo "$$" >> pids
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+    case "$line" in
+    *initialize*)
+        echo '{{"jsonrpc":"2.0","id":'"$id"',"result":{{"protocolVersion":1,"agentCapabilities":{{"loadSession":true,"sessionCapabilities":{{"list":{{}},"close":{{}}}}}}}}}}' ;;
+    *session/list*)
+        case "$line" in
+        *"{canon}"*)
+            echo '{{"jsonrpc":"2.0","id":'"$id"',"result":{{"sessions":[{{"sessionId":"sym-1","cwd":"{canon}","title":"symlinked"}}]}}}}' ;;
+        *)
+            echo '{{"jsonrpc":"2.0","id":'"$id"',"result":{{"sessions":[]}}}}' ;;
+        esac ;;
+    *session/load*)
+        echo '{{"jsonrpc":"2.0","id":'"$id"',"result":{{"sessionId":"sym-1","configOptions":[{{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{{"value":"gemini-4-neon","name":"Gemini Neon"}}]}},{{"id":"thought_level","category":"thought_level","currentValue":"high","options":[{{"value":"high","name":"High"}}]}},{{"id":"mode","category":"mode","currentValue":"default","options":[{{"value":"default","name":"Default"}}]}}]}}}}' ;;
+    *session/prompt*)
+        echo '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"sym-1","update":{{"sessionUpdate":"agent_message_chunk","content":{{"text":"pong"}}}}}}}}'
+        echo '{{"jsonrpc":"2.0","id":'"$id"',"result":{{"stopReason":"end_turn"}}}}' ;;
+    *session/close*)
+        touch session_closed
+        echo '{{"jsonrpc":"2.0","id":'"$id"',"result":{{}}}}' ;;
+    esac
+done
+"#,
+            canon = canon_real.display()
+        );
+        std::fs::write(&agy, script).unwrap();
+        std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let engine = crate::Engine::new(
+            Some(agy.to_string_lossy().into_owned()),
+            Provider::Antigravity,
+        );
+        let target = NativeSession {
+            session_id: "sym-1".into(),
+            cwd: sym_dir.to_string_lossy().into_owned(),
+        };
+        assert_eq!(
+            engine.submit(
+                "chat-sym".into(),
+                Some(sym_dir.to_string_lossy().into_owned()),
+                "turn 1".into(),
+                vec![],
+                Some(target.clone()),
+                vec![],
+                None,
+            ),
+            None
+        );
+        let mut first_view = None;
+        for _ in 0..300 {
+            if let Some(v) = engine.take_update("chat-sym".into())
+                && !v.running
+            {
+                first_view = Some(v);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let v1 = first_view.expect("turn 1 finished");
+        assert!(v1.submitted);
+        assert!(engine.has_warm_link("chat-sym".into()));
+
+        // Second turn reuses the warm process without spawning a new PID or losing thought_level.
+        assert_eq!(
+            engine.submit(
+                "chat-sym".into(),
+                Some(sym_dir.to_string_lossy().into_owned()),
+                "turn 2".into(),
+                vec![],
+                Some(target),
+                vec![],
+                None,
+            ),
+            None
+        );
+        let mut second_view = None;
+        for _ in 0..300 {
+            if let Some(v) = engine.take_update("chat-sym".into())
+                && !v.running
+            {
+                second_view = Some(v);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let v2 = second_view.expect("turn 2 finished");
+        assert_eq!(v2.thought_level.as_deref(), Some("high"));
+        let pids = std::fs::read_to_string(root.join("pids")).unwrap();
+        assert_eq!(pids.lines().count(), 1, "expected warm link PID reuse");
+
+        // Manual release closes the warm link and invokes session/close cleanly.
+        engine.release_session("chat-sym".into());
+        for _ in 0..200 {
+            if !engine.has_warm_link("chat-sym".into()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!engine.has_warm_link("chat-sym".into()));
+        assert!(root.join("session_closed").exists());
+
+        engine.shutdown();
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

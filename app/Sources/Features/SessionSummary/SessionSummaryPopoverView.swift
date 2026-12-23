@@ -7,9 +7,11 @@ struct SessionSummaryPopoverView: View {
     let store: WorkbenchStore
     let projectInfo: WorkspaceProject?
     let controller: SessionSummaryController
+    var engine: RustCoreEngineClient? = nil
 
     @State private var copiedPath = false
     @State private var copiedSessionID = false
+    @State private var hasWarmLink = false
 
     private var resolvedWorkspacePath: String? {
         if let path = projectInfo?.path, !path.isEmpty {
@@ -49,6 +51,16 @@ struct SessionSummaryPopoverView: View {
         .padding(DS.Space.lg)
         .frame(width: DS.Size.summaryPopoverWidth)
         .frame(maxHeight: DS.Size.summaryPopoverMaxHeight)
+        .onAppear {
+            refreshWarmLinkState()
+        }
+        .onChange(of: chat.running) { _, _ in
+            refreshWarmLinkState()
+        }
+    }
+
+    private func refreshWarmLinkState() {
+        hasWarmLink = !chat.running && !chat.waiting && (engine?.hasWarmLink(for: chat) == true)
     }
 
     // MARK: - Header
@@ -189,9 +201,26 @@ struct SessionSummaryPopoverView: View {
 
                     Spacer(minLength: DS.Space.xs)
 
-                    Text(status.label)
-                        .font(DS.Typography.captionMedium)
-                        .foregroundStyle(status.isWarning ? DS.Color.statusWarning : DS.Color.contentSecondary)
+                    if hasWarmLink, let engine {
+                        Text("热连接驻留")
+                            .font(DS.Typography.captionMedium)
+                            .foregroundStyle(DS.Color.statusSuccess)
+
+                        ActionButton("释放连接", variant: .secondary, size: .compact) {
+                            engine.releaseSession(chat)
+                            hasWarmLink = false
+                            Task {
+                                try? await Task.sleep(for: .milliseconds(120))
+                                refreshWarmLinkState()
+                            }
+                        }
+                        .fixedSize()
+                        .help("关闭后台驻留的 ACP 进程，方便在终端直接续接")
+                    } else {
+                        Text(status.label)
+                            .font(DS.Typography.captionMedium)
+                            .foregroundStyle(status.isWarning ? DS.Color.statusWarning : DS.Color.contentSecondary)
+                    }
                 }
 
                 HStack(spacing: DS.Space.xs) {

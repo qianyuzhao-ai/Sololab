@@ -302,10 +302,9 @@ struct AgentPickerTests {
             .map(String.init)
         #expect(invocations == [
             "ARGS:acp", // Catalog probe
-            "ARGS:acp --dangerously-skip-permissions",
+            "ARGS:acp --dangerously-skip-permissions", // Reused across Turn 1 & Turn 2 via warm link
             "ARGS:acp", // History sync
-            "ARGS:acp --dangerously-skip-permissions",
-            "ARGS:acp" // Auto
+            "ARGS:acp" // Auto (respawned when leaving skip-permissions)
         ])
 
         let frames = try String(contentsOf: root.appendingPathComponent("frames"), encoding: .utf8)
