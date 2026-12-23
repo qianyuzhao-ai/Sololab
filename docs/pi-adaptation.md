@@ -1,8 +1,33 @@
 # Pi 详细适配方案
 
-**状态：待实施与验收。** Sololab 已接入 `pi-acp`。本轮先解决用量来源和原会话续接，再验证扩展交互，最后接入 V2 多会话。本文不代表真机验收结果。
+**状态：基础能力已实现，扩展兼容性待真机验收。** Sololab 已接入 `pi-acp`。本轮先解决用量来源和原会话续接，再验证扩展交互，最后接入 V2 多会话。本文不代表真机验收结果。
 
 目标场景：用户从项目中选中一条 Pi 历史，切换模型与思考强度，发送带图片的问题，回答扩展询问。重启 Sololab 后，用户仍能在原会话继续工作。任一步失败，都能找回已保存的内容和未发送的草稿。
+
+## Pi 扩展生态：哪些能直接用？
+
+**让 Pi 加载并执行用户信任的扩展，Sololab 只消费 ACP 事件。** 不需要在 Swift 中运行 TypeScript。能调用某个扩展命令，不代表能列出它所属的包、版本和启用状态。没有注册命令的钩子也可能正在运行。
+
+核对依据：[Pi 扩展](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md)、[Pi Packages](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/packages.md)、[适配器说明](https://github.com/svkozak/pi-acp#extensions)。下表按本机 Pi 1.10.0 文档及 `pi-acp` 0.0.36 发布包的 README、`dist/index.js` 核对，不把上游主分支当作已发布功能。
+
+| 生态能力 | 现有代码与证据 | 还缺什么 |
+| --- | --- | --- |
+| 扩展命令、提示词模板、Skills | Rust `session.rs` 的 `parse_slash_commands` 解析名称和描述；[SkillCatalog](../app/Sources/Store/SkillCatalog.swift) 将 `skill:` 归入技能；[Composer](../app/Sources/Features/Composer/Composer.swift) 插入 `/名称 `，可继续填参数 | 适配器 `toAvailableCommands` 未保留可靠的包来源，普通命令与模板不能准确区分。Sololab 未保留 `input.hint`。本地技能候选不代表 Pi 已加载 |
+| 工具、钩子、上下文处理 | Pi 执行钩子；注册工具走现有 ACP 工具流。[会话流测试](../app/Tests/SololabTests/ConversationStreamTests.swift) 覆盖通用展示 | 不能观察所有内部钩子。第三方工具的特殊返回、拦截效果需分别验证，不运行其终端渲染器 |
+| 消息与扩展询问 | `session.rs` 识别询问；[权限卡](../app/Sources/Features/FocusSession/PermissionCardView.swift) 区分问答和授权；[系统通知](../app/Sources/Store/NotificationCoordinator.swift) 已区分提醒 | `notify`、扩展错误可能只是聊天文本，不等于系统通知。真实扩展的确认、拒绝、单选与取消仍需端到端验证 |
+| 模型、思考与用量 | [模型测试](../app/Tests/SololabTests/ModelCatalogTests.swift) 覆盖按模型探测；[GrokPiTests](../app/Tests/SololabTests/GrokPiTests.swift) 覆盖过滤重复模式、统计隔离、身份恢复与本地归档 | 扩展注册的模型只认 ACP 实际返回值。现有代码不能据此识别具体提供方扩展 |
+| 历史和运行控制 | `session.rs` 已有 list、load、set_config_option、cancel；[失败保护测试](../app/Tests/SololabTests/SessionFallbackTests.swift) 覆盖草稿和消息保留 | `pi-acp` 明示：扩展新建、分叉或切换会话后，当前线程可能跟随新会话，重载却回到原会话。通用加载逻辑不能保证解决此问题 |
+| 自由输入和终端界面 | 0.0.36 会取消 `input/editor`；`custom` 无交互结果；状态栏、挂件、页眉页脚等不转发 | 不宣称支持 TUI、Pi 主题或快捷键。优先使用扩展自己提供的带参数命令 |
+| 包管理与项目信任 | Pi Packages 可分发扩展、技能、模板和主题，扩展具有 Pi 进程权限 | 未发现可用的 ACP 包管理接口。安装、更新、启停和信任由用户在 Pi 侧管理，不代为执行包命令或修改配置 |
+
+### 首批兼容验证
+
+1. **先测命令是否准确。** 在两个项目启用不同的无副作用命令、模板和技能，检查菜单、参数和展开结果。当前 `SkillCatalog` 合并会话与全局目录，[RustCoreEngineClient](../app/Sources/EngineBridge/RustCoreEngineClient.swift) 只应用非空命令数组。补测显式空列表能否清除旧项，把「未上报」与「已清空」分开。
+2. **再测一次完整交互。** 参考 Pi 自带 `hello.ts`、`permission-gate.ts`、`protected-paths.ts`，分别验证自定义工具、确认拒绝和路径保护。用隔离项目与无敏感内容的临时文件；不把安装示例等同于启用保护。再用一个必须调用 `custom` 的命令验证不支持时不会永久等待。
+3. **单独测会话切换。** 在临时会话 A 触发扩展分叉到 B，记录 ACP 暴露的 ID、后续消息归属和重载结果。若协议无法识别切换，不将此类扩展列为兼容；不能靠解析聊天文字猜测 ID。
+4. **最后再决定是否做扩展目录。** 首版只列当前会话可用命令和技能。只有适配器能通过 ACP 返回可信的包标识、作用域和状态后，再设计已安装扩展列表。
+
+本次已运行 4 个 Swift 测试套件中的 7 个相关测试，全部通过。范围为 `GrokPiTests`、`SessionFallbackTests`、`codexAndPiProbeDistinctPerModelEffortsViaACP` 和 `multimodalQuestionSummaryJSONTreeAndLiveVsHistoryReplay`。这些是受控测试，不是第三方扩展认证。
 
 ## 1. 现状与边界
 
