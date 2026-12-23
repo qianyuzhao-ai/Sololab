@@ -660,7 +660,6 @@ impl Link {
             }
             catalog.current_mode_id = Some(AGY_FULL_ACCESS_MODE_ID.to_owned());
         }
-        apply_catalog_to_state(state, &catalog);
         if let Some(cfg) = config
             && let Some(mut updated) = self.apply_config_against(cfg, &catalog).await?
         {
@@ -668,8 +667,9 @@ impl Link {
                 updated.current_mode_id = Some(AGY_FULL_ACCESS_MODE_ID.to_owned());
             }
             catalog = updated;
-            apply_catalog_to_state(state, &catalog);
         }
+        // Publish only the configured session, never the process default during setup.
+        apply_catalog_to_state(state, &catalog);
         let mut replay = replay.lock().unwrap();
         self.new_session = native.is_none();
         self.previous_cost = replay.session_cost.take();
@@ -762,10 +762,9 @@ impl Link {
                 }
             }
         }
-        if let Some(mode_id) = cfg.mode_id.as_deref().filter(|s| !s.is_empty()) {
-            if self.skip_permissions && mode_id == AGY_FULL_ACCESS_MODE_ID {
-                return Ok(latest);
-            }
+        if let Some(mode_id) = cfg.mode_id.as_deref().filter(|s| !s.is_empty())
+            && !(self.skip_permissions && mode_id == AGY_FULL_ACCESS_MODE_ID)
+        {
             let active_mode = latest
                 .as_ref()
                 .unwrap_or(current)
@@ -803,6 +802,12 @@ impl Link {
                     latest = Some(updated);
                 }
             }
+        }
+        if self.provider == Provider::Antigravity
+            && let Some(requested) = cfg.model_id.as_deref().filter(|id| !id.is_empty())
+            && latest.as_ref().unwrap_or(current).current_model_id.as_deref() != Some(requested)
+        {
+            return Err(format!("ACP 未确认所选模型 {requested}，消息尚未发送。请重新选择模型。"));
         }
         Ok(latest)
     }
@@ -2982,7 +2987,8 @@ fn apply_catalog_to_state(state: &Shared, catalog: &SessionCatalog) {
         if !catalog.available_commands.is_empty() && v.available_commands.is_empty() {
             v.available_commands.clone_from(&catalog.available_commands);
         }
-        if !catalog.models.is_empty()
+        if catalog.current_model_id.is_some()
+            || !catalog.models.is_empty()
             || !catalog.thought_levels.is_empty()
             || !catalog.modes.is_empty()
             || !catalog.available_commands.is_empty()

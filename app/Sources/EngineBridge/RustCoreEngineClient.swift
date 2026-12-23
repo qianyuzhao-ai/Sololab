@@ -321,8 +321,17 @@ import SololabCore
             directory = (folder.path as NSString).expandingTildeInPath
         }
         let id = chat.id
-        let submittedModel = chat.modelId ?? chat.model
         let activeCatalog = store?.agentCatalogs[agent]
+        if agent == .agy, chat.modelId == nil, chat.model != agent.defaultModel {
+            // Older records stored only the display name.
+            let matches = activeCatalog?.models.filter { $0.name == chat.model } ?? []
+            guard matches.count == 1 else {
+                chat.blocks.append(.note("无法确认原会话的模型，请重新选择模型后发送。"))
+                return false
+            }
+            chat.modelId = matches[0].id
+        }
+        let submittedModel = chat.modelId ?? chat.model
         let level = chat.thoughtLevel.flatMap { value -> String? in
             guard let activeCatalog else { return value }
             let effort = activeCatalog.effort(for: chat.modelId, agent: agent)
@@ -395,14 +404,17 @@ import SololabCore
                         }
                         store?.updateCatalog(catalog, for: agent, isAuthoritative: false)
                     }
-                    if let model = view.model { chat.model = model }
-                    if let modelId = view.modelId { chat.modelId = modelId }
-                    if view.thoughtLevel != nil || view.catalog != nil {
-                        let levels = (view.catalog?.thoughtLevels.isEmpty == false)
-                            ? (view.catalog?.thoughtLevels ?? [])
-                            : (store?.agentCatalogs[agent]?.effort(for: chat.modelId, agent: agent).levels ?? [])
-                        chat.thoughtLevel = view.thoughtLevel
-                        chat.thoughtLevelName = levels.first { $0.value == view.thoughtLevel }?.name ?? view.thoughtLevel
+                    // A late ACP configuration update must not select a different model for the next turn.
+                    if agent != .agy || chat.modelId == nil || chat.modelId == view.modelId {
+                        if let model = view.model { chat.model = model }
+                        if let modelId = view.modelId { chat.modelId = modelId }
+                        if view.thoughtLevel != nil || view.catalog != nil {
+                            let levels = (view.catalog?.thoughtLevels.isEmpty == false)
+                                ? (view.catalog?.thoughtLevels ?? [])
+                                : (store?.agentCatalogs[agent]?.effort(for: chat.modelId, agent: agent).levels ?? [])
+                            chat.thoughtLevel = view.thoughtLevel
+                            chat.thoughtLevelName = levels.first { $0.value == view.thoughtLevel }?.name ?? view.thoughtLevel
+                        }
                     }
                     if let modeId = view.modeId {
                         let modes = view.catalog?.modes ?? store?.agentCatalogs[agent]?.modes ?? []
@@ -667,10 +679,12 @@ import SololabCore
             if let catalog = result.catalog, store?.launchStatus == nil, store?.agentCatalogs[agent] == nil {
                 store?.updateCatalog(catalog, for: agent, isAuthoritative: false)
             }
-            let modelChanged = result.model != nil && chat.model != result.model
+            // Antigravity history runs in a separate process whose default can differ from this chat.
+            let adoptModel = agent != .agy || (chat.modelId == nil && chat.model == agent.defaultModel)
+            let modelChanged = adoptModel && result.model != nil && chat.model != result.model
             if let model = result.model, modelChanged { chat.model = model }
-            if let modelId = result.modelId { chat.modelId = modelId }
-            if result.thoughtLevel != nil || result.catalog != nil {
+            if adoptModel, let modelId = result.modelId { chat.modelId = modelId }
+            if adoptModel, result.thoughtLevel != nil || result.catalog != nil {
                 let levels = (result.catalog?.thoughtLevels.isEmpty == false)
                     ? (result.catalog?.thoughtLevels ?? [])
                     : (store?.agentCatalogs[agent]?.effort(for: chat.modelId, agent: agent).levels ?? [])

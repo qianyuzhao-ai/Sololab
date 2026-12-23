@@ -544,8 +544,15 @@ impl Engine {
             return Some("当前会话已断开，请新建聊天。".into());
         }
         state.cancel_requested = false;
+        // A reused Antigravity link needs its last confirmed config IDs on the next turn.
+        let catalog = if exe.provider == Provider::Antigravity {
+            state.view.catalog.take()
+        } else {
+            None
+        };
         state.view = TurnView {
             running: true,
+            catalog,
             ..Default::default()
         };
         state.dirty = true;

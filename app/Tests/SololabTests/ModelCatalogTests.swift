@@ -4,6 +4,84 @@ import Testing
 @testable import Sololab
 
 @MainActor struct ModelCatalogTests {
+    @Test(arguments: [true, false])
+    func agyRestoredSelectionSurvivesNeonHistoryDefault(acceptsCarbon: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = root.appendingPathComponent("agy")
+        let script = #"""
+        #!/bin/sh
+        [ "$#" -eq 1 ] && [ "$1" = "acp" ] || exit 64
+        cd "$(dirname "$0")"
+        model=neon
+        while IFS= read -r line; do
+            id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+            case "$line" in
+            *initialize*) result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}' ;;
+            *session/load*|*session/set_config_option*)
+                case "$line" in
+                *session/load*)
+                    if [ -f sent ]; then
+                        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"saved","update":{"sessionUpdate":"user_message_chunk","content":{"text":"continue"}}}}'
+                    fi ;;
+                *'"value":"carbon"'*) if \#(acceptsCarbon); then model=carbon; fi ;;
+                esac
+                result='{"configOptions":[{"id":"model","category":"model","currentValue":"'"$model"'","options":[{"value":"neon","name":"Gemini Neon"},{"value":"carbon","name":"Gemini Carbon"}]}]}' ;;
+            *session/prompt*)
+                echo "$model" >> sent
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"saved","update":{"sessionUpdate":"config_option_update","configOption":{"id":"model","category":"model","currentValue":"neon"}}}}'
+                result='{"stopReason":"end_turn"}' ;;
+            *) exit 1 ;;
+            esac
+            echo '{"jsonrpc":"2.0","id":'"$id"',"result":'"$result"'}'
+        done
+        """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let db = try WorkspaceDb(path: root.appendingPathComponent("workspace.db").path,
+                                 legacyProjects: nil, legacySidebar: nil)
+        let original = Conversation("Carbon", .agy, project: nil, model: "Gemini Carbon",
+                                    modelId: "carbon", thoughtLevel: "medium")
+        original.native = NativeSession(sessionId: "saved", cwd: root.path)
+        original.draft = "continue"
+        WorkbenchStore(chats: [original], database: db).persist(original)
+        let store = WorkbenchStore(chats: [], database: db)
+        let chat = store.current
+        let engine = RustCoreEngineClient(store: store, executable: executable)
+        defer { engine.shutdown() }
+        await engine.sync(chat)
+        #expect(chat.syncError == nil)
+        #expect(chat.model == "Gemini Carbon")
+        #expect(chat.modelId == "carbon")
+        #expect(chat.thoughtLevel == "medium")
+        engine.send(chat)
+        let deadline = Date().addingTimeInterval(5)
+        while chat.running && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(!chat.running)
+        #expect(chat.modelId == "carbon")
+        let sent = root.appendingPathComponent("sent")
+        if acceptsCarbon {
+            chat.draft = "second turn"
+            engine.send(chat)
+            let secondDeadline = Date().addingTimeInterval(5)
+            while chat.running && Date() < secondDeadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(!chat.running)
+            #expect(try String(contentsOf: sent, encoding: .utf8) == "carbon\ncarbon\n")
+        } else {
+            #expect(!FileManager.default.fileExists(atPath: sent.path))
+            #expect(chat.draft == "continue")
+            #expect(chat.blocks.contains { block in
+                if case let .note(text) = block { return text.contains("ACP 未确认") }
+                return false
+            })
+        }
+    }
+
     @Test func startupLoadsCatalogAndSendAppliesSelectedModelAndThoughtLevelViaACP() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

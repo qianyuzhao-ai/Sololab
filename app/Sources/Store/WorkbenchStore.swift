@@ -222,6 +222,8 @@ import SololabCore
             title: chat.title,
             project: chat.project,
             model: chat.model,
+            modelId: chat.modelId,
+            thoughtLevel: chat.thoughtLevel,
             native: chat.native,
             draft: chat.draft.isEmpty ? pending?.text ?? "" : chat.draft,
             files: chat.files.isEmpty ? pending?.files ?? [] : chat.files,
@@ -251,7 +253,7 @@ import SololabCore
         let metadataOnly = record.native != nil && record.blocks.isEmpty && record.draft.isEmpty && record.files.isEmpty
         let agent = Agent(provider: record.provider)
         let chat = Conversation(record.title, agent, record.blocks.map(Block.init),
-            project: record.project, model: record.model,
+            project: record.project, model: record.model, modelId: record.modelId, thoughtLevel: record.thoughtLevel,
             origin: record.interrupted ? .interrupted : (metadataOnly ? .cliHistory : .active), id: id)
         chat.native = record.native
         chat.lastReplyAt = record.lastReplyAt

@@ -35,6 +35,12 @@ pub struct ChatRecord {
     pub title: String,
     pub project: Option<String>,
     pub model: String,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub model_id: Option<String>,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub thought_level: Option<String>,
     pub native: Option<NativeSession>,
     pub draft: String,
     pub files: Vec<String>,
@@ -714,6 +720,8 @@ mod tests {
             title: "归档测试".into(),
             project: Some("Sololab".into()),
             model: "gemini".into(),
+            model_id: None,
+            thought_level: None,
             native: Some(NativeSession {
                 session_id: "agy-sess-1".into(),
                 cwd: "/tmp".into(),
@@ -759,6 +767,8 @@ mod tests {
             title: "旧版归档".into(),
             project: None,
             model: "gemini".into(),
+            model_id: None,
+            thought_level: None,
             native: Some(NativeSession {
                 session_id: "legacy-1".into(),
                 cwd: "/tmp".into(),
@@ -790,6 +800,8 @@ mod tests {
             title: "Codex 会话".into(),
             project: None,
             model: "codex".into(),
+            model_id: None,
+            thought_level: None,
             native: Some(NativeSession {
                 session_id: "cx-1".into(),
                 cwd: "/tmp".into(),
