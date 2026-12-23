@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>招聘周报</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 8vh auto; max-width: 36rem; font: 1rem/1.6 system-ui; }
+  button { font: inherit; padding: .25rem 1rem; }
+</style>
+<main>
+  <p>演示工作区 · 已登录</p>
+  <h1>招聘周报</h1>
+  <p role="status">尚未加载</p>
+  <button>加载周报</button>
+</main>
+<script>
+  const button = document.querySelector("button");
+  const message = document.querySelector('[role="status"]');
+  let retry = false;
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    message.textContent = "正在加载…";
+    const response = await fetch(retry ? "report?retry=1" : "report");
+    const reference = await response.text();
+    if (!response.ok) {
+      // The diagnostic must never appear in the DOM or the request URL.
+      console.error("ReportUnavailable", response.status, reference);
+      message.textContent = "周报加载失败";
+      button.textContent = "重试";
+      retry = true;
+      button.disabled = false;
+      return;
+    }
+    message.textContent = "周报已更新，版本号 " + reference;
+    button.hidden = true;
+  });
+</script>
+</html>
