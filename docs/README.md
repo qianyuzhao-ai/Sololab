@@ -1,8 +1,5 @@
 # Sololab 文档中心
 
-> **置顶 · [Pi 详细适配方案](pi-adaptation.md)**（含扩展生态、已实现能力与待验收项）
-> 优先整改用量来源、验证原会话续接，再完善模型与思考配置、扩展询问和 V2 多会话协同。
-
 **所有 CLI 连接只允许使用 ACP（Agent Client Protocol）。** 这一约束覆盖现有和后续接入的 CLI。详见[连接规则与能力缺失时的处理](V1/acp-compatibility.md#连接规则)。
 
 **Sololab** 是面向 macOS 开发者的原生多 Agent 工作台。项目文档按版本归档。
@@ -22,24 +19,21 @@
 
 ---
 
-## V2 版本规划（多 Agent 协同）
+## V2 版本规划（细节打磨与主力 CLI 深度适配）
 
-[V2 文档](./V2/) 在 V1 单会话专注体验与四家 ACP 稳定接入的基础上，重点向**多 Agent 并行、对比、接力与工作区隔离协同**拓展：
+[V2 文档](./V2/) 在 V1 基础框架完成的基础上，聚焦于**逐项打磨工程与交互细节、彻底摆脱原型感**，首先完成对 Codex、Google Antigravity（反重力）和 Pi 三大主力 CLI 的深度适配与体验闭环：
 
-- **Split 并排对比与广播**　同屏并排 2–3 个独立 ACP 会话，支持广播提问、单路独立追问与单路失败独立重试，窄窗下自动无损折叠切换。
-- **Git Worktree 并发隔离**　为同时动手修改代码的多个 Agent 按需分配受管 `git worktree`，完成后对照 Diff 择优采纳回主工作区，彻底消除并发写文件踩踏。
-- **Agent 接力与内嵌审查（Handoff）**　显式勾选结论片段与 Git Diff 组装交接包，打通「规划 → 实现 → 审查」跨 CLI 协作流水线，时间线保留双向溯源锚点。
-- **Mission Grid 与待办聚合**　全局看板监控后台多路长任务状态、耗时与水位，集中呈现待决权限审批与扩展问答（严格绑定原会话逐单确认，禁止跨会话批量放行）。
+- **100% 纯 ACP 合规与零冷启动热驻留**　彻底剥离对 CLI 私有会话日志目录的扫描，统一至 ACP 原生用量与额度链路；活跃会话采用热连接驻留与空闲自动释放锁，结合无锁历史回放消除连续追问卡顿与终端锁冲突。
+- **全量配置、精细化审批与无损插话**　按各 CLI 协议能力完整透出模型家族、思考强度、速度档位、权限模式与斜杠命令参数提示；明确区分审批授权的作用域，并在支持 `_session/steering` 的连接上实现运行中无损插话。
+- **生态特性与原生阅读画布融合**　深度适配 Codex 的代码审查、子 Agent 与会话回退/分叉，反重力的多账号计费边界、`/grill-me` 问卷、GFM Alerts / Carousel 与工作区安全 `file://` 行号跳转，以及 Pi 的启动环境收纳、内嵌上下文与扩展生态边界。
 
 ### V2 文档索引
 
 | 文档 | 内容 |
 | --- | --- |
-| [V2 总览与导览](./V2/README.md) | V1 到 V2 的演进边界、四大协同支柱、ACP 合规红线与目录拓扑 |
-| [多 Agent 协同产品规格](./V2/product-spec.md) | 协同组模型、并排广播、Worktree 隔离、Handoff 接力审查、Mission Grid 与独占资源仲裁 |
-| [并发架构与引擎契约](./V2/architecture-and-engine.md) | `sololab-core` 协同编排层、UniFFI 拓展接口草案、受管 Worktree 机制、多路流式背压与 SQLite 表设计 |
-| [多 Agent 界面与交互规范](./V2/ux-and-interaction.md) | 延续 Dia · Arc · Craft 气质的 `Focus / Split / Grid` 三态舞台、广播悬浮输入框与窄窗自适应规范 |
-| [实施路线图与验收标准](./V2/roadmap-and-acceptance.md) | M1 至 M4 里程碑划分、离线 6 路高并发 120Hz 压测预算与四家真实 CLI 协同验收清单 |
+| [Codex 深度适配计划书](./V2/codex-adaptation.md) | `_session/read` 无锁预览、热连接驻留、Speed 与 Permission Profiles、精细化审批、`_session/steering`、子 Agent 与 `rewind/fork` 规划 |
+| [Google Antigravity（反重力）深度适配计划书](./V2/antigravity-adaptation.md) | 多账号（个人 / Workspace / PAYG）`/usage` 与报错边界、目录软链接对齐、模型家族与权限降级、`/grill-me` 问卷及富 Markdown / `file://` 渲染规划 |
+| [Pi 深度适配计划书](./V2/pi-adaptation.md) | 纯 ACP `/session` 低开销统计、启动提速与 Startup Info 收纳、`embeddedContext` 与 `_session/steering`、TypeScript 扩展生态兼容与漂移防护规划 |
 
 ---
 
