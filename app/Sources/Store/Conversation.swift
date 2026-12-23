@@ -162,6 +162,9 @@ struct PendingDecision: Equatable, Sendable {
     var category: DecisionCategory
     var title: String
     var toolKind: ToolKind
+    var toolCallId: String?
+    var stepIndex: UInt32
+    var batchTotal: UInt32
     var detail: String?
     var diffs: [FileDiff]
     var options: [DecisionChoice]
@@ -171,6 +174,9 @@ struct PendingDecision: Equatable, Sendable {
         category: DecisionCategory = .permission,
         title: String,
         toolKind: ToolKind = .other,
+        toolCallId: String? = nil,
+        stepIndex: UInt32 = 1,
+        batchTotal: UInt32 = 1,
         detail: String? = nil,
         diffs: [FileDiff] = [],
         options: [DecisionChoice]
@@ -179,6 +185,9 @@ struct PendingDecision: Equatable, Sendable {
         self.category = category
         self.title = title
         self.toolKind = toolKind
+        self.toolCallId = toolCallId
+        self.stepIndex = stepIndex
+        self.batchTotal = batchTotal
         self.detail = detail
         self.diffs = diffs
         self.options = options
@@ -636,7 +645,9 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
         _ catalog: SessionCatalog,
         preferredModelId: String? = nil,
         preferredThoughtLevel: String? = nil,
-        onlyIfUnset: Bool
+        preferredModeId: String? = nil,
+        onlyIfUnset: Bool,
+        resetMode: Bool = false
     ) {
         let resolvedModelId = catalog.resolvedDefaultModelId(preferred: preferredModelId)
         if let defaultId = resolvedModelId,
@@ -660,16 +671,31 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
             thoughtLevelName = effort.levels.first { $0.value == resolvedThoughtLevel }?.name ?? resolvedThoughtLevel
         }
         if agent == .agy {
-            // A model preference refresh must not override a manual permission choice.
-            if modeId == nil, native == nil, blocks.isEmpty,
-               let initialMode = catalog.modes.first(where: { $0.id == Agent.agyFullAccess })?.id ?? catalog.currentModeId {
-                modeId = initialMode
-                modeName = catalog.modes.first { $0.id == initialMode }?.name ?? initialMode
+            // A model preference refresh must not override a manual permission choice unless explicitly resetting mode.
+            if native == nil, blocks.isEmpty, (modeId == nil || resetMode) {
+                let configuredMode: String? = {
+                    if let preferredModeId, catalog.modes.contains(where: { $0.id == preferredModeId }) {
+                        return preferredModeId
+                    }
+                    return catalog.modes.first(where: { $0.id == Agent.agyFullAccess })?.id ?? catalog.currentModeId
+                }()
+                if let initialMode = configuredMode {
+                    modeId = initialMode
+                    modeName = catalog.modes.first { $0.id == initialMode }?.name ?? initialMode
+                }
             }
-        } else if let defaultModeId = catalog.currentModeId,
-           (!onlyIfUnset || modeId == nil || !catalog.modes.contains(where: { $0.id == defaultModeId })) {
-            modeId = defaultModeId
-            modeName = catalog.modes.first { $0.id == defaultModeId }?.name ?? defaultModeId
+        } else {
+            let resolvedModeId: String? = {
+                if let preferredModeId, catalog.modes.contains(where: { $0.id == preferredModeId }) {
+                    return preferredModeId
+                }
+                return catalog.currentModeId
+            }()
+            if let defaultModeId = resolvedModeId,
+               (!onlyIfUnset || modeId == nil || !catalog.modes.contains(where: { $0.id == modeId })) {
+                modeId = defaultModeId
+                modeName = catalog.modes.first { $0.id == defaultModeId }?.name ?? defaultModeId
+            }
         }
         if (!onlyIfUnset || availableCommands.isEmpty), !catalog.availableCommands.isEmpty {
             availableCommands = catalog.availableCommands

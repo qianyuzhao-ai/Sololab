@@ -440,6 +440,11 @@ struct SettingsView: View {
                     defaultThoughtLevelRow(for: agent)
                 }
 
+                if shouldShowDefaultModeRow(for: agent) {
+                    rowDivider
+                    defaultModeRow(for: agent)
+                }
+
                 rowDivider
             }
 
@@ -578,6 +583,55 @@ struct SettingsView: View {
                 .labelsHidden()
                 .fixedSize()
             }
+        }
+    }
+
+    private func shouldShowDefaultModeRow(for agent: Agent) -> Bool {
+        guard agent != .pi, let catalog = store.agentCatalogs[agent] else {
+            return false
+        }
+        return !catalog.modes.isEmpty
+    }
+
+    private func defaultModeRow(for agent: Agent) -> some View {
+        let catalog = store.agentCatalogs[agent]
+        let modes = catalog?.modes ?? []
+        let selectionBinding = Binding<String>(
+            get: {
+                guard let saved = settings.defaultModeId(for: agent),
+                      modes.contains(where: { $0.id == saved }) else {
+                    return ""
+                }
+                return saved
+            },
+            set: { newValue in
+                settings.setDefaultModeId(newValue.isEmpty ? nil : newValue, for: agent)
+                store.applyPreferredDefaultModel(for: agent, updateModes: true)
+            }
+        )
+        let fallbackModeLabel: String = {
+            if agent == .agy {
+                return "完全访问权限"
+            }
+            if let currentId = catalog?.currentModeId {
+                return ModeOption.localizedTitle(
+                    id: currentId,
+                    fallback: modes.first { $0.id == currentId }?.name
+                )
+            }
+            return "默认权限"
+        }()
+        let subtitle = "仅作用于新建 \(agent.rawValue) 空白会话，打开终端已有历史会话时保持其原有模式（预设默认：\(fallbackModeLabel)）"
+
+        return SettingRow("默认访问权限", subtitle: subtitle) {
+            Picker("默认访问权限", selection: selectionBinding) {
+                Text("跟随预设（\(fallbackModeLabel)）").tag("")
+                ForEach(modes, id: \.id) { option in
+                    Text(option.localizedTitle).tag(option.id)
+                }
+            }
+            .labelsHidden()
+            .fixedSize()
         }
     }
 

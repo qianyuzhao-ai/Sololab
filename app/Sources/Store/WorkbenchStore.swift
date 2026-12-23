@@ -33,6 +33,7 @@ import SololabCore
     var preferredDefaultAgent: (() -> Agent)?
     var preferredDefaultModelId: ((Agent) -> String?)?
     var preferredDefaultThoughtLevel: ((Agent) -> String?)?
+    var preferredDefaultModeId: ((Agent) -> String?)?
     var historyError: String? {
         let errors = Agent.allCases.flatMap { agent in
             [historyErrors[agent], catalogErrors[agent]].compactMap { message in
@@ -256,7 +257,7 @@ import SololabCore
         let agent = Agent(provider: record.provider)
         let chat = Conversation(record.title, agent, record.blocks.map(Block.init),
             project: record.project, model: record.model, modelId: record.modelId, thoughtLevel: record.thoughtLevel,
-            modeId: record.modeId, modeName: record.modeId.map { ModeOption.localizedTitle(id: $0) },
+            modeId: record.modeId, modeName: nil,
             origin: record.interrupted ? .interrupted : (metadataOnly ? .cliHistory : .active), id: id)
         chat.native = record.native
         chat.lastReplyAt = record.lastReplyAt
@@ -865,12 +866,14 @@ import SololabCore
         agentCatalogs[agent] = resolved
         let preferredModel = preferredDefaultModelId?(agent)
         let preferredThought = preferredDefaultThoughtLevel?(agent)
+        let preferredMode = preferredDefaultModeId?(agent)
         for chat in chats where chat.agent == agent {
             if chat.native == nil && chat.blocks.isEmpty {
                 chat.applyCatalogDefaults(
                     resolved,
                     preferredModelId: preferredModel,
                     preferredThoughtLevel: preferredThought,
+                    preferredModeId: preferredMode,
                     onlyIfUnset: true
                 )
             } else if agent == .agy,
@@ -886,8 +889,8 @@ import SololabCore
                 chat.thoughtLevel = migrated.thoughtLevel
                 chat.thoughtLevelName = migrated.thoughtLevelName
             }
-            if let modeId = chat.modeId, let matchedMode = resolved.modes.first(where: { $0.id == modeId }) {
-                chat.modeName = matchedMode.name
+            if let modeId = chat.modeId, let rawName = resolved.modes.first(where: { $0.id == modeId })?.name {
+                chat.modeName = rawName
             }
         }
     }
@@ -938,16 +941,19 @@ import SololabCore
         return merged
     }
 
-    func applyPreferredDefaultModel(for agent: Agent) {
+    func applyPreferredDefaultModel(for agent: Agent, updateModes: Bool = false) {
         guard let catalog = agentCatalogs[agent] else { return }
         let preferredModel = preferredDefaultModelId?(agent)
         let preferredThought = preferredDefaultThoughtLevel?(agent)
+        let preferredMode = preferredDefaultModeId?(agent)
         for chat in chats where chat.agent == agent && chat.native == nil && chat.blocks.isEmpty {
             chat.applyCatalogDefaults(
                 catalog,
                 preferredModelId: preferredModel,
                 preferredThoughtLevel: preferredThought,
-                onlyIfUnset: false
+                preferredModeId: preferredMode,
+                onlyIfUnset: false,
+                resetMode: updateModes
             )
         }
     }
@@ -963,12 +969,14 @@ import SololabCore
             current.thoughtLevelName = nil
             current.modeId = nil
             current.modeName = nil
+            current.modelFallbackPrompt = nil
             current.availableCommands = []
             if let catalog = agentCatalogs[agent] {
                 current.applyCatalogDefaults(
                     catalog,
                     preferredModelId: preferredDefaultModelId?(agent),
                     preferredThoughtLevel: preferredDefaultThoughtLevel?(agent),
+                    preferredModeId: preferredDefaultModeId?(agent),
                     onlyIfUnset: false
                 )
             }
@@ -1008,6 +1016,7 @@ import SololabCore
                 catalog,
                 preferredModelId: preferredDefaultModelId?(chosenAgent),
                 preferredThoughtLevel: preferredDefaultThoughtLevel?(chosenAgent),
+                preferredModeId: preferredDefaultModeId?(chosenAgent),
                 onlyIfUnset: false
             )
         }

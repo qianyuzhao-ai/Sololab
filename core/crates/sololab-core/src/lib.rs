@@ -307,6 +307,12 @@ pub struct Decision {
     pub category: DecisionCategory,
     pub title: String,
     pub tool_kind: ToolKind,
+    #[uniffi(default = None)]
+    pub tool_call_id: Option<String>,
+    #[uniffi(default = 1)]
+    pub step_index: u32,
+    #[uniffi(default = 1)]
+    pub batch_total: u32,
     pub detail: Option<String>,
     pub diffs: Vec<FileDiff>,
     pub choices: Vec<String>,

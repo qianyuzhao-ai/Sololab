@@ -681,6 +681,9 @@ import SololabCore
                                 category: decision.category,
                                 title: decision.title,
                                 toolKind: decision.toolKind,
+                                toolCallId: decision.toolCallId,
+                                stepIndex: decision.stepIndex,
+                                batchTotal: decision.batchTotal,
                                 detail: decision.detail,
                                 diffs: decision.diffs,
                                 options: decision.options
@@ -915,10 +918,15 @@ import SololabCore
                 chat.thoughtLevelName = levels.first { $0.value == result.thoughtLevel }?.name ?? result.thoughtLevel
             }
             // History runs in a separate ACP process without the full-access flag.
+            // Adopt remote mode on initial discovery (`chat.modeId == nil`) or when the
+            // remote session explicitly reports a non-default mode (such as `plan`).
             if let modeId = result.modeId, !(agent == .agy && chat.modeId == Agent.agyFullAccess) {
                 let modes = result.catalog?.modes ?? store?.agentCatalogs[agent]?.modes ?? []
-                chat.modeId = modeId
-                chat.modeName = modes.first { $0.id == modeId }?.name ?? modeId
+                let adoptRemoteMode = agent != .agy || chat.modeId == nil || modeId != "default"
+                if adoptRemoteMode {
+                    chat.modeId = modeId
+                    chat.modeName = modes.first { $0.id == modeId }?.name ?? modeId
+                }
             }
             let changed = chat.blocks != result.blocks
             if changed {

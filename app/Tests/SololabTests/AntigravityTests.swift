@@ -243,6 +243,81 @@ import Testing
         try await waitUntil { !engine.hasWarmLink(for: chat) }
     }
 
+    @Test func duplicateToolCallIdApprovalsExposeStepProgressAndReplyBothOptions() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = root.appendingPathComponent("agy")
+        let script = #"""
+        #!/bin/sh
+        [ "$#" -eq 1 ] && [ "$1" = "acp" ] || exit 64
+        cd "$(dirname "$0")"
+        prompt_id=""
+        perm_answers=0
+        while IFS= read -r line; do
+            printf '%s\n' "$line" >> frames
+            case "$line" in
+            *'"method":"initialize"'*)
+                id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocolVersion":1,"agentCapabilities":{}}}' ;;
+            *'"method":"session/new"'*)
+                id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessionId":"dup-tc","configOptions":[{"id":"mode","category":"mode","currentValue":"default","options":[{"value":"default","name":"Default"}]}]}}' ;;
+            *'"method":"session/set_config_option"'*|*'"method":"session/set_mode"'*)
+                id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{}}' ;;
+            *'"method":"session/prompt"'*)
+                prompt_id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"dup-tc","update":{"sessionUpdate":"tool_call","toolCallId":"tc-new-page","title":"sololab-browser: new_page","status":"pending"}}}'
+                echo '{"jsonrpc":"2.0","method":"session/request_permission","id":"perm-1","params":{"sessionId":"dup-tc","toolCall":{"toolCallId":"tc-new-page","title":"sololab-browser: new_page"},"options":[{"name":"Allow service","optionId":"opt-a","kind":"allow_once"},{"name":"Deny","optionId":"opt-d1","kind":"reject_once"}]}}'
+                echo '{"jsonrpc":"2.0","method":"session/request_permission","id":"perm-2","params":{"sessionId":"dup-tc","reason":"Open target tab","toolCall":{"toolCallId":"tc-new-page","title":"sololab-browser: new_page"},"options":[{"name":"Allow tab","optionId":"opt-b","kind":"allow_once"},{"name":"Deny","optionId":"opt-d2","kind":"reject_once"}]}}' ;;
+            *'"optionId"'*)
+                perm_answers=$((perm_answers + 1))
+                if [ "$perm_answers" -eq 2 ]; then
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"dup-tc","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-new-page","status":"completed"}}}'
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"dup-tc","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"done"}}}}'
+                    echo '{"jsonrpc":"2.0","id":'"$prompt_id"',"result":{"stopReason":"end_turn"}}'
+                fi ;;
+            esac
+        done
+        """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+
+        let store = WorkbenchStore(chats: [])
+        let engine = RustCoreEngineClient(store: store, executable: executable)
+        defer { engine.shutdown() }
+        let chat = store.current
+        chat.modeId = "default"
+        chat.draft = "open page"
+        engine.send(chat)
+
+        try await waitUntil {
+            chat.blocks.contains {
+                if case let .pendingDecision(d) = $0 { return d.batchTotal == 2 && d.stepIndex == 1 }
+                return false
+            }
+        }
+        engine.answer("Allow service", in: chat)
+
+        try await waitUntil {
+            chat.blocks.contains {
+                if case let .pendingDecision(d) = $0 { return d.stepIndex == 2 && d.batchTotal == 2 }
+                return false
+            }
+        }
+        engine.answer("Allow tab", in: chat)
+
+        try await waitUntil { !chat.running }
+        #expect(chat.blocks.last == .prose("done"))
+
+        let rawFrames = try String(contentsOf: root.appendingPathComponent("frames"), encoding: .utf8)
+        #expect(rawFrames.contains("\"id\":\"perm-1\""))
+        #expect(rawFrames.contains("\"optionId\":\"opt-a\""))
+        #expect(rawFrames.contains("\"id\":\"perm-2\""))
+        #expect(rawFrames.contains("\"optionId\":\"opt-b\""))
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SOLOLAB_LIVE_AGY"] == "1"))
     func liveAntigravity() async throws {
         let store = WorkbenchStore(chats: [])

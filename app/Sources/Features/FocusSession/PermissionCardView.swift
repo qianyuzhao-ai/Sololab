@@ -26,6 +26,16 @@ struct PermissionCardView: View {
         isExtensionQuestion ? "questionmark.bubble.fill" : "hand.raised.fill"
     }
 
+    private var stepProgressLabel: String? {
+        if decision.batchTotal > 1 {
+            return "第 \(decision.stepIndex)/\(decision.batchTotal) 项"
+        }
+        if decision.stepIndex > 1 {
+            return "第 \(decision.stepIndex) 次确认"
+        }
+        return nil
+    }
+
     private var useVerticalOptions: Bool {
         decision.options.count > 3 || decision.options.contains { $0.label.count > 18 }
     }
@@ -65,6 +75,10 @@ struct PermissionCardView: View {
                 .padding(.vertical, DS.Space.lg)
         }
         .dsShadow(DS.Shadow.floating)
+        .onChange(of: decision.token) { _, _ in
+            submittedChoice = nil
+            showFullDetail = false
+        }
     }
 
     private var headerSection: some View {
@@ -86,6 +100,17 @@ struct PermissionCardView: View {
                     .font(DS.Typography.caption)
                     .foregroundStyle(DS.Color.contentTertiary)
                     .lineLimit(1)
+
+                Spacer(minLength: 0)
+
+                if let stepProgressLabel {
+                    Text(stepProgressLabel)
+                        .font(DS.Typography.captionMedium.monospacedDigit())
+                        .foregroundStyle(DS.Color.contentPrimary)
+                        .padding(.horizontal, DS.Space.sm)
+                        .padding(.vertical, DS.Space.xxs)
+                        .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.xs, style: .continuous))
+                }
             }
 
             Text(decision.title)

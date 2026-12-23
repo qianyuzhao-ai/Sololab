@@ -450,5 +450,6 @@ final class AccessModeActionTarget: NSObject {
         guard let option = sender.representedObject as? ModeOption else { return }
         chat.modeId = option.id
         chat.modeName = option.name
+        chat.bumpRevision()
     }
 }

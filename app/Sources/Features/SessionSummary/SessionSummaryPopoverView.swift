@@ -511,7 +511,9 @@ struct SessionSummaryPopoverView: View {
         if let effort = chat.thoughtLevelName, !effort.isEmpty {
             parts.append(effort)
         }
-        if let mode = chat.modeName, !mode.isEmpty {
+        if let modeId = chat.modeId, !modeId.isEmpty {
+            parts.append(ModeOption.localizedTitle(id: modeId, fallback: chat.modeName))
+        } else if let mode = chat.modeName, !mode.isEmpty {
             parts.append(mode)
         } else if status.isFullAccessMode {
             parts.append("完全访问权限")

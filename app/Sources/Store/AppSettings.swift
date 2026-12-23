@@ -155,6 +155,7 @@ extension Agent {
         static func executable(_ agent: Agent) -> String { "settings.executable.\(agent.rawValue).v1" }
         static func defaultModel(_ agent: Agent) -> String { "settings.defaultModel.\(agent.rawValue).v1" }
         static func defaultThoughtLevel(_ agent: Agent) -> String { "settings.defaultThoughtLevel.\(agent.rawValue).v1" }
+        static func defaultMode(_ agent: Agent) -> String { "settings.defaultMode.\(agent.rawValue).v1" }
     }
 
     private let defaults: UserDefaults
@@ -315,6 +316,7 @@ extension Agent {
     private(set) var customExecutablePaths: [Agent: String]
     private(set) var preferredModelIds: [Agent: String]
     private(set) var preferredThoughtLevels: [Agent: String]
+    private(set) var preferredModeIds: [Agent: String]
 
     var hasCustomAvatar: Bool {
         userAvatarPreset == .customImage && cachedCustomAvatarImage != nil
@@ -396,6 +398,7 @@ extension Agent {
         var paths: [Agent: String] = [:]
         var models: [Agent: String] = [:]
         var thoughtLevels: [Agent: String] = [:]
+        var modes: [Agent: String] = [:]
         for agent in Agent.allCases {
             if let saved = defaults.string(forKey: Key.executable(agent)), !saved.isEmpty {
                 paths[agent] = saved
@@ -406,10 +409,14 @@ extension Agent {
             if let level = defaults.string(forKey: Key.defaultThoughtLevel(agent)), !level.isEmpty {
                 thoughtLevels[agent] = level
             }
+            if let modeId = defaults.string(forKey: Key.defaultMode(agent)), !modeId.isEmpty {
+                modes[agent] = modeId
+            }
         }
         self.customExecutablePaths = paths
         self.preferredModelIds = models
         self.preferredThoughtLevels = thoughtLevels
+        self.preferredModeIds = modes
     }
 
     // MARK: - User Avatar Management
@@ -582,6 +589,25 @@ extension Agent {
         } else {
             preferredThoughtLevels[agent] = trimmed
             defaults.set(trimmed, forKey: Key.defaultThoughtLevel(agent))
+        }
+    }
+
+    func defaultModeId(for agent: Agent) -> String? {
+        guard let raw = preferredModeIds[agent]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return nil
+        }
+        return raw
+    }
+
+    func setDefaultModeId(_ modeId: String?, for agent: Agent) {
+        let trimmed = modeId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmed.isEmpty {
+            preferredModeIds.removeValue(forKey: agent)
+            defaults.removeObject(forKey: Key.defaultMode(agent))
+        } else {
+            preferredModeIds[agent] = trimmed
+            defaults.set(trimmed, forKey: Key.defaultMode(agent))
         }
     }
 

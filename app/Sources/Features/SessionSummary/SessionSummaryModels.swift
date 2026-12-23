@@ -169,7 +169,9 @@ struct SessionRuntimeStatus: Equatable, Sendable {
     @MainActor
     static func resolve(for chat: Conversation) -> SessionRuntimeStatus {
         let fullAccess = chat.modeId == "dangerously-skip-permissions"
+            || chat.modeId == "agent-full-access"
             || (chat.modeName?.contains("完全访问") == true)
+            || (chat.modeName?.caseInsensitiveCompare("Full access") == .orderedSame)
         if chat.waiting {
             return SessionRuntimeStatus(label: "等待审批", isWarning: true, isFullAccessMode: fullAccess)
         }

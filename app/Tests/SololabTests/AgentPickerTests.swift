@@ -311,4 +311,99 @@ struct AgentPickerTests {
         #expect(!frames.contains("\"value\":\"dangerously-skip-permissions\""))
         #expect(frames.contains("\"value\":\"auto\""))
     }
+
+    @Test func defaultModePreferenceAndTerminalPlanHistoryPreservation() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let canonicalPath = root.resolvingSymlinksInPath().path
+        let executable = root.appendingPathComponent("agy")
+        let script = #"""
+        #!/bin/sh
+        printf 'ARGS:%s\n' "$*" >> invocations
+        cd "$(dirname "$0")"
+        mode="plan"
+        config_json() {
+            printf '[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"gemini-4-neon","name":"Gemini Neon"}]},{"id":"mode","category":"mode","currentValue":"%s","options":[{"value":"default","name":"Default"},{"value":"auto","name":"Auto"},{"value":"plan","name":"Plan"}]}]' "$mode"
+        }
+        while IFS= read -r line; do
+            id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+            case "$line" in
+            *initialize*)
+                result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}}}' ;;
+            *session/list*)
+                result='{"sessions":[{"sessionId":"term-plan-1","cwd":"'"\#(canonicalPath)"'","title":"终端规划会话","updatedAt":"v1"}]}' ;;
+            *session/new*)
+                mode="default"
+                result='{"sessionId":"probe","configOptions":'"$(config_json)"'}' ;;
+            *session/load*)
+                mode="plan"
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"term-plan-1","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"draft plan"}}}}'
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"term-plan-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"plan v1"}}}}'
+                result='{"sessionId":"term-plan-1","configOptions":'"$(config_json)"'}' ;;
+            *session/set_config_option*)
+                val=$(printf '%s' "$line" | sed -E 's/.*"value":"([^"]+)".*/\1/')
+                mode="$val"
+                result='{"configOptions":'"$(config_json)"'}' ;;
+            *session/prompt*)
+                printf '%s\n' "$mode" >> modes_used
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"term-plan-1","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"plan continued"}}}}'
+                result='{"stopReason":"end_turn"}' ;;
+            *) exit 1 ;;
+            esac
+            echo '{"jsonrpc":"2.0","id":'"$id"',"result":'"$result"'}'
+        done
+        """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+
+        let suiteName = "test.defaultMode.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let settings = AppSettings(defaults: defaults, avatarStorageDirectory: root)
+        settings.setDefaultModeId("auto", for: .agy)
+
+        let dbPath = root.appendingPathComponent("state.db")
+        let store = WorkbenchStore.openWorkspace(at: dbPath, legacy: nil)
+        store.preferredDefaultModeId = { settings.defaultModeId(for: $0) }
+        store.addProject(root)
+        let engine = RustCoreEngineClient(store: store, endpoints: [.agy: executable])
+        defer { engine.shutdown() }
+
+        await engine.start(autoSync: true)
+
+        // 1. Blank new chat adopts configured default mode ("auto")
+        store.newUngroupedChat(agent: .agy)
+        #expect(store.current.modeId == "auto")
+        #expect(store.current.modeName == "Auto")
+        #expect(ModeOption.localizedTitle(id: store.current.modeId ?? "", fallback: store.current.modeName) == "自动审批")
+
+        // 2. Existing terminal session discovered in `plan` mode preserves `plan` (never overwritten by full-access or auto)
+        let termChat = try #require(store.chats.first { $0.native?.sessionId == "term-plan-1" })
+        await engine.sync(termChat)
+        #expect(termChat.modeId == "plan")
+        #expect(termChat.modeName == "Plan")
+        #expect(ModeOption.localizedTitle(id: termChat.modeId ?? "", fallback: termChat.modeName) == "规划模式")
+
+        // 3. Reopening SQLite preserves `modeId == "plan"`
+        store.persist(termChat)
+        let reopened = WorkbenchStore.openWorkspace(at: dbPath, legacy: nil)
+        let restoredTerm = try #require(reopened.chats.first { $0.native?.sessionId == "term-plan-1" })
+        #expect(restoredTerm.modeId == "plan")
+
+        // 4. Continuing the terminal session runs without --dangerously-skip-permissions and stays in `plan` mode
+        store.current = termChat
+        termChat.draft = "continue planning"
+        engine.send(termChat)
+        for _ in 0..<250 where termChat.running {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(!termChat.running)
+        #expect(termChat.modeId == "plan")
+        let invocations = try String(contentsOf: root.appendingPathComponent("invocations"), encoding: .utf8)
+        #expect(!invocations.contains("--dangerously-skip-permissions"))
+        let modesUsed = try String(contentsOf: root.appendingPathComponent("modes_used"), encoding: .utf8)
+        #expect(modesUsed.trimmingCharacters(in: .whitespacesAndNewlines) == "plan")
+    }
 }

@@ -73,6 +73,8 @@ struct Turn {
     last_user_msg_id: Option<String>,
     last_agent_msg_id: Option<String>,
     permissions: VecDeque<Permission>,
+    approval_batch_completed: u32,
+    approval_tool_counts: HashMap<String, u32>,
     cancel_deadline: Option<Instant>,
 }
 
@@ -1005,10 +1007,7 @@ impl Link {
                         }
                         *token += 1;
                         if let Some(p) = Permission::parse(id, params, *token) {
-                            if turn.permissions.is_empty() {
-                                update(state, |v| v.decision = Some(p.decision.clone()));
-                            }
-                            turn.permissions.push_back(p);
+                            turn.enqueue_permission(state, p);
                         } else {
                             self.cancel_permission(id)?
                         }
@@ -1807,14 +1806,23 @@ impl Permission {
             DecisionCategory::ExtensionQuestion => "扩展询问",
             DecisionCategory::Permission => "请求权限",
         };
-        let title = if super::browser::is_browser_call(call_val) {
+        let tool_call_id = call
+            .get("toolCallId")
+            .or_else(|| call.get("id"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        let is_browser = super::browser::is_browser_call(call_val);
+        let raw_call_title = call
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let title = if is_browser {
             super::browser::TOOL_TITLE.to_owned()
         } else {
-            call.get("title")
-                .and_then(Value::as_str)
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or(default_title)
-                .to_string()
+            raw_call_title.unwrap_or(default_title).to_string()
         };
 
         let parsed_content = call_val
@@ -1857,6 +1865,34 @@ impl Permission {
         } else {
             fallback_raw_detail(call_val)
         };
+
+        if detail.is_none() {
+            detail = params
+                .get("reason")
+                .or_else(|| params.get("description"))
+                .or_else(|| call.get("description"))
+                .and_then(Value::as_str)
+                .map(strip_ansi)
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty());
+        }
+
+        if is_browser
+            && detail.is_none()
+            && let Some(raw_t) = raw_call_title
+            && raw_t != super::browser::TOOL_TITLE
+        {
+            // Keep only the tool identifier prefix (e.g. `sololab-browser: new_page` or `mcp__sololab-browser__click`).
+            let clean_action = if let Some(rest) = raw_t.strip_prefix("sololab-browser:") {
+                let op = rest.split_whitespace().next().unwrap_or("").trim();
+                (!op.is_empty()).then(|| format!("sololab-browser: {op}"))
+            } else {
+                raw_t.split_whitespace().next().map(ToOwned::to_owned)
+            };
+            if let Some(op_label) = clean_action {
+                detail = Some(op_label);
+            }
+        }
 
         if let Some(hint) = unsupported_free_input_hint {
             detail = Some(match detail {
@@ -1910,6 +1946,9 @@ impl Permission {
                 category,
                 title,
                 tool_kind,
+                tool_call_id,
+                step_index: 1,
+                batch_total: 1,
                 detail,
                 diffs,
                 choices,
@@ -1935,12 +1974,54 @@ impl Turn {
             last_user_msg_id: None,
             last_agent_msg_id: None,
             permissions: VecDeque::new(),
+            approval_batch_completed: 0,
+            approval_tool_counts: HashMap::new(),
             cancel_deadline: None,
         }
     }
 
+    fn refresh_front_decision(&mut self) {
+        let queued = self.permissions.len() as u32;
+        let batch_step = self.approval_batch_completed + 1;
+        let batch_total = self.approval_batch_completed + queued;
+        let front_tool_id = self
+            .permissions
+            .front()
+            .and_then(|p| p.decision.tool_call_id.clone());
+        let tool_progress = front_tool_id.as_deref().and_then(|tc_id| {
+            let seen = *self.approval_tool_counts.get(tc_id)?;
+            let behind = self
+                .permissions
+                .iter()
+                .skip(1)
+                .filter(|p| p.decision.tool_call_id.as_deref() == Some(tc_id))
+                .count() as u32;
+            Some((seen.saturating_sub(behind).max(1), seen))
+        });
+        if let Some(front) = self.permissions.front_mut() {
+            if let Some((tool_step, tool_total)) = tool_progress {
+                front.decision.step_index = batch_step.max(tool_step);
+                front.decision.batch_total = batch_total.max(tool_total);
+            } else {
+                front.decision.step_index = batch_step;
+                front.decision.batch_total = batch_total;
+            }
+        }
+    }
+
+    fn enqueue_permission(&mut self, state: &Shared, perm: Permission) {
+        if let Some(tc_id) = perm.decision.tool_call_id.clone() {
+            *self.approval_tool_counts.entry(tc_id).or_insert(0) += 1;
+        }
+        self.permissions.push_back(perm);
+        self.refresh_front_decision();
+        let front = self.permissions.front().map(|p| p.decision.clone());
+        update(state, |v| v.decision = front);
+    }
+
     fn expire_pending_permissions(&mut self, state: &Shared) {
         let expired: Vec<_> = self.permissions.drain(..).collect();
+        self.approval_batch_completed = 0;
         if expired.is_empty() {
             return;
         }
@@ -1975,6 +2056,12 @@ impl Turn {
             json!({"id":p.id,"result":{"outcome":{"outcome":"selected","optionId":p.keys[i]}}}),
         );
         self.permissions.pop_front();
+        if self.permissions.is_empty() {
+            self.approval_batch_completed = 0;
+        } else {
+            self.approval_batch_completed += 1;
+            self.refresh_front_decision();
+        }
         self.last_agent_msg_id = None;
         if let Err(err) = send_res {
             update(state, |v| {
@@ -2610,10 +2697,7 @@ pub(super) fn replay_frames(session_id: &str, lines: &[String], as_history: bool
             if !as_history && method == "session/request_permission" {
                 token += 1;
                 if let Some(perm) = Permission::parse(&frame["id"], params, token) {
-                    if turn.permissions.is_empty() {
-                        update(&state, |v| v.decision = Some(perm.decision.clone()));
-                    }
-                    turn.permissions.push_back(perm);
+                    turn.enqueue_permission(&state, perm);
                 }
             }
         } else if method == "session/update" {
@@ -3997,5 +4081,84 @@ done
 
         engine.shutdown();
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn duplicate_tool_call_id_permissions_track_step_progress_without_deduping() {
+        let state = Shared::default();
+        let mut turn = Turn::new(0);
+        let p1 = Permission::parse(
+            &json!("req-1"),
+            &json!({
+                "toolCall": {"toolCallId": "tc-page", "title": "sololab-browser: new_page https://secret.example"},
+                "options": [{"optionId": "once-1", "name": "Allow once", "kind": "allow_once"}]
+            }),
+            1,
+        )
+        .unwrap();
+        let p2 = Permission::parse(
+            &json!("req-2"),
+            &json!({
+                "toolCall": {"toolCallId": "tc-page", "title": "sololab-browser: new_page https://secret.example"},
+                "reason": "Connect to browser target",
+                "options": [{"optionId": "once-2", "name": "Allow target", "kind": "allow_once"}]
+            }),
+            2,
+        )
+        .unwrap();
+
+        turn.enqueue_permission(&state, p1);
+        {
+            let guard = state.lock().unwrap();
+            let d = guard.view.decision.as_ref().unwrap();
+            assert_eq!(d.step_index, 1);
+            assert_eq!(d.batch_total, 1);
+            assert_eq!(d.detail.as_deref(), Some("sololab-browser: new_page"));
+        }
+
+        // Second pipelined request updates active card badge to 1/2
+        turn.enqueue_permission(&state, p2);
+        {
+            let guard = state.lock().unwrap();
+            let d = guard.view.decision.as_ref().unwrap();
+            assert_eq!(d.token, 1);
+            assert_eq!(d.step_index, 1);
+            assert_eq!(d.batch_total, 2);
+        }
+
+        // Simulate answering req-1: req-2 becomes active at 2/2
+        turn.permissions.pop_front();
+        turn.approval_batch_completed += 1;
+        turn.refresh_front_decision();
+        let next = turn.permissions.front().map(|p| p.decision.clone());
+        update(&state, |v| v.decision = next);
+        {
+            let guard = state.lock().unwrap();
+            let d = guard.view.decision.as_ref().unwrap();
+            assert_eq!(d.token, 2);
+            assert_eq!(d.step_index, 2);
+            assert_eq!(d.batch_total, 2);
+            assert_eq!(d.detail.as_deref(), Some("Connect to browser target"));
+        }
+
+        // Sequential third request for the same toolCallId after queue drained still reports 3/3
+        turn.permissions.clear();
+        turn.approval_batch_completed = 0;
+        let p3 = Permission::parse(
+            &json!("req-3"),
+            &json!({
+                "toolCall": {"toolCallId": "tc-page", "title": "sololab-browser: new_page"},
+                "options": [{"optionId": "once-3", "name": "Finish", "kind": "allow_once"}]
+            }),
+            3,
+        )
+        .unwrap();
+        turn.enqueue_permission(&state, p3);
+        {
+            let guard = state.lock().unwrap();
+            let d = guard.view.decision.as_ref().unwrap();
+            assert_eq!(d.step_index, 3);
+            assert_eq!(d.batch_total, 3);
+        }
     }
 }
