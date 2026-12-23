@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../app"
 profile=debug
 name=SoloLab
 bundle="$PWD/.build/$name.app"
-version=0.1.6
+version=0.1.7
 build="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 usage() {
   echo "Usage: $0 [--build-only | --release [X.Y.Z]]" >&2
@@ -59,6 +59,7 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
 <key>CFBundleVersion</key><string>$build</string>
 <key>LSMinimumSystemVersion</key><string>27.0</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSAppDataUsageDescription</key><string>在您授权当前会话使用 Chrome 后，浏览器工具需要读取 Chrome 的调试连接信息，以请求连接正在运行的浏览器。</string>
 <key>NSMicrophoneUsageDescription</key><string>SoloLab 需要使用麦克风进行实时语音输入转写。</string>
 <key>NSScreenCaptureUsageDescription</key><string>SoloLab 需要屏幕录制权限以截取屏幕画面进行标注、翻译或添加为对话附件。</string>
 </dict></plist>
