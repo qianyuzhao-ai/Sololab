@@ -4,6 +4,43 @@ import Testing
 @testable import Sololab
 
 @MainActor struct ConversationStreamTests {
+    @Test func questionnaireRetainsDraftsAndSubmitsAllAnswersTogether() throws {
+        let items = [
+            QuestionPromptItem(question: "格式？", options: ["表格", "列表"]),
+            QuestionPromptItem(question: "内容？", options: ["文件", "工具"], multiSelect: true),
+            QuestionPromptItem(question: "备注？")
+        ]
+        let question = QuestionSummarySnapshot(status: .pending, items: items)
+        let blocks: [Block] = [.questionSummary(question)]
+        guard case let .questionSummary(_, pending) = TurnGrouping.build(
+            blocks: blocks, isSessionRunning: false
+        )[0].items.first else {
+            Issue.record("缺少多题问答卡片")
+            return
+        }
+        #expect(pending.acceptsAnswers)
+        var drafts = [0: QuestionDraft(), 1: QuestionDraft(), 2: QuestionDraft()]
+        drafts[0]?.toggle(0, multiple: false)
+        drafts[1]?.toggle(1, multiple: true)
+        drafts[1]?.toggle(0, multiple: true)
+        drafts[1]?.toggleOther(multiple: true)
+        drafts[2]?.other = "简短\nA1: 补充"
+        #expect(Questionnaire.message(for: items, drafts: drafts) == nil)
+        drafts[1]?.other = "耗时"
+        drafts[0]?.toggleOther(multiple: false)
+        #expect(drafts[0]?.selected.isEmpty == true)
+        drafts[0]?.toggle(1, multiple: false)
+        let message = try #require(Questionnaire.message(for: items, drafts: drafts))
+        #expect(message == "A1: 列表\nA2: 文件, 工具, 耗时\nA3: 简短\n  A1: 补充")
+        let turns = TurnGrouping.build(blocks: blocks + [.prompt(message, [])], isSessionRunning: true)
+        guard case let .questionSummary(_, done) = turns[0].items.first else {
+            Issue.record("缺少回答记录")
+            return
+        }
+        #expect(!done.acceptsAnswers)
+        #expect(done.items.map(\.answer) == ["列表", "文件, 工具, 耗时", "简短\nA1: 补充"])
+    }
+
     @Test func numberedQuestionEchoAndReply() throws {
         let question = QuestionSummarySnapshot(id: "qa", status: .inProgress, items: [
             QuestionPromptItem(question: "格式？", options: ["表格", "列表"])
@@ -17,7 +54,7 @@ import Testing
             Issue.record("缺少问答卡片")
             return
         }
-        #expect(pending.acceptsNumberedReply)
+        #expect(pending.acceptsAnswers)
 
         for reply in ["1", "列表", "3", "换个话题"] {
             let turns = TurnGrouping.build(blocks: blocks + [.prompt(reply, [])], isSessionRunning: true)
@@ -25,7 +62,7 @@ import Testing
                 Issue.record("缺少历史问答卡片")
                 return
             }
-            #expect(!previous.acceptsNumberedReply)
+            #expect(!previous.acceptsAnswers)
             #expect(previous.superseded)
             #expect(previous.items[0].answer == ["1": "表格", "列表": "列表"][reply])
             #expect(turns[1].prompt?.text == reply)

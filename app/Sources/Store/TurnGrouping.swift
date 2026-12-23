@@ -211,17 +211,24 @@ enum TurnGrouping {
 
     // Some agents repeat ask_question as a numbered Markdown prompt.
     // Require a complete match so explanations and partial streams remain visible.
-    private static func repeats(_ item: QuestionPromptItem, in text: String) -> Bool {
-        let lines = text.split(whereSeparator: \.isNewline)
+    private static func repeats(_ questions: [QuestionPromptItem], in text: String) -> Bool {
+        var lines = text.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
-        guard !item.options.isEmpty, lines.count == item.options.count + 1,
-              lines.first == item.question else { return false }
-        return item.options.enumerated().allSatisfy { index, option in
-            let line = lines[index + 1]
-            let numbered = "[\(index + 1)] \(option)"
-            return ["", "- ", "* ", "+ ", "• "].contains { line == $0 + numbered }
+        guard !questions.isEmpty else { return false }
+        for item in questions {
+            guard !item.options.isEmpty, lines.count > item.options.count,
+                  lines.first == item.question else { return false }
+            for (index, option) in item.options.enumerated() {
+                let line = lines[index + 1]
+                let numbered = "[\(index + 1)] \(option)"
+                guard ["", "- ", "* ", "+ ", "• "].contains(where: { line == $0 + numbered }) else {
+                    return false
+                }
+            }
+            lines.removeFirst(item.options.count + 1)
         }
+        return lines.isEmpty
     }
 
     static func render(_ raw: RawTurn, running turnRunning: Bool) -> ConversationTurn {
@@ -272,22 +279,32 @@ enum TurnGrouping {
                 items.append(.plan(id: planKey, snapshot: snapshot))
             case .questionSummary(var summary):
                 let next = bIdx + 1
-                if summary.items.count == 1, !summary.items[0].multiSelect,
-                   next < raw.responseBlocks.count,
-                   case let .prose(text) = raw.responseBlocks[next],
-                   repeats(summary.items[0], in: text) {
-                    repeatedProseIndex = next
-                    if next == raw.responseBlocks.count - 1, summary.status != .failed,
-                       summary.items[0].answer == nil {
-                        if let prompt = raw.followingPrompt, prompt.files.isEmpty {
-                            let reply = prompt.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let isLatest = raw.responseBlocks[next...].allSatisfy {
+                    switch $0 {
+                    case .prose, .note: true
+                    default: false
+                    }
+                }
+                let echo = next < raw.responseBlocks.count && {
+                    if case let .prose(text) = raw.responseBlocks[next] {
+                        return repeats(summary.items, in: text)
+                    }
+                    return false
+                }()
+                if echo { repeatedProseIndex = next }
+                if isLatest, !summary.items.isEmpty,
+                   summary.status != .failed, summary.items.allSatisfy({ $0.answer == nil }) {
+                    if let prompt = raw.followingPrompt, prompt.files.isEmpty {
+                        let reply = prompt.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        Questionnaire.restore(reply, into: &summary.items)
+                        if echo, summary.items.count == 1, summary.items[0].answer == nil {
                             let options = summary.items[0].options
                             if let i = options.indices.first(where: { String($0 + 1) == reply || options[$0] == reply }) {
                                 summary.items[0].answer = options[i]
                             }
-                        } else if raw.followingPrompt == nil {
-                            summary.acceptsNumberedReply = true
                         }
+                    } else if raw.followingPrompt == nil {
+                        summary.acceptsAnswers = echo || summary.status == .pending || summary.status == .inProgress
                     }
                 }
                 summary.superseded = raw.followingPrompt != nil

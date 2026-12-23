@@ -314,7 +314,7 @@ struct QuestionSummaryCardView: View {
     let summary: QuestionSummarySnapshot
     let agent: Agent
 
-    var sendChoice: ((String) -> Void)? = nil
+    var submitAnswers: ((String) -> Void)? = nil
 
     private var statusLabel: String {
         if summary.status == .failed { return "提问失败" }
@@ -322,7 +322,7 @@ struct QuestionSummaryCardView: View {
             return "已回答"
         }
         if summary.superseded { return "未记录答案" }
-        if summary.acceptsNumberedReply || summary.status == .pending || summary.status == .inProgress {
+        if summary.acceptsAnswers || summary.status == .pending || summary.status == .inProgress {
             return "等待回答"
         }
         return "已结束"
@@ -356,58 +356,29 @@ struct QuestionSummaryCardView: View {
                     .foregroundStyle(statusLabel == "等待回答" ? DS.Color.agent(agent) : DS.Color.contentSecondary)
             }
 
-            VStack(alignment: .leading, spacing: DS.Space.lg) {
+            if summary.acceptsAnswers {
+                QuestionnaireView(items: summary.items, agent: agent, submit: submitAnswers)
+                    .id(summary.items)
+            } else {
                 ForEach(Array(summary.items.enumerated()), id: \.offset) { _, item in
                     VStack(alignment: .leading, spacing: DS.Space.sm) {
                         Text(item.question)
                             .font(DS.Typography.controlSemibold)
                             .foregroundStyle(DS.Color.contentPrimary)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        if !item.options.isEmpty {
-                            VStack(alignment: .leading, spacing: DS.Space.xs) {
-                                ForEach(Array(item.options.enumerated()), id: \.offset) { index, opt in
-                                    let selected = optionMatchesAnswer(option: opt, answer: item.answer)
-                                    let row = HStack(alignment: .firstTextBaseline, spacing: DS.Space.sm) {
-                                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                                            .font(DS.Typography.caption)
-                                            .foregroundStyle(selected ? DS.Color.agent(agent) : DS.Color.contentTertiary)
-
-                                        Text("[\(index + 1)] \(opt)")
-                                            .font(selected ? DS.Typography.controlMedium : DS.Typography.control)
-                                            .foregroundStyle(selected ? DS.Color.contentPrimary : DS.Color.contentSecondary)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                    }
-                                    if summary.acceptsNumberedReply, let sendChoice {
-                                        Button { sendChoice(String(index + 1)) } label: {
-                                            row.contentShape(Rectangle())
-                                        }
-                                        .buttonStyle(.plain)
-                                        .help("点击发送选项 \(index + 1)")
-                                    } else {
-                                        row.textSelection(.enabled)
-                                    }
-                                }
-                            }
-                        }
-
-                        if let ans = item.answer, !ans.isEmpty {
-                            let unmatchedCustom = item.options.isEmpty
-                                || !item.options.contains { optionMatchesAnswer(option: $0, answer: ans) }
-                            if unmatchedCustom {
-                                HStack(alignment: .firstTextBaseline, spacing: DS.Space.sm) {
-                                    Image(systemName: "arrow.turn.down.right")
-                                        .font(DS.Typography.caption)
-                                        .foregroundStyle(DS.Color.agent(agent))
-                                    Text(ans)
-                                        .font(DS.Typography.controlMedium)
-                                        .foregroundStyle(DS.Color.contentPrimary)
-                                        .textSelection(.enabled)
-                                }
+                        if let answer = item.answer, !answer.isEmpty {
+                            Label(answer, systemImage: "checkmark.circle.fill")
+                                .font(DS.Typography.controlMedium)
+                                .foregroundStyle(DS.Color.agent(agent))
+                        } else {
+                            ForEach(Array(item.options.enumerated()), id: \.offset) { index, option in
+                                Text("[\(index + 1)] \(option)")
+                                    .font(DS.Typography.control)
+                                    .foregroundStyle(DS.Color.contentSecondary)
                             }
                         }
                     }
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -422,12 +393,6 @@ struct QuestionSummaryCardView: View {
         }
     }
 
-    private func optionMatchesAnswer(option: String, answer: String?) -> Bool {
-        guard let answer, !answer.isEmpty else { return false }
-        if answer == option { return true }
-        let parts = answer.components(separatedBy: ", ").map { $0.trimmingCharacters(in: .whitespaces) }
-        return parts.contains(option)
-    }
 }
 
 // MARK: - Collapsible Redacted JSON Structure Tree & Segmented Raw Output

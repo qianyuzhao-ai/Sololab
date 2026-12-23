@@ -212,9 +212,9 @@ private struct TranscriptTurn: View, Equatable {
     let chat: Conversation
     let engine: any CoreEngineClient
 
-    private var canSendChoice: Bool {
+    private var canSubmitAnswers: Bool {
         raw.followingPrompt == nil && !chat.running && !chat.waiting && !chat.syncing &&
-            !chat.isComposerLocked && chat.draft.isEmpty && chat.files.isEmpty
+            !chat.isComposerLocked
     }
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
@@ -228,10 +228,9 @@ private struct TranscriptTurn: View, Equatable {
             agent: chat.agent,
             workspaceName: chat.project,
             answer: { engine.answer($0, in: chat) },
-            sendChoice: canSendChoice ? { number in
-                guard canSendChoice else { return }
-                chat.draft = number
-                engine.send(chat)
+            submitAnswers: canSubmitAnswers ? { text in
+                guard canSubmitAnswers else { return }
+                engine.submitAnswers(text, in: chat)
             } : nil
         )
     }

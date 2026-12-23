@@ -58,6 +58,13 @@ import SololabCore
     }
 
     func send(_ chat: Conversation) { clients[chat.agent]?.send(chat) }
+    func submitAnswers(_ text: String, in chat: Conversation) {
+        guard let connection = clients[chat.agent] else {
+            chat.blocks.append(.note("当前会话没有可用的 ACP 连接。"))
+            return
+        }
+        connection.submitAnswers(text, in: chat)
+    }
     func enqueue(_ chat: Conversation) { clients[chat.agent]?.enqueue(chat) }
     func interject(_ chat: Conversation) { clients[chat.agent]?.interject(chat) }
     func interjectQueued(_ promptID: UUID, in chat: Conversation) {
@@ -181,6 +188,12 @@ import SololabCore
         decisions[id] = nil
         stoppedByUser.remove(id)
         core.close(id: id.uuidString)
+    }
+
+    func submitAnswers(_ text: String, in chat: Conversation) {
+        if submit(text: text, rawDraft: text, files: [], in: chat, clearsDraft: false) {
+            stoppedByUser.remove(chat.id)
+        }
     }
 
     func send(_ chat: Conversation) {

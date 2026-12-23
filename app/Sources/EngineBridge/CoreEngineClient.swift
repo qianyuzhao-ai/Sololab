@@ -3,6 +3,7 @@ import Foundation
 @MainActor protocol CoreEngineClient: AnyObject, Sendable {
     func sync(_ chat: Conversation, checkAccess: Bool) async
     func send(_ chat: Conversation)
+    func submitAnswers(_ text: String, in chat: Conversation)
     func enqueue(_ chat: Conversation)
     func interject(_ chat: Conversation)
     func interjectQueued(_ promptID: UUID, in chat: Conversation)
