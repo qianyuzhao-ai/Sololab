@@ -30,7 +30,7 @@
 ### 2.1 移除私有会话目录扫描
 
 1. 从 [`UsageHistory.swift`](../../app/Sources/Store/UsageHistory.swift) 中彻底删除 `PI_CODING_AGENT_DIR`、`PI_CODING_AGENT_SESSION_DIR`（`~/.pi/agent/sessions`）目录枚举以及 `SessionReader` 中 `.pi` 消息 JSONL 解析代码。
-2. 保留本机 `UsageDatabase` 已落库的历史统计快照，在 [`UsageSettings.swift`](../../app/Sources/Features/Settings/UsageSettings.swift) 明确标注 Pi（与 Codex、Grok）仅统计 Sololab 已记录的 ACP 会话用量（反重力因 ACP 无单轮 Token 返回维持既有本地计数统计），对旧快照不强制清空也不再增量扫描 `~/.pi`。
+2. 保留本机 `UsageDatabase` 已落库的历史统计快照，在 [`UsageSettings.swift`](../../app/Sources/Features/Settings/UsageSettings.swift) 明确标注 Pi（与 Grok）仅统计 Sololab 已记录的 ACP 会话用量（Codex 与反重力维持既有本地归一化计数统计），对旧快照不强制清空也不再增量扫描 `~/.pi`。
 3. 在单元测试中注入文件访问记录器，断言执行用量刷新时对 `PI_CODING_AGENT_DIR` 与 `PI_CODING_AGENT_SESSION_DIR` 零读取。
 
 ### 2.2 热驻留下的 `/session` Token 差值与 `usage_update` 协同
