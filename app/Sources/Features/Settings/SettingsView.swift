@@ -60,7 +60,6 @@ struct SettingsView: View {
     @State private var reloadNotices: [Agent: String] = [:]
     @State private var copiedCommand: String?
     @State private var modelPanelAgent: Agent?
-    @State private var showingDesignLab = false
 
     var body: some View {
         NavigationSplitView {
@@ -134,10 +133,6 @@ struct SettingsView: View {
         .navigationSplitViewStyle(.balanced)
         .frame(minWidth: 620, idealWidth: 780, maxWidth: .infinity, minHeight: 420, idealHeight: 560, maxHeight: .infinity)
         .background(ResizableSettingsWindowHelper())
-        .sheet(isPresented: $showingDesignLab) {
-            DesignLab()
-                .environment(settings)
-        }
         .task {
             await notifications.refreshAuthorizationState()
         }
@@ -985,14 +980,6 @@ struct SettingsView: View {
                     Text("macOS 27")
                         .font(DS.Typography.code)
                         .foregroundStyle(DS.Color.contentSecondary)
-                }
-            }
-
-            settingsGroup("开发者工具") {
-                SettingRow("设计系统规范总览", subtitle: "查看 DESIGN.md 语义令牌、Liquid Glass 材质与组件状态矩阵（⇧⌘D）") {
-                    ActionButton("打开规范总览", variant: .secondary) {
-                        showingDesignLab = true
-                    }
                 }
             }
         }
