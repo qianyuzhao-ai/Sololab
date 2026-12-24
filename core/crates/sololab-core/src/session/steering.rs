@@ -126,8 +126,7 @@ impl<'a> Steering<'a> {
                     } else if frame["method"] == "session/update"
                         && frame["params"]["sessionId"] == link.session
                     {
-                        link.record_commands(&frame["params"]);
-                        turn.apply(self.state, &frame["params"]["update"]);
+                        link.apply_root_update(self.state, turn, &frame["params"]);
                     }
                 } else {
                     self.handle(&frame, turn);

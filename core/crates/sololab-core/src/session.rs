@@ -664,16 +664,32 @@ impl Link {
         self.pi_startup_echo.take().as_deref() == params["update"]["content"]["text"].as_str()
     }
 
-    fn record_commands(&mut self, params: &Value) {
+    fn record_commands(&mut self, params: &Value) -> bool {
         let update = &params["update"];
-        if update["sessionUpdate"] == "available_commands_update"
-            && (self.session.is_empty() || params["sessionId"] == self.session)
+        if update["sessionUpdate"] != "available_commands_update"
+            || !update["availableCommands"].is_array()
+            || (!self.session.is_empty() && params["sessionId"] != self.session)
         {
-            self.commands_session = params["sessionId"].as_str().map(String::from);
-            self.pending_commands = parse_slash_commands(&update["availableCommands"]);
-            self.label_pi_prompts();
-            self.has_pending_commands = true;
+            return false;
         }
+        self.commands_session = params["sessionId"].as_str().map(String::from);
+        self.pending_commands = parse_slash_commands(&update["availableCommands"]);
+        self.label_pi_prompts();
+        self.has_pending_commands = true;
+        true
+    }
+
+    // Updates can arrive after the prompt finishes, while an in-flight
+    // steering request is still awaiting its own response.
+    fn apply_root_update(&mut self, state: &Shared, turn: &mut Turn, params: &Value) {
+        if self.consume_startup_echo(params) {
+            return;
+        }
+        if self.record_commands(params) && self.provider == Provider::Pi {
+            self.publish_pi_commands(state);
+            return;
+        }
+        turn.apply(state, &params["update"]);
     }
 
     async fn new_probe(&mut self, cwd: &Path) -> Result<Value> {
@@ -815,21 +831,31 @@ impl Link {
             return Ok(cached);
         }
         // Never submit a user prompt while a stats request might still be in flight.
-        self.pi_report().await
+        self.pi_report(state).await
     }
 
-    async fn pi_report(&mut self) -> Result<Option<pi::Report>> {
-        let report = timeout(Duration::from_secs(3), self.command_report("/session"))
-            .await
-            .map_err(|_| "Pi 会话统计超时，消息尚未发送。")?;
+    async fn pi_report(&mut self, state: &Shared) -> Result<Option<pi::Report>> {
+        let report = timeout(Duration::from_secs(3), self.command_report("/session")).await;
+        // Only the report's text is private to the stats exchange. Command
+        // updates on the same session still belong to the visible composer.
+        if self.commands_session.as_deref() == Some(&self.session)
+            && state.lock().unwrap().view.available_commands != self.pending_commands
+        {
+            self.publish_pi_commands(state);
+        }
+        let report = report.map_err(|_| "Pi 会话统计超时，消息尚未发送。")?;
         Ok(report.ok().map(|text| pi::Report::parse(&text)))
     }
 
-    async fn pi_after_turn(&mut self, before: Option<&pi::Report>) -> Option<Value> {
+    async fn pi_after_turn(
+        &mut self,
+        state: &Shared,
+        before: Option<&pi::Report>,
+    ) -> Option<Value> {
         if !self.pi_reports_enabled() {
             return None;
         }
-        match self.pi_report().await {
+        match self.pi_report(state).await {
             Ok(after) => {
                 self.pi_baseline = after;
                 self.pi_baseline
@@ -1658,25 +1684,10 @@ impl Link {
                         self.reject_request(&frame)?
                     }
                 } else if active && method == "session/update" {
-                    let event = &params["update"];
                     if is_root {
-                        if self.consume_startup_echo(params) {
-                            continue;
-                        }
-                        self.record_commands(params);
-                        if self.provider == Provider::Pi
-                            && event["sessionUpdate"] == "available_commands_update"
-                        {
-                            self.publish_pi_commands(state);
-                            continue;
-                        }
-                        if self.provider != Provider::Pi
-                            || event["sessionUpdate"] != "current_mode_update"
-                        {
-                            turn.apply(state, event);
-                        }
+                        self.apply_root_update(state, &mut turn, params);
                     } else {
-                        turn.apply_child_update(state, incoming_sid, event);
+                        turn.apply_child_update(state, incoming_sid, &params["update"]);
                     }
                 }
             } else if let Some(req_id) = frame["id"].as_u64()
@@ -1714,7 +1725,7 @@ impl Link {
                         && result["stopReason"] == "end_turn"
                         && turn.cancel_deadline.is_none()
                     {
-                        self.pi_after_turn(before).await
+                        self.pi_after_turn(state, before).await
                     } else {
                         None
                     };
@@ -3998,7 +4009,7 @@ impl Turn {
                 if self.is_replay {
                     return;
                 }
-                if event.get("availableCommands").is_some() {
+                if event["availableCommands"].is_array() {
                     let parsed = parse_slash_commands(&event["availableCommands"]);
                     update(state, |v| {
                         v.available_commands = parsed;
@@ -4038,7 +4049,7 @@ impl Turn {
                 apply_catalog_to_state(state, &merged);
             }
             Some("current_mode_update") => {
-                if self.is_replay || self.skip_permissions {
+                if self.is_replay || self.skip_permissions || self.provider == Some(Provider::Pi) {
                     return;
                 }
                 if let Some(mode_id) = event["currentModeId"].as_str().filter(|s| !s.is_empty()) {
@@ -6030,6 +6041,15 @@ done
             );
             assert_eq!(guard.view.available_commands[1].name, "grill-me");
             assert_eq!(guard.view.available_commands[1].input_hint, "<topic>");
+        }
+
+        // Missing and malformed fields must not revoke an advertised command.
+        for event in [
+            json!({"sessionUpdate": "available_commands_update"}),
+            json!({"sessionUpdate": "available_commands_update", "availableCommands": null}),
+        ] {
+            turn.apply(&state, &event);
+            assert_eq!(state.lock().unwrap().view.available_commands.len(), 2);
         }
 
         // Explicit empty availableCommands list clears commands and keeps has_available_commands = true

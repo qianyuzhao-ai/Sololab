@@ -126,6 +126,7 @@ final class PiWorkspace {
     func piSteeringNeverCancelsOrDuplicates(outcome: String) async throws {
         let workspace = try PiWorkspace()
         defer { workspace.close() }
+        if outcome == "late" { try workspace.write("commands", "custom") }
         let chat = workspace.chat
         chat.draft = "hold"
         workspace.engine.send(chat)
@@ -139,6 +140,11 @@ final class PiWorkspace {
         #expect(frames.filter { $0 == "initialize" }.count == 1)
         #expect(frames.filter { $0 == "steering" }.count == 1)
         #expect(frames.filter { $0 == outcome }.count == (outcome == "promptRequired" ? 1 : 0))
+        if outcome == "late" {
+            #expect(chat.modeId == nil)
+            #expect(chat.availableCommands.map(\.name) == ["explain"])
+            #expect(chat.availableCommands.first?.source == "prompt")
+        }
         if outcome == "failed" {
             #expect(chat.queuedPrompts.map(\.text) == ["failed"])
         } else {

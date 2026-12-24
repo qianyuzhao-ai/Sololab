@@ -122,6 +122,9 @@ for line in sys.stdin:
             message("accepted")
         send(id=pending, result=dict(stopReason="end_turn"))
         pending = None
+        if outcome == "late":
+            update("current_mode_update", currentModeId="high")
+            update("available_commands_update", availableCommands=[dict(name="explain")])
         if outcome != "injected":
             send(id=req["id"], result=dict(outcome="injected" if outcome == "late" else outcome))
         continue
@@ -168,6 +171,8 @@ for line in sys.stdin:
         if action == "/session":
             if last == "timeout":
                 time.sleep(4)
+            if last == "revoke-on-report":
+                update("available_commands_update", availableCommands=[])
             identity = "alternate" if last == "/fork" else session_id
             total = turn * factor
             message(f"Session: {identity}\nMessages: {2*turn}\n"

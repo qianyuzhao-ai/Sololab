@@ -146,6 +146,18 @@ fn pi_revoking_commands_disables_reports_even_with_a_warm_baseline() {
 }
 
 #[test]
+fn pi_command_update_during_stats_reaches_chat_without_the_report() {
+    let f = Fixture::new();
+    let view = f.turn("revoke-on-report", None);
+    assert!(view.has_available_commands && view.available_commands.is_empty());
+    assert!(view.catalog.unwrap().available_commands.is_empty());
+    assert!(matches!(&view.blocks[..], [Output::Text { text }] if text == "ok"));
+    let next = f.turn("two", view.native);
+    assert_eq!(next.turn_usage.unwrap().total, None);
+    assert_eq!(f.log().matches("/session").count(), 2);
+}
+
+#[test]
 fn pi_loads_exact_id_on_second_page_and_never_falls_back_to_new() {
     for repeated in [false, true] {
         let f = Fixture::new();
