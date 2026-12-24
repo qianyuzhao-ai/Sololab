@@ -15,7 +15,7 @@
 
 ### 当前进度
 
-主应用当前版本为 [`0.2.0`](../CHANGELOG.md)，通过 UniFFI 静态链接同仓 Rust 内核，接入 Antigravity、Codex、Grok Build 和 Pi 四套 ACP 入口。应用支持本地 SQLite 持久化、CLI 历史同步与原 ID 续接、Chrome DevTools MCP 会话级浏览器授权、顶部语音输入、原生多屏截图矢量标注与视觉翻译、会话摘要与后台进程监管，以及 `480×460` 原生分屏自适应布局。首次运行请先执行 `./scripts/build-core.sh`，详见[客户端说明](../app/README.md)。
+主应用当前版本为 [`0.2.1`](../CHANGELOG.md)，通过 UniFFI 静态链接同仓 Rust 内核，接入 Antigravity、Codex、Grok Build 和 Pi 四套 ACP 入口。应用支持本地 SQLite 持久化、CLI 历史同步与原 ID 续接、Chrome DevTools MCP 会话级浏览器授权、顶部语音输入、原生多屏截图矢量标注与视觉翻译、会话摘要与后台进程监管，以及 `480×460` 原生分屏自适应布局。首次运行请先执行 `./scripts/build-core.sh`，详见[客户端说明](../app/README.md)。
 
 ---
 
