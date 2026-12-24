@@ -55,6 +55,11 @@ import Testing
                 echo init >> log
                 result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}}}' ;;
             *session/list*)
+                # pi-acp applies the previous probe's cwd to global lists.
+                if [ "$(basename "$0")" = pi-acp ] && [ -n "${probed:-}" ]; then
+                    echo scoped-list >> log
+                    exit 1
+                fi
                 version=3
                 if test -f changed; then version=5; fi
                 result='{"sessions":['
@@ -75,6 +80,7 @@ import Testing
                 fi
                 result='{"sessionId":"'"$key"'","models":{"currentModelId":"cached-model"}}' ;;
             *session/new*)
+                probed=1
                 result='{"sessionId":"probe","models":{"currentModelId":"cached-model"}}' ;;
             *) echo unexpected >> log; exit 1 ;;
             esac
@@ -92,7 +98,8 @@ import Testing
         await engine.start(autoSync: true)
         try #require(store.historyError == nil && store.launchStatus == nil)
         let initial = try events()
-        #expect(initial == ["init", "init", "load a", "init", "load b", "init", "load c"])
+        let discovery = agent == .pi ? ["init", "init"] : ["init"]
+        #expect(initial == discovery + ["init", "load a", "init", "load b", "init", "load c"])
         let chat = try #require(store.chats.first { $0.native?.sessionId == "b" })
         #expect(chat.agent == agent)
         #expect(chat.model == "cached-model" && chat.syncedAt == "3")
@@ -110,7 +117,7 @@ import Testing
         let second = RustCoreEngineClient(store: restored, endpoints: [agent: executable])
         defer { second.shutdown() }
         await second.start(autoSync: true)
-        #expect(try events() == initial + ["init"])
+        #expect(try events() == initial + discovery)
         let current = restored.current
         #expect(current.id == chat.id && current.draft == "unsent" && current.title == "mine")
         try Data().write(to: root.appendingPathComponent("changed"))
@@ -126,7 +133,7 @@ import Testing
         #expect(current.syncError == nil && current.syncedAt == "5")
         #expect(current.blocks == [.prompt("first", []), .prose("updated")])
         #expect(current.draft == "unsent" && current.title == "mine")
-        #expect(try events() == initial + ["init", "init", "load b", "init", "load b"])
+        #expect(try events() == initial + discovery + ["init", "load b", "init", "load b"])
     }
 
     @Test func unavailableCLIEndsLaunchAndPreservesDraft() async {

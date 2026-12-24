@@ -10,7 +10,7 @@ final class PiWorkspace {
     let engine: RustCoreEngineClient
     var chat: Conversation { store.current }
 
-    init() throws {
+    init(persist: Bool = false) throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         self.root = root
@@ -21,7 +21,9 @@ final class PiWorkspace {
         try FileManager.default.copyItem(at: fixture, to: endpoint)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: endpoint.path)
         let project = WorkspaceProject(name: "Test", path: root.path)
-        store = WorkbenchStore(chats: [Conversation("测试", .pi, project: project.name)], projects: [project])
+        let db = persist ? try WorkspaceDb(path: root.appendingPathComponent("workspace.db").path,
+                                            legacyProjects: nil, legacySidebar: nil) : nil
+        store = WorkbenchStore(chats: [Conversation("测试", .pi, project: project.name)], projects: [project], database: db)
         engine = RustCoreEngineClient(store: store, endpoints: [.pi: endpoint])
     }
 
@@ -313,5 +315,95 @@ extension PiWorkspace {
         workspace.engine.send(chat)
         try await workspace.wait { !chat.running }
         #expect(chat.blocks.last == .prose("ok"))
+    }
+}
+
+@MainActor struct PiBranchTests {
+    @Test func forkKeepsOriginalIDPausesQueueAndArchivesAReadOnlySnapshot() async throws {
+        let workspace = try PiWorkspace(persist: true)
+        defer { workspace.close() }
+        let chat = workspace.chat
+        try workspace.write("commands", "fork")
+        try workspace.write("replay", "anchor")
+        chat.draft = "anchor"
+        workspace.engine.send(chat)
+        try await workspace.wait { !chat.running }
+        let native = try #require(chat.native)
+        let usage = chat.usage
+        chat.draft = "/fork"
+        workspace.engine.send(chat)
+        let queued = QueuedPrompt(text: "must not run")
+        chat.queuedPrompts = [queued]
+        let file = try workspace.write("sample.md", "draft file")
+        chat.files = [file]
+        chat.draft = "keep me"
+        try await workspace.wait { !chat.running }
+        let saved = chat.blocks
+        #expect(chat.piBranchStatus == .awaitingRecovery && chat.isComposerLocked)
+        #expect(chat.native == native && chat.syncedAt == nil && chat.usage == usage)
+        #expect(chat.queuedPrompts == [queued] && !workspace.trace.contains(queued.text))
+        #expect(chat.availableCommands.isEmpty && chat.contextUsage == nil)
+        workspace.engine.send(chat)
+        #expect(chat.draft == "keep me" && chat.files == [file] && !chat.running)
+        let db = try WorkspaceDb(path: workspace.root.appendingPathComponent("workspace.db").path,
+                                 legacyProjects: nil, legacySidebar: nil)
+        let restored = WorkbenchStore(chats: [], database: db)
+        let pending = try #require(restored.chats.first { $0.id == chat.id })
+        #expect(pending.piBranchStatus == .awaitingRecovery && pending.blocks == saved && pending.isComposerLocked)
+        #expect(pending.files == [file] && pending.draft == "keep me")
+        await workspace.engine.sync(chat, checkAccess: true)
+        #expect(chat.blocks == saved && chat.piBranchStatus == .awaitingRecovery)
+        workspace.store.toggleProject("Test")
+        await workspace.engine.refreshPiBranches(in: chat)
+        #expect(workspace.store.current === chat && chat.native == native && chat.blocks == saved)
+        #expect(workspace.store.isProjectExpanded("Test"))
+        let fork = try #require(workspace.store.chats.first { $0.native?.sessionId == "forked" })
+        await workspace.engine.sync(fork)
+        #expect(fork.blocks.first == .prompt("new branch", []))
+        #expect(chat.native == native && chat.piBranchStatus == .awaitingRecovery)
+        try workspace.write("replay", "")
+        await workspace.engine.recoverOriginalPiSession(chat)
+        #expect(chat.blocks == saved && chat.isComposerLocked && chat.syncError != nil)
+        #expect(workspace.store.archivedLocalChats.isEmpty)
+        try workspace.write("replay", "anchor")
+        await workspace.engine.recoverOriginalPiSession(chat)
+        #expect(chat.native == native && !chat.isComposerLocked && chat.piBranchStatus == nil)
+        #expect(chat.blocks == [.prompt("anchor", []), .prose("reply")])
+        #expect(chat.draft == "keep me" && chat.files == [file] && chat.queuedPrompts == [queued])
+        let snapshot = try #require(workspace.store.archivedLocalChats.first?.chat)
+        #expect(snapshot.id != chat.id.uuidString && snapshot.native == nil && snapshot.piBranchStatus == .snapshot)
+        #expect(snapshot.blocks.map(Block.init) == saved && snapshot.usage.isEmpty)
+        let reopened = WorkbenchStore(chats: [], database: db)
+        #expect(reopened.chats.first { $0.id == chat.id }?.piBranchStatus == nil)
+        #expect(reopened.archivedLocalChats.count == 1)
+        let copy = try #require(reopened.unarchiveLocalChat(id: snapshot.id))
+        #expect(copy.blocks == saved && copy.isComposerLocked && copy.native == nil)
+        #expect(reopened.chats.contains { $0.id == chat.id && $0.native == native })
+    }
+
+    @Test(arguments: [true, false])
+    func changedReplayProtectsDraftDuringSyncAndColdSend(syncFirst: Bool) async throws {
+        let workspace = try PiWorkspace()
+        defer { workspace.close() }
+        let chat = workspace.chat
+        chat.draft = "original prompt"
+        workspace.engine.send(chat)
+        try await workspace.wait { !chat.running }
+        let saved = chat.blocks
+        let native = try #require(chat.native)
+        workspace.engine.releaseSession(chat)
+        try workspace.write("replay", "different prompt")
+        chat.draft = "don't send"
+        if syncFirst {
+            await workspace.engine.sync(chat)
+        } else {
+            workspace.engine.send(chat)
+            try await workspace.wait { !chat.running }
+        }
+        #expect(chat.piBranchStatus == .awaitingRecovery && chat.native == native)
+        #expect(chat.draft == "don't send" && chat.blocks == saved && !workspace.trace.contains("don't send"))
+        await workspace.engine.recoverOriginalPiSession(chat)
+        #expect(!chat.isComposerLocked && chat.native == native && chat.draft == "don't send")
+        #expect(workspace.store.archivedLocalChats.first?.chat.blocks.map(Block.init) == saved)
     }
 }

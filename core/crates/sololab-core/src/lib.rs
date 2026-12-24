@@ -536,6 +536,8 @@ pub struct TurnView {
     pub pi_notices: Vec<String>,
     #[uniffi(default = false)]
     pub pi_compacted: bool,
+    #[uniffi(default = false)]
+    pub pi_branch_changed: bool,
     pub available_commands: Vec<SlashCommandItem>,
     pub has_available_commands: bool,
     #[uniffi(default = false)]

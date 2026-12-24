@@ -6,6 +6,8 @@ import SololabCore
     func loadPiCommands(in chat: Conversation) async
     func resolveModel(_ id: String, for agent: Agent) async throws -> ModelOption
     func sync(_ chat: Conversation, checkAccess: Bool) async
+    func refreshPiBranches(in chat: Conversation) async
+    func recoverOriginalPiSession(_ chat: Conversation) async
     func confirmPiAttachments(_ confirmation: PiAttachmentConfirmation, in chat: Conversation)
     func send(_ chat: Conversation)
     func submitAnswers(_ text: String, in chat: Conversation)
@@ -28,6 +30,8 @@ import SololabCore
 }
 
 extension CoreEngineClient {
+    func refreshPiBranches(in chat: Conversation) async {}
+    func recoverOriginalPiSession(_ chat: Conversation) async {}
     func loadPiCommands(in chat: Conversation) async {}
     func resolveModel(_ id: String, for agent: Agent) async throws -> ModelOption {
         throw HistoryError.Unavailable(message: "当前连接无法读取模型配置。")

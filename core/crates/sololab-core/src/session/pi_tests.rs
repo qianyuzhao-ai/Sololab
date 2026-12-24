@@ -528,3 +528,28 @@ fn pi_answer_is_bound_to_worker_raw_id_and_option_not_label() {
         json!({"id":"7", "outcome":"selected", "optionId":"choice-2"})
     );
 }
+
+#[test]
+fn pi_session_changes_retire_the_link_and_do_not_relabel_the_original() {
+    let f = Fixture::new();
+    fs::write(f.root.join("commands"), "fork").unwrap();
+    let first = f.turn("ordinary", None);
+    assert!(!first.pi_branch_changed);
+    let native = first.native.unwrap();
+    let fork = f.turn("/fork", Some(native.clone()));
+    assert!(fork.pi_branch_changed);
+    assert!(fork.turn_usage.is_none() && fork.context_usage.is_none());
+    assert_eq!(fork.native, Some(native.clone()));
+    assert!(!f.engine.has_warm_link("chat".into()));
+    let _ = f.engine.discover_catalog().unwrap();
+    let entries = f.engine.list_history().unwrap();
+    let other = entries
+        .iter()
+        .find(|e| e.native.session_id == "forked")
+        .unwrap();
+    let replay = f.engine.read_history(other.native.clone()).unwrap();
+    assert!(
+        matches!(replay.blocks.first(), Some(Output::Prompt {text, ..}) if text == "new branch")
+    );
+    assert!(entries.iter().any(|e| e.native == native));
+}

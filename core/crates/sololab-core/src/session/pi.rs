@@ -290,3 +290,122 @@ pub(super) fn notice(event: &Value, text: &str) -> Option<String> {
     }
     None
 }
+
+impl Link {
+    fn pi_branch_changed(&mut self, state: &Shared) {
+        self.discard_after_turn = true;
+        self.pi_baseline = None;
+        self.previous_cost = None;
+        update(state, |view| {
+            view.pi_branch_changed = true;
+            view.context_usage = None;
+            view.session_title = None;
+            // These counters may belong to two different native Pi sessions.
+            view.turn_usage = None;
+        });
+    }
+
+    /// A Pi extension can replace the underlying session without changing the
+    /// ACP session ID. Never bind a new ID based on a report or assistant text.
+    pub(super) async fn verify_pi_turn(
+        &mut self,
+        program: &Program,
+        state: &Shared,
+        before: Option<&Report>,
+        local: Vec<Output>,
+        advertised: bool,
+        command: Option<&str>,
+    ) {
+        let reports = before.zip(self.pi_baseline.as_ref());
+        if reports.is_some_and(|(old, new)| {
+            old.session
+                .as_ref()
+                .zip(new.session.as_ref())
+                .is_some_and(|(a, b)| a != b)
+        }) {
+            self.pi_branch_changed(state);
+            return;
+        }
+        let same_session =
+            reports.is_some_and(|(old, new)| old.session.is_some() && old.session == new.session);
+        let native = {
+            let guard = state.lock().unwrap();
+            let view = &guard.view;
+            let title_changed =
+                !local.is_empty() && view.session_title.is_some() && command != Some("name");
+            let local_dialog = view
+                .turn_cursor
+                .as_ref()
+                .is_some_and(|c| c.pi_local_command);
+            if view.pi_compacted || !(title_changed || (advertised && !local_dialog)) {
+                return;
+            }
+            let Some(native) = guard.bound.clone() else {
+                return;
+            };
+            native
+        };
+        // navigateTree keeps the same ID and its counters include abandoned
+        // branches. Verify possible changes with a separate read-only ACP load.
+        let replay = timeout(Duration::from_secs(8), read(program, &native, false)).await;
+        let Ok(Ok(replay)) = replay else {
+            // A cold send will reconcile again before it can submit anything.
+            self.discard_after_turn = true;
+            self.pi_baseline = None;
+            return;
+        };
+        let count_prompts = |blocks: &[Output]| {
+            blocks
+                .iter()
+                .filter(|b| matches!(b, Output::Prompt { .. }))
+                .count()
+        };
+        let prior_count = count_prompts(&local);
+        match history::reconcile_for_provider(Provider::Pi, local, replay.blocks) {
+            Err(HistoryError::PiBranchChanged) => self.pi_branch_changed(state),
+            Err(_) => {
+                self.discard_after_turn = true;
+                self.pi_baseline = None;
+            }
+            Ok(merged)
+                if advertised && same_session && count_prompts(&merged) == prior_count + 1 =>
+            {
+                // Templates, skills and extensions can expand the submitted
+                // command. Only bind the one new user message when the entire
+                // prefix reconciled and the fresh assistant reply also agrees.
+                let Some(index) = merged
+                    .iter()
+                    .rposition(|b| matches!(b, Output::Prompt { .. }))
+                else {
+                    return;
+                };
+                let Output::Prompt { text, .. } = &merged[index] else {
+                    return;
+                };
+                let answer = |blocks: &[Output]| {
+                    blocks
+                        .iter()
+                        .filter_map(|b| match b {
+                            Output::Text { text } => Some(text.as_str()),
+                            _ => None,
+                        })
+                        .collect::<String>()
+                };
+                let replayed = answer(&merged[index + 1..]);
+                update(state, |view| {
+                    if !replayed.is_empty()
+                        && replayed == answer(&view.blocks)
+                        && !view
+                            .blocks
+                            .iter()
+                            .any(|b| matches!(b, Output::Prompt { .. }))
+                    {
+                        view.turn_cursor.get_or_insert_default().pi_replay_digest =
+                            Some(replay_digest(text));
+                    }
+                });
+            }
+            Ok(_) => {}
+        }
+    }
+}

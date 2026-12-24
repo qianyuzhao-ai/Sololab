@@ -41,7 +41,7 @@ struct ConversationView: View {
     var body: some View {
         VStack(spacing: 0) {
             // Keep the failure reason visible even when a cached transcript is scrolled to the end.
-            if let error = chat.syncError {
+            if let error = chat.syncError, chat.piBranchStatus == nil {
                 SessionSyncFailureView(
                     chat: chat,
                     reason: error,
@@ -159,7 +159,9 @@ struct ConversationView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 GlassEffectContainer(spacing: DS.Space.md) {
                     Group {
-                        if chat.isComposerLocked {
+                        if let branch = chat.piBranchStatus {
+                            piBranchPanel(branch)
+                        } else if chat.isComposerLocked {
                             lockedComposer
                         } else {
                             Composer(
@@ -197,6 +199,46 @@ struct ConversationView: View {
                 }
             }
         }
+    }
+
+    private func piBranchPanel(_ status: PiBranchStatus) -> some View {
+        VStack(alignment: .leading, spacing: DS.Space.md) {
+            if status == .snapshot {
+                Label("Pi 分支快照 · 只读", systemImage: "archivebox")
+                    .font(DS.Typography.controlSemibold)
+                Text("这里保留了同步前的完整记录。请从侧栏选择原会话或新分支继续。")
+                    .font(DS.Typography.control)
+                    .foregroundStyle(DS.Color.contentSecondary)
+            } else {
+                Label("检测到 Pi 扩展切换了会话分支", systemImage: "arrow.triangle.branch")
+                    .font(DS.Typography.controlSemibold)
+                Text("刷新侧栏可加载新分支。从原分支同步会按原 ID 加载当前记录，并将这里的内容另存为只读快照。草稿和队列会保留。")
+                    .font(DS.Typography.control)
+                    .foregroundStyle(DS.Color.contentSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let notice = chat.syncError ?? chat.piBranchNotice {
+                    Text(verbatim: notice)
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(DS.Color.contentSecondary)
+                        .textSelection(.enabled)
+                }
+                HStack(spacing: DS.Space.md) {
+                    ActionButton("刷新侧栏", systemImage: "arrow.clockwise", variant: .primary) {
+                        Task { await engine.refreshPiBranches(in: chat) }
+                    }
+                    ActionButton("从原分支同步") {
+                        Task { await engine.recoverOriginalPiSession(chat) }
+                    }
+                    .disabled(projectInfo?.directoryMissing == true)
+                    if chat.syncing { ProgressView().controlSize(.small) }
+                }
+                .disabled(chat.syncing)
+            }
+        }
+        .foregroundStyle(DS.Color.contentPrimary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(DS.Space.xl)
+        .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.lg, style: .continuous))
     }
 
     private var lockedComposer: some View {

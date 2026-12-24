@@ -680,7 +680,23 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
     var syncing = false
     var syncError: String?
     var isExternallyLocked = false
-    var isComposerLocked: Bool { isExternallyLocked || syncError != nil }
+    var piBranchStatus: PiBranchStatus?
+    var piBranchNotice: String?
+    var isComposerLocked: Bool { isExternallyLocked || syncError != nil || piBranchStatus != nil }
+
+    func markPiBranchChange() {
+        guard agent == .pi, native != nil, piBranchStatus != .snapshot else { return }
+        piBranchStatus = .awaitingRecovery
+        piBranchNotice = nil
+        syncError = nil
+        syncedAt = nil
+        piCommandRequest = nil
+        piCommandScope = nil
+        piEnvironment = nil
+        availableCommands = []
+        contextUsage = nil
+    }
+
     var attachmentCheckID: UUID?
     var attachmentConfirmation: PiAttachmentConfirmation?
     var composerNotice: String?

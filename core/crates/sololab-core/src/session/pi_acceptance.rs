@@ -9,6 +9,7 @@ struct IsolatedPi {
     cwd: PathBuf,
     engine: Engine,
     native: Option<NativeSession>,
+    cached: Vec<Output>,
 }
 
 impl Drop for IsolatedPi {
@@ -59,6 +60,7 @@ exec /usr/bin/env -i HOME="$base" PATH="/usr/bin:/bin:/opt/homebrew/bin:/usr/loc
             cwd,
             engine,
             native: None,
+            cached: vec![],
         };
         let catalog = fixture.engine.discover_catalog().unwrap();
         assert_eq!(
@@ -92,6 +94,18 @@ exec /usr/bin/env -i HOME="$base" PATH="/usr/bin:/bin:/opt/homebrew/bin:/usr/loc
         self.answering(text, None)
     }
 
+    fn tracked(&mut self, text: &str) -> TurnView {
+        let view = self.turn(text);
+        self.cached.push(Output::Prompt {
+            text: text.into(),
+            files: vec![],
+            local_paths: vec![],
+            cursor: view.turn_cursor.clone(),
+        });
+        self.cached.extend_from_slice(&view.blocks);
+        view
+    }
+
     fn answering(&mut self, text: &str, mut choice: Option<&str>) -> TurnView {
         let start = Instant::now();
         assert_eq!(
@@ -101,7 +115,7 @@ exec /usr/bin/env -i HOME="$base" PATH="/usr/bin:/bin:/opt/homebrew/bin:/usr/loc
                 text.into(),
                 vec![],
                 self.native.clone(),
-                vec![],
+                self.cached.clone(),
                 None
             ),
             None
@@ -384,4 +398,127 @@ fn isolated_pi_extensions() {
             })
             .collect::<Vec<_>>()
     );
+}
+
+#[test]
+#[ignore = "requires managed pi-acp and isolated fixtures"]
+fn isolated_pi_branch() {
+    fn prompts(blocks: &[Output]) -> Vec<&str> {
+        blocks
+            .iter()
+            .filter_map(|b| match b {
+                Output::Prompt { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+    for action in ["fork", "tree", "new", "switch"] {
+        let mut pi = IsolatedPi::new();
+        pi.install_examples();
+        pi.tracked("anchor");
+        let mark = pi.tracked("/fixture-branch mark");
+        assert!(
+            !mark.pi_branch_changed && mark.pi_notices.iter().any(|n| n.contains("fixture marked"))
+        );
+        pi.tracked("original branch");
+        let view = pi.tracked(&format!("/fixture-branch {action}"));
+        assert!(
+            view.pi_branch_changed,
+            "{action}: {:?}, {:?}",
+            view.blocks, view.pi_notices
+        );
+        assert!(view.turn_usage.is_none());
+        assert!(!pi.engine.has_warm_link("test".into()));
+        if action == "switch" {
+            assert!(
+                view.pi_notices
+                    .iter()
+                    .any(|n| n.contains("fixture switched"))
+            );
+        }
+        let original = pi.native.as_ref().unwrap();
+        let old = pi.reload();
+        let entries = pi.engine.list_history().unwrap();
+        assert!(entries.iter().any(|e| &e.native == original));
+        assert!(entries.iter().all(|e| Path::new(&e.native.cwd) == pi.cwd));
+        eprintln!(
+            "{action}: original prompts {:?}, listed {} sessions",
+            prompts(&old),
+            entries.len()
+        );
+        if action == "tree" {
+            assert_eq!(entries.len(), 1);
+            assert_eq!(prompts(&old), ["anchor", "tree branch"]);
+            assert!(matches!(
+                history::reconcile_for_provider(Provider::Pi, pi.cached.clone(), old),
+                Err(HistoryError::PiBranchChanged)
+            ));
+        } else {
+            assert_eq!(entries.len(), 2);
+            assert_eq!(prompts(&old), ["anchor", "original branch"]);
+            let branch = entries.into_iter().find(|e| &e.native != original).unwrap();
+            let other = pi.engine.read_history(branch.native).unwrap();
+            let expected = match action {
+                "fork" => vec!["anchor", "forked branch"],
+                "switch" => vec!["anchor", "switch branch"],
+                _ => vec!["new branch"],
+            };
+            assert_eq!(prompts(&other.blocks), expected);
+            // Explicitly resume only the original session after the user
+            // has chosen that recovery path.
+            pi.cached = old;
+            let continued = pi.tracked("continue original");
+            assert!(!continued.pi_branch_changed);
+            assert_eq!(
+                prompts(&pi.reload()),
+                ["anchor", "original branch", "continue original"]
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires managed pi-acp and isolated fixtures"]
+fn isolated_pi_expansion() {
+    let mut pi = IsolatedPi::new();
+    let agent = pi.root.join("agent");
+    fs::create_dir_all(agent.join("prompts")).unwrap();
+    fs::write(agent.join("prompts/explain.md"), "Explain this: $ARGUMENTS").unwrap();
+    fs::create_dir_all(agent.join("skills/example")).unwrap();
+    fs::write(
+        agent.join("skills/example/SKILL.md"),
+        "---\nname: example\ndescription: Controlled test\n---\nOnly a simple example.",
+    )
+    .unwrap();
+    let first = pi.tracked("anchor");
+    assert!(
+        first
+            .available_commands
+            .iter()
+            .any(|c| c.name == "explain" && c.source.as_deref() == Some("prompt"))
+    );
+    assert!(
+        first
+            .available_commands
+            .iter()
+            .any(|c| c.name == "skill:example")
+    );
+    for command in ["/explain hello", "/skill:example abc"] {
+        let reply = pi.tracked(command);
+        assert!(!reply.pi_branch_changed);
+        assert!(
+            reply
+                .turn_cursor
+                .as_ref()
+                .is_some_and(|c| c.pi_replay_digest.is_some())
+        );
+        assert!(pi.engine.has_warm_link("test".into()));
+    }
+    let replay = pi.reload();
+    assert!(matches!(&replay[2], Output::Prompt { text, .. } if text == "Explain this: hello"));
+    assert!(
+        matches!(&replay[4], Output::Prompt { text, .. } if text.contains("Only a simple example."))
+    );
+    let merged = history::reconcile_for_provider(Provider::Pi, pi.cached.clone(), replay).unwrap();
+    assert_eq!(merged, pi.cached);
 }

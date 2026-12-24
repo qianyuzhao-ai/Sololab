@@ -31,6 +31,12 @@ pub struct HistoryReplay {
     pub catalog: Option<super::SessionCatalog>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, Serialize, Deserialize)]
+pub enum PiBranchStatus {
+    AwaitingRecovery,
+    Snapshot,
+}
+
 #[derive(Clone, uniffi::Record, Serialize, Deserialize)]
 pub struct ChatRecord {
     #[serde(default)]
@@ -74,6 +80,9 @@ pub struct ChatRecord {
     #[serde(default)]
     #[uniffi(default = [])]
     pub usage: Vec<super::TurnUsage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[uniffi(default = None)]
+    pub pi_branch_status: Option<PiBranchStatus>,
 }
 
 fn deserialize_chat_blocks<'de, D: serde::Deserializer<'de>>(
@@ -114,6 +123,8 @@ pub struct ArchivedChatRecord {
 pub enum HistoryError {
     #[error("已在另一个应用中打开，请先在那边关闭会话，才能在这里继续。")]
     InUse,
+    #[error("检测到 Pi 会话分支发生变化，已保留本地记录。")]
+    PiBranchChanged,
     #[error("{message}")]
     Unavailable { message: String },
 }
@@ -616,7 +627,7 @@ pub fn reconcile_for_provider(
     reconcile_inner(local, remote, provider == crate::Provider::Pi)
 }
 
-fn pi_control(name: &str) -> bool {
+pub(crate) fn pi_control(name: &str) -> bool {
     matches!(name, "session" | "compact" | "autocompact" | "export" | "name"
         | "queue" | "steering" | "follow-up" | "changelog")
 }
@@ -767,6 +778,13 @@ fn reconcile_inner(
             local_only[ni].push(oi);
         } else if old_turn.ephemeral_slash {
             continue;
+        } else if pi && ni < new.len() && !new[ni].text.is_empty()
+            && !old_turn.text.starts_with(new[ni].text)
+            && matches!(&local[old_turn.start], Output::Prompt { files, .. } if files.is_empty())
+        {
+            // Distinct user prompts at the same position indicate a branch.
+            // Missing tails, partial text and altered file content do not.
+            return Err(HistoryError::PiBranchChanged);
         } else {
             return Err(failure("CLI 回放与本地记录不一致，已保留本地记录。"));
         }
@@ -867,6 +885,26 @@ mod tests {
         expected.push(prompt("d"));
         assert_eq!(check(saved, replay.clone()).unwrap(), expected);
         assert_eq!(check(expected.clone(), replay).unwrap(), expected);
+    }
+
+    #[test]
+    fn pi_distinguishes_a_branch_from_truncation_and_other_agents() {
+        let local = vec![prompt("same"), reply("ok"), prompt("second question")];
+        let branch = vec![prompt("same"), reply("ok"), prompt("different")];
+        assert!(matches!(
+            reconcile_for_provider(crate::Provider::Pi, local.clone(), branch.clone()),
+            Err(HistoryError::PiBranchChanged)
+        ));
+        assert!(matches!(
+            reconcile_for_provider(crate::Provider::Codex, local.clone(), branch),
+            Err(HistoryError::Unavailable { .. })
+        ));
+        for replay in [vec![], vec![prompt("same")], vec![prompt("same"), prompt("second")]] {
+            assert!(matches!(
+                reconcile_for_provider(crate::Provider::Pi, local.clone(), replay),
+                Err(HistoryError::Unavailable { .. })
+            ));
+        }
     }
 
     #[test]
@@ -1117,6 +1155,7 @@ mod tests {
             source_title: Some("归档测试".into()),
             last_reply_at: Some(123.0),
             usage: vec![],
+            pi_branch_status: None,
         };
         db.save_chat(chat.clone()).unwrap();
         assert_eq!(db.load_chats().unwrap().len(), 1);
@@ -1167,6 +1206,7 @@ mod tests {
             source_title: Some("旧版归档".into()),
             last_reply_at: None,
             usage: vec![],
+            pi_branch_status: None,
         };
         let added_legacy = db.cache_history(vec![legacy_row]).unwrap();
         assert!(added_legacy.is_empty());
@@ -1203,6 +1243,7 @@ mod tests {
             source_title: None,
             last_reply_at: None,
             usage: vec![],
+            pi_branch_status: None,
         };
         db.save_chat(codex_chat.clone()).unwrap();
         db.delete_chat_without_archive(

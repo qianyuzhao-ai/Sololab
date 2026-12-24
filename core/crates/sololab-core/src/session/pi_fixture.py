@@ -12,7 +12,7 @@ def send(**frame):
 
 
 def update(kind, **fields):
-    send(method="session/update", params=dict(sessionId="s", update=dict(sessionUpdate=kind, **fields)))
+    send(method="session/update", params=dict(sessionId=session_id, update=dict(sessionUpdate=kind, **fields)))
 
 
 def message(text):
@@ -30,7 +30,9 @@ def models(active="alpha/0"):
 
 
 assert os.environ["PI_SKIP_VERSION_CHECK"] == "1"
-root = Path(__file__).parent
+root = Path(__file__).parent.resolve()
+session_id = "s"
+last_cwd = None
 environment = "Pi environment"
 if (root / "commands").exists():
     environment += "\n## Prompts\n- /explain\n"
@@ -65,7 +67,9 @@ for line in sys.stdin:
                                                                      image=not (root / "no-image").exists()),
                                              sessionCapabilities=dict(close={}, list={})))
     elif method == "session/new":
-        result = dict(sessionId="s", _meta=dict(piAcp=dict(startupInfo=environment)), configOptions=[
+        assert req["params"]["mcpServers"] == []
+        last_cwd = req["params"]["cwd"]
+        result = dict(sessionId=session_id, _meta=dict(piAcp=dict(startupInfo=environment)), configOptions=[
             dict(id="thought_level", currentValue="high", options=[dict(value="high")])])
         if (root / "many").exists():
             result.update(configOptions=models(), modes=dict(currentModeId="high"))
@@ -77,16 +81,29 @@ for line in sys.stdin:
             continue
         result = dict(configOptions=models("alpha/0" if value == "beta/4" else value))
     elif method == "session/list":
-        assert req["params"]["cwd"] == os.getcwd()
+        if "cwd" in req["params"]:
+            assert req["params"]["cwd"] == os.getcwd()
+            cwd = os.getcwd()
+        else:
+            # A global list on pi-acp is scoped to the last opened directory.
+            assert last_cwd is None
+            cwd = str(root)
         second = req["params"].get("cursor") == "next"
-        result = dict(sessions=[dict(sessionId="s" if second else "other", cwd=os.getcwd(), title="same")])
+        other = "forked" if (root / "forked").exists() else "other"
+        result = dict(sessions=[dict(sessionId="s" if second else other, cwd=cwd, title="same")])
         if not second or os.path.exists("repeat"):
             result["nextCursor"] = "next"
     elif method == "session/load":
-        assert req["params"]["sessionId"] == "s" and req["params"]["cwd"] == os.getcwd()
+        assert req["params"]["mcpServers"] == []
+        session_id = req["params"]["sessionId"]
+        last_cwd = req["params"]["cwd"]
+        assert session_id in ("s", "forked") and last_cwd == os.getcwd()
         replay = (root / "replay").read_text() if (root / "replay").exists() else "selected"
-        update("user_message_chunk", content=dict(type="text", text=replay))
-        message("reply")
+        if session_id == "forked":
+            replay = "new branch"
+        if replay:
+            update("user_message_chunk", content=dict(type="text", text=replay))
+            message("reply")
         result = {}
     elif method == "session/close":
         result = {}
@@ -145,7 +162,9 @@ for line in sys.stdin:
         if action == "/session":
             if last == "timeout":
                 time.sleep(4)
-            message(f"Tokens: in {3*turn}, out {2*turn}, cache read {4*turn}, cache write {turn}, total {10*turn}")
+            identity = "alternate" if last == "/fork" else session_id
+            message(f"Session: {identity}\nMessages: {2*turn}\n"
+                    f"Tokens: in {3*turn}, out {2*turn}, cache read {4*turn}, cache write {turn}, total {10*turn}")
         else:
             blocks = req["params"]["prompt"]
             if action == "inspect":
@@ -158,6 +177,8 @@ for line in sys.stdin:
                 (root / "replay").write_text(replay)
             last = action
             turn = 0 if action == "/compact" else turn + 1
+            if action == "/fork":
+                (root / "forked").touch()
             if action == "revoke":
                 update("available_commands_update", availableCommands=[])
             update("usage_update", used=42, size=100, cost=dict(amount=turn/4, currency="USD"))
@@ -167,6 +188,8 @@ for line in sys.stdin:
                                                             uri="file:///test.html", mimeType="text/html"))
             elif action == "/compact":
                 message("Compaction completed.")
+            elif action == "ordinary":
+                message("Session: imaginary\nMessages: 0")
             else:
                 message("ok")
         result = dict(stopReason="end_turn")

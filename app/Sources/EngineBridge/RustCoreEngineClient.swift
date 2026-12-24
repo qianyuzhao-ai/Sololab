@@ -385,6 +385,33 @@ import SololabCore
         return try await client.readArchived(native)
     }
 
+    func recoverOriginalPiSession(_ chat: Conversation) async {
+        guard chat.agent == .pi, chat.piBranchStatus == .awaitingRecovery else { return }
+        await clients[.pi]?.sync(chat, recoverPiBranch: true)
+        applyDeferredReloadIfIdle(for: .pi)
+    }
+
+    func refreshPiBranches(in chat: Conversation) async {
+        guard chat.agent == .pi, chat.piBranchStatus == .awaitingRecovery, !chat.syncing,
+              !chat.running, let native = chat.native, let store, let client = clients[.pi] else { return }
+        chat.syncing = true
+        defer {
+            chat.syncing = false
+            applyDeferredReloadIfIdle(for: .pi)
+        }
+        let entries = await client.refreshSidebar()
+        guard !Task.isCancelled, clients[.pi] === client, chat.native == native else { return }
+        chat.syncError = nil
+        if let reason = store.historyErrors[.pi] {
+            chat.piBranchNotice = reason
+            return
+        }
+        if let project = chat.project, !store.isProjectExpanded(project) { store.toggleProject(project) }
+        chat.piBranchNotice = entries.contains { $0.native.cwd == native.cwd && $0.native.sessionId != native.sessionId }
+            ? "侧栏已刷新。请选择需要继续的会话，当前记录仍保留在这里。"
+            : "未找到同目录的其他会话。树内切换可能沿用原 ID，可从原分支同步。"
+    }
+
     func refreshSidebar(for agent: Agent = .agy) async {
         await clients[agent]?.refreshSidebar()
     }
@@ -931,7 +958,11 @@ import SololabCore
                             chat.pendingInterjection = fallbackItem
                         }
                     }
-                    if let remoteTitle = view.sessionTitle, !remoteTitle.isEmpty {
+                    if !view.running && view.piBranchChanged {
+                        holdQueue = true
+                        chat.markPiBranchChange()
+                    }
+                    if !view.piBranchChanged, let remoteTitle = view.sessionTitle, !remoteTitle.isEmpty {
                         let followsRemote = chat.title == "新聊天"
                             || chat.title == chat.sourceTitle
                             || (!isEphemeral && chat.title == suggestedTitle)
@@ -1086,7 +1117,7 @@ import SololabCore
                         let completedNormally = view.submitted
                             && report.failure == nil
                             && !view.sessionInUse
-                            && !chat.isExternallyLocked
+                            && !chat.isComposerLocked
                             && view.diagnostic == nil
                             && !endedWithNote
 
@@ -1255,12 +1286,15 @@ import SololabCore
         return (replay.0.map(Block.init), replay.1, replay.2, replay.3, replay.4, replay.5, replay.6, replay.7)
     }
 
-    func sync(_ chat: Conversation, checkAccess: Bool = false) async {
+    func sync(_ chat: Conversation, checkAccess: Bool = false, recoverPiBranch: Bool = false) async {
         guard !closed, chat.agent == agent, let native = chat.native, !chat.running, !chat.syncing else { return }
+        if recoverPiBranch {
+            guard agent == .pi, chat.piBranchStatus == .awaitingRecovery else { return }
+        } else if chat.piBranchStatus != nil { return }
         let item = versions[native.sessionId]
         let version = item?.native == native ? item?.updatedAt : nil
         // Codex can acquire a writer without changing the transcript timestamp.
-        if !(checkAccess && agent == .codex), !chat.isExternallyLocked,
+        if !recoverPiBranch, !(checkAccess && agent == .codex), !chat.isExternallyLocked,
            let version, !version.isEmpty, version == chat.syncedAt,
            chat.origin != .interrupted, chat.syncError == nil { return }
 
@@ -1275,10 +1309,21 @@ import SololabCore
         do {
             let result = try await read(
                 native,
-                local: chat.blocks.compactMap(\.stored),
+                local: recoverPiBranch ? [] : chat.blocks.compactMap(\.stored),
                 verifyWritable: chat.isExternallyLocked
             )
             guard !closed, chat.native == native, !chat.running else { return }
+            if recoverPiBranch {
+                guard let store, result.blocks.contains(where: { if case .prompt = $0 { true } else { false } }) else {
+                    throw HistoryError.Unavailable(message: "原会话没有可核对的提问，已保留本地记录。")
+                }
+                try store.preservePiBranchSnapshot(chat)
+                chat.piBranchStatus = nil
+                chat.piBranchNotice = nil
+                chat.piNotices = []
+                chat.commandOutput = nil
+                chat.composerNotice = "已从原会话同步。切换前的完整记录可在「设置」的「已归档聊天」中查看。"
+            }
             if agent == .pi { chat.availableCommands = result.catalog?.availableCommands ?? [] }
             if let catalog = result.catalog, store?.launchStatus == nil, store?.agentCatalogs[agent] == nil {
                 store?.updateCatalog(catalog, for: agent, isAuthoritative: false)
@@ -1323,13 +1368,18 @@ import SololabCore
                 chat.bumpRevision()
             }
             let checkpoint = version?.isEmpty == false ? version : nil
-            let shouldSave = changed || modelChanged || chat.syncedAt != checkpoint || chat.origin == .interrupted
+            let shouldSave = recoverPiBranch || changed || modelChanged || chat.syncedAt != checkpoint || chat.origin == .interrupted
             chat.syncedAt = checkpoint
             chat.origin = .active
             chat.isExternallyLocked = false
             chat.syncError = nil
             if shouldSave { store?.persist(chat) }
         } catch is CancellationError {
+        } catch HistoryError.PiBranchChanged {
+            guard !closed, chat.native == native, !chat.running else { return }
+            core.releaseSession(id: chat.id.uuidString)
+            chat.markPiBranchChange()
+            store?.persist(chat)
         } catch HistoryError.InUse {
             guard !closed, chat.native == native, !chat.running else { return }
             chat.isExternallyLocked = true
@@ -1370,8 +1420,8 @@ import SololabCore
             return
         }
         store.launch?.finish(.connecting, for: agent)
-        // Listing, catalog probing and quota share the warm ACP link. History
-        // replay uses independent links, so it overlaps catalog + quota.
+        // Replay uses independent links. Pi listing also stays separate from
+        // catalog probes because they scope this adapter's subsequent lists.
         let entries = autoSync ? await refreshSidebar() : []
         guard !closed else { return }
         async let discoveryAndQuota: Void = discoverModelsAndQuota(onCatalogReady: onCatalogReady)

@@ -28,4 +28,50 @@ export default function (pi: any) {
       ctx.ui.notify("fixture " + arg + " returned " + String(answer), "info");
     },
   });
+
+  // Opaque entry handles stay inside Pi. Sololab only observes ACP traffic.
+  let mark: string | undefined;
+  pi.registerCommand("fixture-branch", {
+    description: "Exercise Pi branch changes",
+    handler: async (arg: string, ctx: any) => {
+      if (arg === "mark") {
+        mark = ctx.sessionManager.getLeafId();
+        ctx.ui.notify(mark ? "fixture marked" : "no entry", "info");
+        return;
+      }
+      if (arg === "new") {
+        await ctx.newSession({
+          withSession: async (next: any) => { await next.sendUserMessage("new branch"); },
+        });
+      } else if (mark && arg === "tree") {
+        const result = await ctx.navigateTree(mark, { summarize: false });
+        if (!result.cancelled) await pi.sendUserMessage("tree branch");
+      } else if (mark && arg === "switch") {
+        // The two handles stay inside this Pi process. Only the final
+        // destination emits a response, after both switches have finished.
+        const original = ctx.sessionManager.getSessionFile();
+        await ctx.fork(mark, {
+          position: "at",
+          withSession: async (copy: any) => {
+            const destination = copy.sessionManager.getSessionFile();
+            await copy.switchSession(original, {
+              withSession: async (source: any) => {
+                await source.switchSession(destination, {
+                  withSession: async (active: any) => {
+                    active.ui.notify("fixture switched", "info");
+                    await active.sendUserMessage("switch branch");
+                  },
+                });
+              },
+            });
+          },
+        });
+      } else if (mark && arg === "fork") {
+        await ctx.fork(mark, {
+          position: "at",
+          withSession: async (next: any) => { await next.sendUserMessage("forked branch"); },
+        });
+      }
+    },
+  });
 }

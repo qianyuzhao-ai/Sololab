@@ -279,6 +279,10 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
         let want_skip_permissions = program.provider == Provider::Antigravity
             && config.as_deref().and_then(|c| c.mode_id.as_deref())
                 == Some(AGY_FULL_ACCESS_MODE_ID);
+        let mut cached = cached;
+        let pi_command = (program.provider == Provider::Pi && files.is_empty())
+            .then(|| text.split_whitespace().next()?.strip_prefix('/').map(str::to_owned))
+            .flatten();
         let setup = async {
             let blocks = prompt::prepare(text, files).await?;
             if let Some(existing) = &link {
@@ -354,7 +358,13 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
                 state.lock().unwrap().bound = Some(target.clone());
                 set_can_fork(&state, fork_supported);
                 let merged = if native.is_some() {
-                    Some(history::reconcile_for_provider(program.provider, cached, replay)?)
+                    let merged = history::reconcile_for_provider(
+                        program.provider, std::mem::take(&mut cached), replay,
+                    )?;
+                    if pi_command.is_some() {
+                        cached.clone_from(&merged);
+                    }
+                    Some(merged)
                 } else {
                     None
                 };
@@ -396,15 +406,27 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
                         view.running = false;
                         view.session_in_use = true;
                     }),
+                    HistoryError::PiBranchChanged => update(&state, |view| {
+                        view.running = false;
+                        view.pi_branch_changed = true;
+                    }),
                     HistoryError::Unavailable { message } => finish(&state, Some(message), diag),
                 }
                 continue;
             }
         };
         let client = link.as_mut().unwrap();
+        let advertised = pi_command.as_deref().is_some_and(|name| {
+            !history::pi_control(name) && client.pending_commands.iter().any(|c| c.name == name)
+        });
         let result = client
-            .prompt(blocks, before, &mut rx, &state)
+            .prompt(blocks, before.as_ref(), &mut rx, &state)
             .await;
+        if result == Ok(None) && client.pi_session_stats {
+            client.verify_pi_turn(
+                &program, &state, before.as_ref(), cached, advertised, pi_command.as_deref(),
+            ).await;
+        }
         // No new Send is accepted before finish(). A Steer already placed in
         // the channel just as the reply arrived was never sent to the adapter.
         while let Ok(command) = rx.try_recv() {
@@ -1426,7 +1448,7 @@ impl Link {
     async fn prompt(
         &mut self,
         mut blocks: Vec<Value>,
-        before: Option<pi::Report>,
+        before: Option<&pi::Report>,
         rx: &mut Receiver<Command>,
         state: &Shared,
     ) -> Result<Option<String>> {
@@ -1629,13 +1651,13 @@ impl Link {
                         && result["stopReason"] == "end_turn"
                         && turn.cancel_deadline.is_none()
                     {
-                        self.pi_after_turn(before.as_ref()).await
+                        self.pi_after_turn(before).await
                     } else {
                         None
                     };
                     update(state, |v| {
                         if advertised_command && result["stopReason"] == "end_turn"
-                            && self.pi_baseline.as_ref().zip(before.as_ref()).is_some_and(|(after, before)| after.same_history(before))
+                            && self.pi_baseline.as_ref().zip(before).is_some_and(|(after, before)| after.same_history(before))
                             && v.blocks.iter().all(|block| matches!(block, Output::DecisionRecord { .. }))
                         {
                             v.turn_cursor.get_or_insert_default().pi_local_command = true;
@@ -4042,12 +4064,20 @@ pub(super) fn replay_frames(session_id: &str, lines: &[String], as_history: bool
 #[derive(Default)]
 pub(super) struct Catalog {
     link: tokio::sync::Mutex<Option<Link>>,
+    // pi-acp defaults an unscoped list to the last session/new or load cwd,
+    // even after session/close. Never probe or open a project on this link.
+    pi_history_link: tokio::sync::Mutex<Option<Link>>,
     archive_link: tokio::sync::Mutex<Option<Link>>,
     stopped: tokio::sync::watch::Sender<bool>,
 }
 
 impl Catalog {
     pub async fn fetch(&self, program: &Program, list: bool) -> Result<Vec<HistoryEntry>> {
+        if list && program.provider == Provider::Pi {
+            return self.read_with(&self.pi_history_link, program, async |client| {
+                client.entries(None).await
+            }).await;
+        }
         self.read(program, async |client| {
             if list {
                 client.entries(None).await
@@ -4192,8 +4222,17 @@ impl Catalog {
         program: &Program,
         query: impl AsyncFn(&mut Link) -> Result<T>,
     ) -> Result<T> {
+        self.read_with(&self.link, program, query).await
+    }
+
+    async fn read_with<T>(
+        &self,
+        link: &tokio::sync::Mutex<Option<Link>>,
+        program: &Program,
+        query: impl AsyncFn(&mut Link) -> Result<T>,
+    ) -> Result<T> {
         let mut stopped = self.stopped.subscribe();
-        let mut slot = self.link.lock().await;
+        let mut slot = link.lock().await;
         if *stopped.borrow() {
             return Err("引擎已关闭".into());
         }
@@ -4286,6 +4325,9 @@ impl Catalog {
     pub async fn shutdown(&self) {
         self.stopped.send_replace(true);
         if let Some(link) = self.link.lock().await.take() {
+            link.io.close().await;
+        }
+        if let Some(link) = self.pi_history_link.lock().await.take() {
             link.io.close().await;
         }
         if let Some(link) = self.archive_link.lock().await.take() {

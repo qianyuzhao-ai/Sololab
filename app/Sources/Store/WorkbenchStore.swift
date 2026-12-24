@@ -238,8 +238,38 @@ import SololabCore
             syncedAt: chat.syncedAt,
             sourceTitle: chat.sourceTitle,
             lastReplyAt: chat.lastReplyAt,
-            usage: chat.usage
+            usage: chat.usage,
+            piBranchStatus: chat.piBranchStatus
         )
+    }
+
+    // Archive an independent, read-only transcript before replacing any blocks.
+    // No native ID means this cannot hide the live session or overwrite its archive.
+    func preservePiBranchSnapshot(_ chat: Conversation) throws {
+        guard chat.agent == .pi, chat.piBranchStatus == .awaitingRecovery,
+              chats.contains(where: { $0 === chat }), var record = chatRecord(for: chat),
+              record.native != nil, !record.blocks.isEmpty else {
+            throw HistoryError.Unavailable(message: "无法保存分支快照，已保留原记录。")
+        }
+        record.id = UUID().uuidString
+        record.title = "\(chat.title) · Pi 分支快照"
+        record.piBranchStatus = .snapshot
+        record.native = nil
+        record.canFork = false
+        record.sourceTitle = nil
+        record.syncedAt = nil
+        record.interrupted = false
+        // The original chat is still the sole owner of usage, draft and attachments.
+        record.usage = []
+        record.draft = ""
+        record.files = []
+        let now = Date().timeIntervalSince1970
+        if let database {
+            try database.archiveChat(chat: record, archivedAt: now)
+        } else if storageError != nil {
+            throw HistoryError.Unavailable(message: "工作区存储不可用，无法保存分支快照。已保留原记录。")
+        }
+        archivedLocalChats.insert(ArchivedChatRecord(chat: record, archivedAt: now), at: 0)
     }
 
     func persist(_ chat: Conversation) {
@@ -264,6 +294,7 @@ import SololabCore
             modeId: record.modeId, modeName: nil,
             origin: record.interrupted ? .interrupted : (metadataOnly ? .cliHistory : .active), id: id)
         chat.native = record.native
+        if agent == .pi { chat.piBranchStatus = record.piBranchStatus }
         chat.canFork = record.canFork
         chat.lastReplyAt = record.lastReplyAt
         chat.usage = record.usage
