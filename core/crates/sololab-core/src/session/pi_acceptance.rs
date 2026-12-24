@@ -4,6 +4,17 @@ use super::*;
 use crate::Engine;
 use std::{fs, os::unix::fs::PermissionsExt, thread};
 
+fn managed_adapter() -> Program {
+    let path = std::env::var_os("SOLOLAB_PI_CANDIDATE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap()).join(".local/share/sololab/bin/pi-acp")
+        });
+    let entry = Program::from_path(Provider::Pi, path).expect("无效的 ACP 入口");
+    assert!(entry.path.is_file(), "Pi ACP 入口不可用");
+    entry
+}
+
 struct IsolatedPi {
     root: PathBuf,
     cwd: PathBuf,
@@ -21,9 +32,7 @@ impl Drop for IsolatedPi {
 
 impl IsolatedPi {
     fn new() -> Self {
-        let managed = PathBuf::from(std::env::var_os("HOME").unwrap())
-            .join(".local/share/sololab/bin/pi-acp");
-        assert!(managed.is_file());
+        let managed = managed_adapter().path;
         let root = std::env::temp_dir()
             .canonicalize()
             .unwrap()
@@ -521,4 +530,220 @@ fn isolated_pi_expansion() {
     );
     let merged = history::reconcile_for_provider(Provider::Pi, pi.cached.clone(), replay).unwrap();
     assert_eq!(merged, pi.cached);
+}
+
+#[test]
+#[ignore = "requires the managed pi-acp and isolated examples"]
+fn isolated_pi_concurrent_projects() {
+    let pi = IsolatedPi::new();
+    pi.install_examples();
+    let second = pi.root.join("second");
+    fs::create_dir(&second).unwrap();
+    let send = |id: &str, project: &Path, text: &str, native: Option<NativeSession>| {
+        assert_eq!(
+            pi.engine.submit(
+                id.into(),
+                Some(project.to_string_lossy().into_owned()),
+                text.into(),
+                vec![],
+                native,
+                vec![],
+                None
+            ),
+            None
+        );
+    };
+    let wait = |id: &str, question: bool| {
+        let start = Instant::now();
+        loop {
+            assert!(start.elapsed() < Duration::from_secs(20), "timeout: {id}");
+            if let Some(view) = pi.engine.take_update(id.into()) {
+                if !view.running {
+                    assert!(!question && view.submitted, "{id}: {:?}", view.blocks);
+                    return view;
+                }
+                if question && view.decision.is_some() {
+                    return view;
+                }
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    };
+
+    send("a", &pi.cwd, "first", None);
+    send("b", &second, "tool:hello", None);
+    let a = wait("a", false);
+    let b = wait("b", false);
+    assert_eq!(a.turn_usage.unwrap().total, Some(10));
+    assert_eq!(b.turn_usage.unwrap().total, Some(20));
+    let a = a.native.unwrap();
+    let b = b.native.unwrap();
+    assert_ne!(a.session_id, b.session_id);
+    assert_eq!(Path::new(&a.cwd), pi.cwd);
+    assert_eq!(Path::new(&b.cwd), second);
+    for cancel in [false, true] {
+        send("a", &pi.cwd, "/fixture-dialog select", Some(a.clone()));
+        send("b", &second, "/fixture-dialog select", Some(b.clone()));
+        let left = wait("a", true).decision.unwrap();
+        let right = wait("b", true).decision.unwrap();
+        assert_ne!(left.token, right.token);
+        assert!(
+            !pi.engine
+                .answer_option("b".into(), left.token, "choice-1".into())
+        );
+        if cancel {
+            pi.engine.cancel("a".into());
+            let stopped = wait("a", false);
+            assert!(stopped.blocks.iter().any(|b| matches!(
+                b,
+                Output::DecisionRecord {
+                    outcome: DecisionOutcomeState::Cancelled,
+                    ..
+                }
+            )));
+        }
+        assert!(
+            pi.engine
+                .answer_option("b".into(), right.token, "choice-2".into())
+        );
+        let right = wait("b", false);
+        assert!(
+            right
+                .pi_notices
+                .iter()
+                .any(|n| n.contains("returned beta 2"))
+        );
+        assert_eq!(right.native.as_ref(), Some(&b));
+        assert!(pi.engine.has_warm_link("b".into()));
+        if !cancel {
+            assert!(
+                pi.engine
+                    .answer_option("a".into(), left.token, "choice-0".into())
+            );
+            let left = wait("a", false);
+            assert!(left.pi_notices.iter().any(|n| n.contains("returned alpha")));
+            assert_eq!(left.native.as_ref(), Some(&a));
+        }
+    }
+    send("b", &second, "still here", Some(b.clone()));
+    let last = wait("b", false);
+    assert_eq!(last.turn_usage.unwrap().total, Some(10));
+    assert_eq!(last.native, Some(b));
+    assert_eq!(pi.engine.list_history().unwrap().len(), 2);
+}
+
+fn check_managed_contract(init: &Value, expected: &str) -> Result<()> {
+    let agent = &init["agentInfo"];
+    let caps = &init["agentCapabilities"];
+    let prompt = &caps["promptCapabilities"];
+    let session = &caps["sessionCapabilities"];
+    let auth = init["authMethods"].as_array().is_some_and(|methods| {
+        methods.iter().any(|method| {
+            method["type"] == "terminal"
+                && method["id"] == "pi_terminal_login"
+                && method["args"] == json!(["--terminal-login"])
+        })
+    });
+    let checks = [
+        ("protocolVersion", init["protocolVersion"] == 1),
+        ("agentInfo.name", agent["name"] == "pi-acp"),
+        ("agentInfo.version", agent["version"] == expected),
+        ("loadSession", caps["loadSession"] == true),
+        ("session/list", session["list"].is_object()),
+        ("session/close", session["close"].is_object()),
+        ("session/delete", session["delete"].is_object()),
+        ("image", prompt["image"] == true),
+        ("embeddedContext", prompt["embeddedContext"] == true),
+        ("audio", prompt["audio"] == false),
+        ("steering", init["_meta"]["steering"]["supported"] == true),
+        ("terminal login", auth),
+        ("MCP HTTP", caps["mcpCapabilities"]["http"] == false),
+        ("MCP SSE", caps["mcpCapabilities"]["sse"] == false),
+        ("Chrome", !crate::browser::compatible(Provider::Pi, agent)),
+    ];
+    let changed = checks
+        .iter()
+        .filter_map(|(name, ok)| (!ok).then_some(*name))
+        .collect::<Vec<_>>();
+    if !changed.is_empty() {
+        return Err(format!(
+            "Pi ACP 握手能力与预期不一致，请复核 {}",
+            changed.join("、")
+        ));
+    }
+    if expected != pi::VERIFIED_VERSION {
+        return Err(format!(
+            "pi-acp {expected} 尚未通过版本验收。请复验隔离会话后更新内核支持的版本。"
+        ));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "real Pi ACP initialize only, also run before installing a candidate"]
+async fn managed_pi_capability_matrix() {
+    let expected = std::env::var("SOLOLAB_PI_EXPECTED_VERSION")
+        .unwrap_or_else(|_| pi::VERIFIED_VERSION.into());
+    let program = managed_adapter();
+    let mut link = Link::spawn(&program, &std::env::temp_dir()).unwrap();
+    let response = timeout(Duration::from_secs(10), link.handshake_inner(false)).await;
+    let negotiated = link.pi_session_stats
+        && link.can_list
+        && link.can_close_session
+        && link.can_steer
+        && link.images
+        && link.resources
+        && !link.browser_supported;
+    link.close().await;
+    let init = response
+        .expect("ACP initialize 超时")
+        .expect("ACP 握手失败");
+    if let Err(reason) = check_managed_contract(&init, &expected) {
+        panic!("{reason}");
+    }
+    assert!(negotiated, "内核协商结果与握手不一致");
+    eprintln!("pi-acp {expected} ACP v1 capability matrix passed");
+}
+
+#[test]
+fn pi_contract_rejects_unknown_versions_and_missing_or_changed_capabilities() {
+    let approved = json!({
+        "protocolVersion": 1, "agentInfo": {"name": "pi-acp", "version": pi::VERIFIED_VERSION},
+        "authMethods":[{"type":"terminal","id":"pi_terminal_login","args":["--terminal-login"]}],
+        "_meta":{"steering":{"supported":true}},
+        "agentCapabilities": {
+            "loadSession": true,
+            "sessionCapabilities":{"list":{},"close":{},"delete":{}},
+            "mcpCapabilities": {"http":false,"sse":false},
+            "promptCapabilities":{"embeddedContext":true,"image":true,"audio":false}
+        }
+    });
+    check_managed_contract(&approved, pi::VERIFIED_VERSION).unwrap();
+    let mut unknown = approved.clone();
+    unknown["agentInfo"]["version"] = json!("0.0.0-untested");
+    assert!(check_managed_contract(&unknown, "0.0.0-untested").is_err());
+    for field in [
+        "/agentInfo/name",
+        "/agentInfo/version",
+        "/protocolVersion",
+        "/authMethods/0/args",
+        "/agentCapabilities/loadSession",
+        "/agentCapabilities/sessionCapabilities/list",
+        "/agentCapabilities/sessionCapabilities/close",
+        "/agentCapabilities/sessionCapabilities/delete",
+        "/agentCapabilities/promptCapabilities/image",
+        "/agentCapabilities/promptCapabilities/audio",
+        "/agentCapabilities/promptCapabilities/embeddedContext",
+        "/_meta/steering/supported",
+        "/agentCapabilities/mcpCapabilities/http",
+        "/agentCapabilities/mcpCapabilities/sse",
+    ] {
+        let mut changed = approved.clone();
+        let value = changed.pointer_mut(field).unwrap();
+        *value = value.as_bool().map_or(Value::Null, |b| json!(!b));
+        assert!(
+            check_managed_contract(&changed, pi::VERIFIED_VERSION).is_err(),
+            "{field}"
+        );
+    }
 }

@@ -31,7 +31,11 @@ def models(active="alpha/0"):
 
 assert os.environ["PI_SKIP_VERSION_CHECK"] == "1"
 root = Path(__file__).parent.resolve()
-session_id = "s"
+if Path.cwd().is_relative_to(root) and (Path.cwd() / "project-id").exists():
+    root = Path.cwd()
+project = root / "project-id"
+session_id = project.read_text() if project.exists() else "s"
+factor = 3 if session_id == "beta" else 1
 last_cwd = None
 environment = "Pi environment"
 if (root / "commands").exists():
@@ -55,6 +59,8 @@ for line in sys.stdin:
             pending = None
         continue
     method = req["method"]
+    if method in ("session/prompt", "session/cancel", "session/close", "_session/steering"):
+        assert req["params"]["sessionId"] == session_id
     action = req["params"]["prompt"][0]["text"] if method == "session/prompt" else method.split("/")[-1]
     with (root / "trace").open("a") as log:
         print(action, file=log)
@@ -108,7 +114,7 @@ for line in sys.stdin:
     elif method == "session/close":
         result = {}
     elif method == "_session/steering":
-        assert pending and req["params"]["sessionId"] == "s"
+        assert pending
         assert req["params"]["_meta"]["steering"]["idleBehavior"] == "promptRequired"
         outcome = req["params"]["prompt"][0]["text"]
         if outcome == "injected":
@@ -133,7 +139,7 @@ for line in sys.stdin:
                        [dict(name=name, optionId=f"choice-{n}", kind="allow_once")
                         for n, name in enumerate(["One", "Two", "Two"])])
             send(id=question, method="session/request_permission", params=dict(
-                sessionId="s", toolCall=dict(toolCallId="pi-ui-check", title="Pick an answer",
+                sessionId=session_id, toolCall=dict(toolCallId="pi-ui-check", title="Pick an answer",
                 kind="other", rawInput=dict(method="confirm" if confirm else "select",
                 description="Extension detail", message="Exact question")), options=options))
             continue
@@ -163,8 +169,9 @@ for line in sys.stdin:
             if last == "timeout":
                 time.sleep(4)
             identity = "alternate" if last == "/fork" else session_id
+            total = turn * factor
             message(f"Session: {identity}\nMessages: {2*turn}\n"
-                    f"Tokens: in {3*turn}, out {2*turn}, cache read {4*turn}, cache write {turn}, total {10*turn}")
+                    f"Tokens: in {3*total}, out {2*total}, cache read {4*total}, cache write {total}, total {10*total}")
         else:
             blocks = req["params"]["prompt"]
             if action == "inspect":

@@ -2,6 +2,8 @@
 # Install the project-approved Pi adapter without changing global npm packages.
 set -euo pipefail
 version=0.0.36
+scripts="$(cd "$(dirname "$0")" && pwd)"
+command -v cargo >/dev/null || { echo "Pi ACP 安装前的内核校验需要 Cargo。" >&2; exit 1; }
 base="$HOME/.local/share/sololab"
 dest="$base/pi-acp/$version"
 launcher="$base/bin/pi-acp"
@@ -21,5 +23,6 @@ trap 'unlink "$tmp" 2>/dev/null || true' EXIT
   printf 'exec %q %q "$@"\n' "$node_path" "$entry"
 } > "$tmp"
 chmod 755 "$tmp"
+SOLOLAB_PI_CANDIDATE="$tmp" SOLOLAB_PI_EXPECTED_VERSION="$version" "$scripts/check-pi-acp.sh"
 mv "$tmp" "$launcher"
 printf 'Installed pi-acp %s at %s\n' "$version" "$launcher"

@@ -2,6 +2,7 @@
 # Optional real ACP tests. Install nothing, leave the user's agent directory alone.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+./scripts/check-pi-acp.sh
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 archive="$work/pi-coding-agent.tgz"

@@ -644,6 +644,24 @@ struct Program {
 }
 
 impl Program {
+    fn from_path(provider: Provider, path: PathBuf) -> Result<Self, String> {
+        if !path.is_absolute() {
+            return Err("请指定 ACP 入口的绝对路径。".into());
+        }
+        if provider == Provider::Codex && path.file_name().is_some_and(|name| name == "codex") {
+            return Err("Codex 需要 codex-acp 适配器，不能直接启动 codex。请在仓库根目录运行 ./scripts/install-codex-acp.sh 安装受管适配器。".into());
+        }
+        if provider == Provider::Pi
+            && (path.file_name().is_some_and(|name| name == "pi")
+                || prompt::find_binary("pi").is_some_and(|pi| {
+                    pi.canonicalize().is_ok_and(|target| path.canonicalize().ok() == Some(target))
+                }))
+        {
+            return Err("Pi 需要 pi-acp 适配器，请运行 ./scripts/install-pi-acp.sh，不能直接选择 pi。".into());
+        }
+        Ok(Self { path, provider })
+    }
+
     fn cwd(&self, path: &std::path::Path) -> Result<PathBuf, String> {
         match self.provider {
             Provider::Codex | Provider::Grok | Provider::Pi => path
@@ -681,26 +699,7 @@ impl Engine {
                 Provider::Pi => "未找到 pi-acp，请在仓库根目录运行 ./scripts/install-pi-acp.sh 或指定适配器路径。".into(),
                 _ => format!("未找到 {binary}，请在设置中指定 ACP 入口。"),
             })
-            .and_then(|path| {
-                if !path.is_absolute() {
-                    return Err("请指定 ACP 入口的绝对路径。".into());
-                }
-                if provider == Provider::Codex
-                    && path.file_name().is_some_and(|name| name == "codex")
-                {
-                    return Err("Codex 需要 codex-acp 适配器，不能直接启动 codex；请在仓库根目录运行 ./scripts/install-codex-acp.sh 安装受管适配器。".into());
-                }
-                if provider == Provider::Pi {
-                    if path.file_name().is_some_and(|name| name == "pi")
-                        || prompt::find_binary("pi").is_some_and(|pi| {
-                            pi.canonicalize().is_ok_and(|target| path.canonicalize().ok() == Some(target))
-                        })
-                    {
-                        return Err("Pi 需要 pi-acp 适配器，请运行 ./scripts/install-pi-acp.sh，不能直接选择 pi。".into());
-                    }
-                }
-                Ok(Program { path, provider })
-            });
+            .and_then(|path| Program::from_path(provider, path));
         Self {
             sessions: Mutex::default(),
             closing: Mutex::default(),

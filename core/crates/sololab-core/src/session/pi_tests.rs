@@ -553,3 +553,11 @@ fn pi_session_changes_retire_the_link_and_do_not_relabel_the_original() {
     );
     assert!(entries.iter().any(|e| e.native == native));
 }
+
+#[test]
+fn pi_entry_checks_apply_to_the_installer_and_engine() {
+    assert!(Program::from_path(Provider::Pi, PathBuf::from("pi-acp")).is_err());
+    let fake = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    assert!(Program::from_path(Provider::Pi, fake.join("pi")).is_err());
+    assert!(Program::from_path(Provider::Pi, fake.join("pi-acp")).is_ok());
+}

@@ -50,7 +50,7 @@ final class PiWorkspace {
     }
 }
 
-@MainActor struct PiFlowTests {
+@Suite(.serialized) @MainActor struct PiFlowTests {
     @Test func conversionRequiresConsentAndSendsOnlyWhatWasPreviewed() async throws {
         let workspace = try PiWorkspace()
         defer { workspace.close() }
@@ -162,7 +162,7 @@ final class PiWorkspace {
     }
 }
 
-@MainActor struct PiCommandTests {
+extension PiFlowTests {
     @Test func projectDiscoveryIsScopedAndExplicitEmptyClearsEverything() async throws {
         let workspace = try PiWorkspace()
         defer { workspace.close() }
@@ -261,15 +261,17 @@ extension PiWorkspace {
         return decision
     }
 
-    var answers: [[String: Any]] {
-        let raw = (try? String(contentsOf: root.appendingPathComponent("answers"), encoding: .utf8)) ?? ""
+    var answers: [[String: Any]] { answers(in: root) }
+
+    func answers(in directory: URL) -> [[String: Any]] {
+        let raw = (try? String(contentsOf: directory.appendingPathComponent("answers"), encoding: .utf8)) ?? ""
         return raw.split(separator: "\n").compactMap {
             try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
         }
     }
 }
 
-@MainActor struct PiQuestionTests {
+extension PiFlowTests {
     @Test func extensionChoicesUseTheOriginalIDAndNeverAcceptStaleAnswers() async throws {
         let workspace = try PiWorkspace()
         defer { workspace.close() }
@@ -318,7 +320,7 @@ extension PiWorkspace {
     }
 }
 
-@MainActor struct PiBranchTests {
+extension PiFlowTests {
     @Test func forkKeepsOriginalIDPausesQueueAndArchivesAReadOnlySnapshot() async throws {
         let workspace = try PiWorkspace(persist: true)
         defer { workspace.close() }

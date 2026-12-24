@@ -838,14 +838,14 @@ impl Link {
     }
 
     async fn handshake(&mut self) -> Result<()> {
-        self.handshake_inner(false).await
+        self.handshake_inner(false).await.map(drop)
     }
 
     async fn handshake_for_archive(&mut self) -> Result<()> {
-        self.handshake_inner(self.provider == Provider::Codex).await
+        self.handshake_inner(self.provider == Provider::Codex).await.map(drop)
     }
 
-    async fn handshake_inner(&mut self, enable_session_index: bool) -> Result<()> {
+    async fn handshake_inner(&mut self, enable_session_index: bool) -> Result<Value> {
         let client_capabilities = if enable_session_index {
             json!({
                 "plan": {},
@@ -886,7 +886,7 @@ impl Link {
         self.pi_session_stats = self.provider == Provider::Pi
             && self.can_load
             && init["agentInfo"]["name"] == "pi-acp"
-            && init["agentInfo"]["version"] == "0.0.36";
+            && init["agentInfo"]["version"] == pi::VERIFIED_VERSION;
         self.can_query_quota = init["agentCapabilities"]["quota"].is_object();
         self.can_query_auth_status = self.provider == Provider::Codex
             && (init["agentInfo"]["name"] == "@agentclientprotocol/codex-acp"
@@ -899,7 +899,7 @@ impl Link {
         self.can_fork_session =
             init["agentCapabilities"]["sessionCapabilities"]["fork"].is_object();
         self.archive_protocol = parse_archive_protocol(&init);
-        Ok(())
+        Ok(init)
     }
 
     async fn rewind_open_session(&mut self, cursor_id: &str) -> std::result::Result<(), HistoryError> {

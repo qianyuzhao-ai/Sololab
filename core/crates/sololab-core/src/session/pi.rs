@@ -4,6 +4,9 @@ use crate::{Engine, PromptCursor};
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use sha2::{Digest, Sha256};
 
+/// Independently approved by the ACP contract and isolated replay tests.
+pub(super) const VERIFIED_VERSION: &str = "0.0.36";
+
 /// Private to the live link. Never persist the report, its session file or
 /// the native Pi identifier, which is not the ACP session ID.
 pub(super) struct Report {

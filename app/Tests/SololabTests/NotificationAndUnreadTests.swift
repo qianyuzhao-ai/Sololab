@@ -428,3 +428,106 @@ struct NotificationAndUnreadTests {
         }
     }
 }
+
+extension NotificationAndUnreadTests {
+    @Test func concurrentPiProjectsRouteIdenticalACPRequestsWithoutCrossing() async throws {
+        let workspace = try PiWorkspace()
+        defer { workspace.close() }
+        let store = workspace.store
+        let engine = workspace.engine
+        let first = workspace.chat
+        let secondURL = workspace.root.appendingPathComponent("Second")
+        try FileManager.default.createDirectory(at: secondURL, withIntermediateDirectories: true)
+        try workspace.write("project-id", "alpha")
+        try workspace.write("commands", "project-alpha")
+        try workspace.write("Second/project-id", "beta")
+        try workspace.write("Second/commands", "project-beta")
+        store.addProject(secondURL)
+        store.newChat(in: "Second", agent: .pi)
+        let second = store.current
+        #expect(!engine.browser.supports(.pi))
+        let unavailable = await engine.browser.authorize(first)
+        #expect(unavailable != nil && !engine.browser.owns(first))
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let backend = MockNotificationBackend()
+        let coordinator = NotificationCoordinator(
+            store: store, settings: AppSettings(defaults: defaults), backend: backend,
+            isWorkbenchVisible: { false }, updateDockBadge: { _ in }
+        )
+        engine.onReplyCompleted = { coordinator.handleReplyCompleted(for: $0, succeeded: $1) }
+        engine.onActionRequired = { coordinator.handleActionRequired(for: $0, decision: $1) }
+        engine.onDecisionResolved = { coordinator.handleDecisionResolved(for: $0, token: $1) }
+
+        var seen = Set<UInt64>()
+        let rounds = 12
+        for round in 1...rounds {
+            let cancelFirst = round == rounds
+            first.draft = "ask"
+            second.draft = "ask"
+            engine.send(first)
+            engine.send(second)
+            try await workspace.wait {
+                first.waiting && second.waiting &&
+                backend.delivered.filter { $0.kind == .actionRequired }.count == round * 2
+            }
+            guard case let .pendingDecision(left) = first.blocks.last,
+                  case let .pendingDecision(right) = second.blocks.last else {
+                Issue.record("Missing simultaneous extension questions")
+                return
+            }
+            #expect(seen.insert(left.token).inserted)
+            #expect(seen.insert(right.token).inserted)
+            #expect(first.native?.sessionId == "alpha" && second.native?.sessionId == "beta")
+            #expect(first.availableCommands.last?.name == "project-alpha")
+            #expect(second.availableCommands.last?.name == "project-beta")
+            let notices = backend.delivered.filter { $0.kind == .actionRequired }.suffix(2)
+            let forLeft = try #require(notices.first { $0.chatID == first.id })
+            let forRight = try #require(notices.first { $0.chatID == second.id })
+            #expect(forLeft.identifier != forRight.identifier)
+            #expect(forLeft.title == "需要你回答问题" && forRight.title == forLeft.title)
+            store.toggleProject("Test")
+            backend.onOpenChat?(try #require(forLeft.chatID))
+            #expect(store.current === first && store.isProjectExpanded("Test"))
+            backend.onOpenChat?(try #require(forRight.chatID))
+            #expect(store.current === second)
+            engine.answer(DecisionReply(token: left.token, optionId: "choice-1"), in: second)
+            if cancelFirst {
+                engine.stop(first)
+                try await workspace.wait { !first.running }
+                #expect(second.waiting && !engine.hasWarmLink(for: first))
+            }
+            engine.answer(DecisionReply(token: right.token, optionId: "choice-2"), in: second)
+            try await workspace.wait { !second.running }
+            #expect(second.usage.last?.total == 30)
+            #expect(backend.removedIdentifiers.contains([forRight.identifier]))
+            if !cancelFirst {
+                #expect(first.waiting && !backend.removedIdentifiers.contains([forLeft.identifier]))
+                engine.answer(DecisionReply(token: left.token, optionId: "choice-0"), in: first)
+                try await workspace.wait { !first.running }
+                #expect(first.usage.last?.total == 10)
+            }
+            #expect(backend.removedIdentifiers.contains([forLeft.identifier]))
+            try await workspace.wait {
+                backend.delivered.filter { $0.kind == .replyCompleted }.count == round * 2 - (cancelFirst ? 1 : 0)
+            }
+        }
+        let leftAnswers = workspace.answers
+        let rightAnswers = workspace.answers(in: secondURL)
+        #expect(leftAnswers.count == rounds && rightAnswers.count == rounds)
+        #expect((leftAnswers + rightAnswers).allSatisfy { $0["id"] as? Int == 7 })
+        #expect(leftAnswers.dropLast().allSatisfy { $0["optionId"] as? String == "choice-0" })
+        #expect(leftAnswers.last?["outcome"] as? String == "cancelled")
+        #expect(rightAnswers.allSatisfy { $0["optionId"] as? String == "choice-2" })
+        #expect(first.usage.compactMap(\.total).reduce(0, +) == UInt64((rounds - 1) * 10))
+        #expect(second.usage.compactMap(\.total).reduce(0, +) == UInt64(rounds * 30))
+        #expect(engine.hasWarmLink(for: second))
+        let completed = backend.delivered.filter { $0.kind == .replyCompleted }
+        #expect(completed.filter { $0.chatID == first.id }.allSatisfy { $0.body == "answered choice-0" })
+        #expect(completed.filter { $0.chatID == second.id }.allSatisfy { $0.body == "answered choice-2" })
+        #expect(second.hasUnreadReply)
+        store.current = first
+        backend.onOpenChat?(try #require(completed.last?.chatID))
+        #expect(store.current === second && !second.hasUnreadReply)
+    }
+}
