@@ -68,6 +68,8 @@ struct Link {
     can_query_auth_status: bool,
     grok_shell: bool,
     pi_session_stats: bool,
+    pi_baseline: Option<super::usage::PiTokens>,
+    discard_after_turn: bool,
     can_read_session: bool,
     can_close_session: bool,
     can_steer: bool,
@@ -277,6 +279,14 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
         let setup = async {
             let blocks = prompt::prepare(text, files).await?;
             if let Some(existing) = &link {
+                if existing.provider == Provider::Pi && existing.can_load {
+                    let bound = state.lock().unwrap().bound.clone();
+                    if !bound.as_ref().zip(native.as_ref()).is_some_and(|(prev, next)| {
+                        prev.session_id == next.session_id && history::same_dir(&prev.cwd, &next.cwd)
+                    }) {
+                        return Err("Pi 会话或原目录已改变，已阻止发送，请重新同步。".into());
+                    }
+                }
                 let browser_changed = existing.browser.is_some() != browser.is_some();
                 let permission_flag_changed = existing.skip_permissions != want_skip_permissions;
                 let session_changed = native
@@ -355,25 +365,7 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
                 });
             }
             let client = link.as_mut().unwrap();
-            let before = if client.pi_session_stats
-                && timeout(Duration::from_secs(2), client.advertises_command("session"))
-                    .await
-                    .unwrap_or(Ok(false))?
-            {
-                update(&state, |v| {
-                    v.available_commands = client.pending_commands.clone();
-                    v.has_available_commands = true;
-                });
-                // Do not submit a user prompt on a link with a pending stats request.
-                let report = timeout(Duration::from_secs(3), client.command_report("/session"))
-                    .await
-                    .map_err(|_| "Pi 会话统计超时，消息尚未发送。")?;
-                report
-                    .ok()
-                    .and_then(|text| super::usage::PiTokens::parse(&text))
-            } else {
-                None
-            };
+            let before = client.pi_before_turn(&state).await?;
             Ok::<_, HistoryError>((blocks, before))
         };
         let result = tokio::select! {
@@ -424,7 +416,9 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
         };
         let client_can_reload = client.can_load;
         let keep_warm = result.is_ok()
-            && matches!(client.provider, Provider::Antigravity | Provider::Codex)
+            && !client.discard_after_turn
+            && (matches!(client.provider, Provider::Antigravity | Provider::Codex)
+                || (client.provider == Provider::Pi && client.can_load && result == Ok(None)))
             && client.browser.is_none();
         if keep_warm {
             set_warm_link(&state, true);
@@ -495,6 +489,8 @@ impl Link {
             can_query_auth_status: false,
             grok_shell: false,
             pi_session_stats: false,
+            pi_baseline: None,
+            discard_after_turn: false,
             can_read_session: false,
             can_close_session: false,
             can_steer: false,
@@ -584,7 +580,9 @@ impl Link {
 
     fn record_commands(&mut self, params: &Value) {
         let update = &params["update"];
-        if update["sessionUpdate"] == "available_commands_update" {
+        if update["sessionUpdate"] == "available_commands_update"
+            && (self.session.is_empty() || params["sessionId"] == self.session)
+        {
             self.commands_session = params["sessionId"].as_str().map(String::from);
             self.pending_commands = parse_slash_commands(&update["availableCommands"]);
             self.has_pending_commands = true;
@@ -592,6 +590,7 @@ impl Link {
     }
 
     async fn new_probe(&mut self, cwd: &Path) -> Result<Value> {
+        self.session.clear();
         self.commands_session = None;
         self.pending_commands.clear();
         self.has_pending_commands = false;
@@ -605,16 +604,87 @@ impl Link {
     }
 
     // Both agy and pi-acp may send their commands after session/new.
-    async fn advertises_command(&mut self, name: &str) -> Result<bool> {
+    async fn advertises_command(&mut self, name: &str, state: Option<&Shared>) -> Result<bool> {
         while self.commands_session.as_deref() != Some(&self.session) {
             let frame = self.io.receive().await?;
             if frame.get("method").is_some() && frame.get("id").is_some() {
                 self.reject_request(&frame)?;
             } else if frame["method"] == "session/update" {
-                self.record_commands(&frame["params"]);
+                let params = &frame["params"];
+                self.record_commands(params);
+                if let Some(state) = state
+                    && params["sessionId"] == self.session
+                    && params["update"]["sessionUpdate"] == "usage_update"
+                {
+                    let mut turn = Turn::new(0);
+                    turn.provider = Some(self.provider);
+                    turn.apply(state, &params["update"]);
+                    if let Some(cost) = state.lock().unwrap().session_cost.take() {
+                        self.previous_cost = Some(cost);
+                    }
+                }
             }
         }
         Ok(self.pending_commands.iter().any(|item| item.name == name))
+    }
+
+    fn pi_reports_enabled(&self) -> bool {
+        self.pi_session_stats
+            && self.commands_session.as_deref() == Some(&self.session)
+            && self.pending_commands.iter().any(|item| item.name == "session")
+    }
+
+    async fn pi_before_turn(&mut self, state: &Shared) -> Result<Option<super::usage::PiTokens>> {
+        if !self.pi_session_stats {
+            return Ok(None);
+        }
+        if self.commands_session.as_deref() != Some(&self.session)
+            && !state.lock().unwrap().warm_link
+        {
+            let _ = timeout(Duration::from_secs(2), self.advertises_command("session", Some(state)))
+                .await
+                .unwrap_or(Ok(false))?;
+        }
+        if self.commands_session.as_deref() == Some(&self.session) {
+            update(state, |v| {
+                v.available_commands.clone_from(&self.pending_commands);
+                v.has_available_commands = true;
+            });
+        }
+        // Consume the baseline exactly once, including on cancellation or command removal.
+        let cached = self.pi_baseline.take();
+        if !self.pi_reports_enabled() {
+            return Ok(None);
+        }
+        if cached.is_some() {
+            return Ok(cached);
+        }
+        // Never submit a user prompt while a stats request might still be in flight.
+        self.pi_report().await
+    }
+
+    async fn pi_report(&mut self) -> Result<Option<super::usage::PiTokens>> {
+        let report = timeout(Duration::from_secs(3), self.command_report("/session"))
+            .await
+            .map_err(|_| "Pi 会话统计超时，消息尚未发送。")?;
+        Ok(report.ok().and_then(|text| super::usage::PiTokens::parse(&text)))
+    }
+
+    async fn pi_after_turn(&mut self, before: Option<super::usage::PiTokens>) -> Option<Value> {
+        if !self.pi_reports_enabled() {
+            return None;
+        }
+        match self.pi_report().await {
+            Ok(after) => {
+                self.pi_baseline = after;
+                self.pi_baseline.as_ref()?.since(before.as_ref()?)
+            }
+            Err(_) => {
+                // A late report must never be mistaken for the next assistant reply.
+                self.discard_after_turn = true;
+                None
+            }
+        }
     }
 
     async fn command_report(&mut self, command: &str) -> Result<String> {
@@ -1499,7 +1569,7 @@ impl Link {
                 let cost = current
                     .as_ref()
                     .and_then(|c| c.since(self.previous_cost.as_ref(), self.new_session));
-                if current.is_some() {
+                if current.is_some() || self.provider == Provider::Pi {
                     self.previous_cost = current;
                 }
                 self.new_session = false;
@@ -1507,21 +1577,11 @@ impl Link {
                     let result = &frame["result"];
                     let usage = super::usage::response_usage(self.provider, result);
                     // The stats exchange is isolated from visible blocks and persisted history.
-                    // This reloadable link closes after the turn even if the report times out.
                     let delta = if !usage.is_object()
                         && result["stopReason"] == "end_turn"
                         && turn.cancel_deadline.is_none()
-                        && let Some(base) = &before
-                        && self
-                            .pending_commands
-                            .iter()
-                            .any(|item| item.name == "session")
                     {
-                        timeout(Duration::from_secs(3), self.command_report("/session"))
-                            .await
-                            .ok()
-                            .and_then(Result::ok)
-                            .and_then(|text| super::usage::PiTokens::parse(&text)?.since(base))
+                        self.pi_after_turn(before).await
                     } else {
                         None
                     };
@@ -3717,6 +3777,7 @@ impl Turn {
                     event.get("used").and_then(Value::as_u64),
                     event.get("size").and_then(Value::as_u64),
                 ) && size > 0
+                    && (used > 0 || self.provider != Some(Provider::Pi))
                 {
                     update(state, |v| {
                         v.context_usage = Some(ContextUsage { used, size });
@@ -4015,13 +4076,16 @@ impl Catalog {
                         .await?;
                 }
                 if !client.session.is_empty()
-                    && timeout(Duration::from_secs(2), client.advertises_command("usage"))
+                    && timeout(Duration::from_secs(2), client.advertises_command("usage", None))
                         .await
                         .unwrap_or(Ok(false))?
                 {
                     let text = client.command_report("/usage").await?;
                     return Ok(super::usage::parse_agy_quota(&text));
                 }
+            }
+            if client.provider == Provider::Pi {
+                return Ok(Err("Pi 按所选上游模型 API 计费，不支持账户周期额度查询。".into()));
             }
             Ok(Err("当前 ACP 入口不支持额度查询".into()))
         })
@@ -5948,3 +6012,6 @@ done
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+#[cfg(test)]
+mod pi_tests;

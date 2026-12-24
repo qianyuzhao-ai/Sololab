@@ -739,7 +739,9 @@ impl Engine {
         }
         state.cancel_requested = false;
         // A reused warm link needs its last confirmed config IDs on the next turn.
-        let catalog = if matches!(exe.provider, Provider::Antigravity | Provider::Codex) {
+        let catalog = if matches!(exe.provider, Provider::Antigravity | Provider::Codex)
+            || (exe.provider == Provider::Pi && state.warm_link)
+        {
             state.view.catalog.take()
         } else {
             None

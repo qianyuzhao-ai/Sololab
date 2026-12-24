@@ -43,7 +43,7 @@
 
 优先使用 ACP `session/prompt` 响应的 `usage`。Grok 还可读取[完整的整轮统计](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-shell/src/agent/mvp_agent/prompt_response_meta_tests.rs) `_meta.usage`，忽略累计和最后一次模型调用的独立字段。
 
-Pi 使用仓库脚本 `scripts/install-pi-acp.sh` 安装适配器。仅在握手标识为 `pi-acp` 0.0.36、支持加载会话且当前会话声明内置 `session` 命令时，通过 ACP 查询发送前后的 `/session`。取两次有效 Token 计数的差值，输入包含缓存读取和写入。统计回复与对话隔离，不录入聊天记录。计数缺失或回退时保留未知状态。
+Pi 使用仓库脚本 `scripts/install-pi-acp.sh` 安装适配器。仅在握手标识为 `pi-acp` 0.0.36、支持加载会话且当前会话声明内置 `session` 命令时，通过 ACP 查询 `/session`。首次发送前建立基线，成功结束后查询一次，热连接复用上轮后置计数。释放或重连后重新建立基线。后置查询超时则丢弃连接，保留本轮回复。取两次有效 Token 计数的差值，输入包含缓存读取和写入。统计回复与对话隔离，不录入聊天记录。计数缺失或回退时保留未知状态。
 
 ## 四种权限路径
 
