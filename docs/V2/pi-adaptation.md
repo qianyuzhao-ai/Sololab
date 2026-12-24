@@ -1,38 +1,36 @@
 # V2 · Pi 深度适配计划书
 
-**定位**：Pi 拥有高度可定制的多模型接入、提示词模板、Skills 与 TypeScript 扩展（Packages / Hooks / Custom Tools）生态，但其 ACP 桥接层 `svkozak/pi-acp`（基线版本 `pi` 1.10.0+、`pi-acp` 0.0.36+）以终端 RPC 模式驱动，存在较多面向终端/Zed 的默认行为。V2 的目标是在承接初版适配结论的基础上，彻底解决私有目录扫描、双重冷启动高延迟、TUI 启动横幅刷屏、文本附件硬报错、API 登录超长模型列表与全量预探测卡顿、粗暴杀进程插话、斜杠命令分类失准及扩展会话漂移等细节问题，让 Pi 在 Sololab 原生 GUI 下既保留完整的扩展生产力，又具备干净利落的桌面级体验。
+**定位**：Pi 拥有高度可定制的多模型接入、提示词模板、Skills 与 TypeScript 扩展（Packages / Hooks / Custom Tools）生态，但其 ACP 桥接层 `svkozak/pi-acp`（基线版本 `pi` 1.10.0+、`pi-acp` 0.0.36+）以终端 RPC 模式驱动，存在较多面向终端/Zed 的默认行为。V2 的目标是在承接初版适配结论的基础上，彻底解决双重冷启动高延迟、TUI 启动横幅刷屏、文本附件硬报错、API 登录超长模型列表与全量预探测卡顿、粗暴杀进程插话、斜杠命令分类失准及扩展会话漂移等细节问题，让 Pi 在 Sololab 原生 GUI 下既保留完整的扩展生产力，又具备干净利落的桌面级体验。
 
-**协议红线**：严格遵循 [ACP 连接规则](../V1/acp-compatibility.md#连接规则)。唯一允许链路为 `SwiftUI → UniFFI → Rust Core → 本地 stdio ACP → pi-acp`（由 `pi-acp` 内部管理 `pi --mode rpc`）。Sololab 正式代码、安装/调试脚本与自动化测试均**禁止**直接启动 `pi` 普通 CLI 或 RPC 模式、直接调用 Pi TypeScript SDK / 模型接口，或直接读写 `~/.pi/agent/`（会话 JSONL、`settings.json`、凭据）与 `~/.pi/pi-acp/session-map.json`。所有会话发现、续接、配置、扩展问答与统计均只消费 ACP 协议事件。
+**协议与范围边界**：
+- **通信协议**：会话管理、消息收发、模型配置、扩展问答、取消、对话历史发现与续接严格遵循 [ACP 连接规则](../V1/acp-compatibility.md#连接规则)，唯一交互链路为 `SwiftUI → UniFFI → Rust Core → 本地 stdio ACP → pi-acp`（由 `pi-acp` 内部管理 `pi --mode rpc` 并扫描映射终端会话列表）。Sololab 正式代码、安装/调试脚本与自动化测试均**禁止**直接启动 `pi` 普通 CLI 或 RPC 模式、直接调用 Pi TypeScript SDK / 模型接口，或修改 `~/.pi/agent/settings.json`、读取凭据与 `~/.pi/pi-acp/session-map.json`。
+- **本地历史记录扫描保留（维持现状）**：保留现有 [`UsageHistory.swift`](../../app/Sources/Store/UsageHistory.swift) 对 `PI_CODING_AGENT_DIR` / `PI_CODING_AGENT_SESSION_DIR`（`~/.pi/agent/sessions`）的只读目录扫描与历史记录同步逻辑（与 Codex、反重力保持一致，确保终端创建的本地历史用量与活动记录完整同步并按自然日去重合并），不在 V2 做移除改造；Sololab 内的会话列表与对话回放继续走 ACP `session/list` / `session/load`，实时单轮消耗（热驻留 `/session` 差值与 `usage_update.cost` 差值）与上下文水位（`usage_update`）继续走 ACP 原生链路。
 
 ---
 
-## 1. 现状诊断：V1 与初版接入中的 9 处粗糙细节
+## 1. 现状诊断：V1 与初版接入中的 8 处粗糙细节
 
 结合当前仓库 `0.1.10` 代码、`scripts/install-pi-acp.sh` 及 `pi-acp` 0.0.36 实现核查，以下细节直接影响日常主力使用体验：
 
 | 维度 | 现有代码与位置 | 当前痛点与隐患 | V2 目标状态 |
 | --- | --- | --- | --- |
-| **1. 用量扫描违规** | [`UsageHistory.swift`](../../app/Sources/Store/UsageHistory.swift) 按 `PI_CODING_AGENT_DIR` / `PI_CODING_AGENT_SESSION_DIR` 遍历 `~/.pi/agent/sessions` | 直接解析 Pi 私有会话文件，违反 `AGENTS.md` 与 ACP 连接规则 | **100% 纯 ACP 统计**：彻底移除 `~/.pi` 目录扫描，仅保留 ACP `usage_update`、受控 `/session` 差值与 Sololab 自有 SQLite 记录 |
-| **2. 双重冷启动与统计串行开销** | [`session.rs`](../../core/crates/sololab-core/src/session.rs) 每轮结束关闭 `pi-acp`，且每轮前后各发一次 `/session`；`pi` 新建会话默认联网查 npm 更新 | 用户每发 1 条消息，底层实际经历「Node + Pi 进程重启 + 扩展重载 + ~1s 版本检查 + 3 次串行 prompt 往返」，体感明显拖沓 | **极速热驻留架构**：受管启动器注入 `PI_SKIP_VERSION_CHECK=1` 省去联网阻塞；热连接驻留复用上轮 `/session` 基线，连续追问零冷启动、统计开销减半 |
-| **3. TUI 启动通告刷屏** | `pi-acp` 会话启动时将版本、已加载 context/skills/prompts/extensions 及更新提示作为 `agent_message_chunk` 推入对话 | 首屏混入大段终端风格环境清单，既显得像粗糙命令行套壳，又可能因 `session/load` 回放差异触发 `reconcile_history` 对账冲突 | **启动环境信息收敛**：不改用户 `~/.pi` 配置，在引擎/视图层将首轮前启动通告收纳为轻量「已加载环境摘要」胶囊，并与历史对账解耦 |
-| **4. 文本附件硬报错** | `pi-acp` 默认关闭 `embeddedContext`；`session.rs` `validate_prompt` 遇到文本附件直接报错阻断 | 用户拖入 `.swift` / `.md` 等常见代码文本直接提示「不支持内嵌文本附件，请移除后重试」，而 `pi-acp` 实际支持环境变量开启或明文降级 | **受管开启 + 可控降级双保险**：受管 `pi-acp` 验证开启 `PI_ACP_ENABLE_EMBEDDED_CONTEXT=true`；未声明能力的自定义入口在发送前提供正文转换预览确认 |
-| **5. 插话强杀 `pi` 进程** | [`RustCoreEngineClient.swift`](../../app/Sources/EngineBridge/RustCoreEngineClient.swift) `interject` 直接 `session/cancel` | 打断正在跑长任务的扩展或工具链，浪费已执行进度 | **接入原生 `_session/steering`**：握手识别 `_meta.steering.supported`，在当前工具结束后经 Pi `steer` 无损注入新指令 |
-| **6. 命令分类与参数提示缺失** | [`SkillCatalog.swift`](../../app/Sources/Store/SkillCatalog.swift) 将非 `skill:` 命令全归为 `.command`；`piEphemeralCommands` 误含 `mcp`、漏 `queue`；未读 `input.hint` | 内置命令、提示词模板与扩展命令混杂；显式空命令列表无法清空旧缓存；命令带参用法（如 `/name <name>`、`/compact [instructions]`）无提示 | **精细命令目录**：保留 `input.hint`、支持显式空列表清空、校准瞬态命令集、明确区分 Pi 已加载 `skill:*` 与本地候选技能 |
-| **7. 自动重试与迟到思考流** | `pi-acp` 在上游 API 波动自动重试时会流式推送每次尝试的报错原因，成功后再继续吐字；部分模型迟到推理受 `PI_ACP_THINK_HOLD_MS` 控制 | 若将中间重试提示误当终态错误或与正文混排，会造成界面状态跳变；扩展 `notify` 消息与普通回复缺少边界 | **韧性流式状态机**：直到 `session/prompt` 最终返回才判定轮次成败，优雅展示重试恢复过程；保持迟到 `agent_thought_chunk` 插入正文之前 |
-| **8. 扩展切会话与 TUI 边界** | `pi-acp` 明示扩展调用 `ctx.fork` / `ctx.switchSession` / `ctx.navigateTree` 后重载会回到原会话；`ctx.ui.custom` / `input` / `editor` 被自动取消 | 扩展切会话后继续发送会导致本地缓存与原 ID 回放严重错位锁死；用户点无参 `/review` 触发 TUI 选择器时静默取消不明所以 | **漂移防护与诚实引导**：检测会话分支切换风险并引导刷新侧栏新会话；对 TUI 受限交互明确给出「改用带参数命令」的可执行提示 |
-| **9. API 多模型列表爆炸与 O(N) 探测卡顿** | [`ModelMenu.swift`](../../app/Sources/Features/AgentRegistry/ModelMenu.swift) 对 `.pi` 全量平铺进 `NSMenu` 且每行嵌套思考子菜单；[`session.rs`](../../core/crates/sololab-core/src/session.rs) `probe_session_catalog` 逐模型串行发 `set_config_option` | API Key 登录常返回数十至上百个 `<provider>/<model>`（含日期快照与行业衍生版），原生菜单撑满全屏不可搜、满屏重复 `openai/` 前缀，且后台逐个切模型预探测极易触发 15s 超时 | **可搜索 Popover 面板 + 按需探测**：跳过大目录 O(N) 预探测；提供搜索框、Provider 筛选、星标收藏与最近 5 个置顶、快照/变体折叠、底部独立思考强度及按钮去前缀展示 |
+| **1. 双重冷启动与统计串行开销** | [`session.rs`](../../core/crates/sololab-core/src/session.rs) 每轮结束关闭 `pi-acp`，且每轮前后各发一次 `/session`；`pi` 新建会话默认联网查 npm 更新 | 用户每发 1 条消息，底层实际经历「Node + Pi 进程重启 + 扩展重载 + ~1s 版本检查 + 3 次串行 prompt 往返」，体感明显拖沓 | **极速热驻留架构**：受管启动器注入 `PI_SKIP_VERSION_CHECK=1` 省去联网阻塞；热连接驻留复用上轮 `/session` 基线，连续追问零冷启动、统计开销减半 |
+| **2. TUI 启动通告刷屏** | `pi-acp` 会话启动时将版本、已加载 context/skills/prompts/extensions 及更新提示作为 `agent_message_chunk` 推入对话 | 首屏混入大段终端风格环境清单，既显得像粗糙命令行套壳，又可能因 `session/load` 回放差异触发 `reconcile_history` 对账冲突 | **启动环境信息收敛**：不改用户 `~/.pi` 配置，在引擎/视图层将首轮前启动通告收纳为轻量「已加载环境摘要」胶囊，并与历史对账解耦 |
+| **3. 文本附件硬报错** | `pi-acp` 默认关闭 `embeddedContext`；`session.rs` `validate_prompt` 遇到文本附件直接报错阻断 | 用户拖入 `.swift` / `.md` 等常见代码文本直接提示「不支持内嵌文本附件，请移除后重试」，而 `pi-acp` 实际支持环境变量开启或明文降级 | **受管开启 + 可控降级双保险**：受管 `pi-acp` 验证开启 `PI_ACP_ENABLE_EMBEDDED_CONTEXT=true`；未声明能力的自定义入口在发送前提供正文转换预览确认 |
+| **4. 插话强杀 `pi` 进程** | [`RustCoreEngineClient.swift`](../../app/Sources/EngineBridge/RustCoreEngineClient.swift) `interject` 直接 `session/cancel` | 打断正在跑长任务的扩展或工具链，浪费已执行进度 | **接入原生 `_session/steering`**：握手识别 `_meta.steering.supported`，在当前工具结束后经 Pi `steer` 无损注入新指令 |
+| **5. 命令分类与参数提示缺失** | [`SkillCatalog.swift`](../../app/Sources/Store/SkillCatalog.swift) 将非 `skill:` 命令全归为 `.command`；`piEphemeralCommands` 误含 `mcp`、漏 `queue`；未读 `input.hint` | 内置命令、提示词模板与扩展命令混杂；显式空命令列表无法清空旧缓存；命令带参用法（如 `/name <name>`、`/compact [instructions]`）无提示 | **精细命令目录**：保留 `input.hint`、支持显式空列表清空、校准瞬态命令集、明确区分 Pi 已加载 `skill:*` 与本地候选技能 |
+| **6. 自动重试与迟到思考流** | `pi-acp` 在上游 API 波动自动重试时会流式推送每次尝试的报错原因，成功后再继续吐字；部分模型迟到推理受 `PI_ACP_THINK_HOLD_MS` 控制 | 若将中间重试提示误当终态错误或与正文混排，会造成界面状态跳变；扩展 `notify` 消息与普通回复缺少边界 | **韧性流式状态机**：直到 `session/prompt` 最终返回才判定轮次成败，优雅展示重试恢复过程；保持迟到 `agent_thought_chunk` 插入正文之前 |
+| **7. 扩展切会话与 TUI 边界** | `pi-acp` 明示扩展调用 `ctx.fork` / `ctx.switchSession` / `ctx.navigateTree` 后重载会回到原会话；`ctx.ui.custom` / `input` / `editor` 被自动取消 | 扩展切会话后继续发送会导致本地缓存与原 ID 回放严重错位锁死；用户点无参 `/review` 触发 TUI 选择器时静默取消不明所以 | **漂移防护与诚实引导**：检测会话分支切换风险并引导刷新侧栏新会话；对 TUI 受限交互明确给出「改用带参数命令」的可执行提示 |
+| **8. API 多模型列表爆炸与 O(N) 探测卡顿** | [`ModelMenu.swift`](../../app/Sources/Features/AgentRegistry/ModelMenu.swift) 对 `.pi` 全量平铺进 `NSMenu` 且每行嵌套思考子菜单；[`session.rs`](../../core/crates/sololab-core/src/session.rs) `probe_session_catalog` 逐模型串行发 `set_config_option` | API Key 登录常返回数十至上百个 `<provider>/<model>`（含日期快照与行业衍生版），原生菜单撑满全屏不可搜、满屏重复 `openai/` 前缀，且后台逐个切模型预探测极易触发 15s 超时 | **可搜索 Popover 面板 + 按需探测**：跳过大目录 O(N) 预探测；提供搜索框、Provider 筛选、星标收藏与最近 5 个置顶、快照/变体折叠、底部独立思考强度及按钮去前缀展示 |
 
 ---
 
-## 2. P0：ACP 合规整改与低开销用量统计
+## 2. P0：本地历史记录同步协同与热驻留低开销用量统计
 
-此项作为 P0 首要独立提交，不等后续功能一并合入。
+### 2.1 保留本地会话目录历史同步逻辑
 
-### 2.1 移除私有会话目录扫描
-
-1. 从 [`UsageHistory.swift`](../../app/Sources/Store/UsageHistory.swift) 中彻底删除 `PI_CODING_AGENT_DIR`、`PI_CODING_AGENT_SESSION_DIR`（`~/.pi/agent/sessions`）目录枚举以及 `SessionReader` 中 `.pi` 消息 JSONL 解析代码。
-2. 保留本机 `UsageDatabase` 已落库的历史统计快照，在 [`UsageSettings.swift`](../../app/Sources/Features/Settings/UsageSettings.swift) 明确标注 Pi（与 Grok）仅统计 Sololab 已记录的 ACP 会话用量（Codex 与反重力维持既有本地归一化计数统计），对旧快照不强制清空也不再增量扫描 `~/.pi`。
-3. 在单元测试中注入文件访问记录器，断言执行用量刷新时对 `PI_CODING_AGENT_DIR` 与 `PI_CODING_AGENT_SESSION_DIR` 零读取。
+1. **维持现有历史扫描不变**：保留 [`UsageHistory.swift`](../../app/Sources/Store/UsageHistory.swift) 对 `PI_CODING_AGENT_DIR` / `PI_CODING_AGENT_SESSION_DIR`（`~/.pi/agent/sessions`）的本地会话历史只读扫描、归一化计数提取及与本机 ACP 轮次记录按自然日去重汇总的既有能力，确保用户在终端或跨客户端创建的 Pi 历史记录能够持续完整同步。
+2. **对话列表与原 ID 续接继续走 `pi-acp`**：侧栏对话历史发现与消息回放通过 `pi-acp` 的 `session/list`（由 `pi-acp` 内部扫描 Pi 会话目录返回标准会话条目）与 `session/load` 对账同步，保持连接语义与本地统计一致。
 
 ### 2.2 热驻留下的 `/session` Token 差值与 `usage_update` 协同
 
@@ -187,7 +185,7 @@ Pi 通过多服务商 API Key（如 OpenAI、DeepSeek、Anthropic、OpenRouter �
 
 | 阶段 | 独立提交板块 | 自动化测试与真机验收通过标准 |
 | --- | --- | --- |
-| **P0-1** | 移除 `~/.pi` 私有会话扫描与热驻留 `/session` 统计优化 | 文件访问记录器断言刷新用量零读取 `~/.pi`；连续追问复用上轮统计基线（单轮仅 1 次后置 `/session`），统计回复零污染对话、计数回退记 `None` |
+| **P0-1** | 热驻留 `/session` 统计基线复用与本地历史同步协同 | 保留 `~/.pi/agent/sessions` 本地历史同步与按日去重；热驻留连续追问复用上轮统计基线（单轮仅 1 次后置 `/session`），统计回复零污染对话、计数回退记 `None` |
 | **P0-2** | `PI_SKIP_VERSION_CHECK` 提速、热连接驻留、原 ID 续接与启动通告收纳 | 新建会话无 ~1s 版本检查卡顿；同项目两条同名不同内容历史精准续接目标 ID；首轮前 Startup Info 收敛为可展开环境摘要且不影响 `reconcile_history`；改路径热生效 |
 | **P1-1** | `PI_ACP_ENABLE_EMBEDDED_CONTEXT` 开启、发送前转换确认与 `_session/steering` | 受管适配器可直接发代码文本附件且重载对账一致；未声明能力时弹窗预览转换不丢草稿；运行中插话经 `_session/steering` 注入不杀 `pi` 子进程 |
 | **P1-2** | 可搜索模型 Popover 面板、按需思考探测、流式重试与斜杠命令校准 | 50+ 多 Provider 模型目录跳过启动 O(N) 预探测秒级返回，切模型按需刷新思考档位；Popover 支持搜索过滤、键盘导航、Provider 筛选、星标收藏、最近 5 个置顶、快照/衍生变体折叠与搜索穿透、底部独立思考控制、输入框隐藏 `provider/` 前缀（Tooltip 完整显示）及设置页默认模型复用；旧版 `modes` 不误显为权限；斜杠命令空列表清空、`input.hint` 与历史同步零冲突 |
