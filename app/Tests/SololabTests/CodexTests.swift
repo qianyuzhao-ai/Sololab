@@ -354,6 +354,182 @@ import Testing
         ])
     }
 
+    @Test func lockFreeSessionReadPreviewsActiveTerminalSessionAndOnlyLocksOnWrite() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = root.appendingPathComponent("codex-acp")
+        let script = #"""
+        #!/bin/sh
+        cd "$(dirname "$0")"
+        while IFS= read -r line; do
+            echo "$line" >> requests.log
+            id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+            case "$line" in
+            *initialize*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}},"_meta":{"sessionRead":{"supported":true}}}}' ;;
+            *"session/list"*)
+                ts="1"
+                if test -f terminal_extra; then ts="2"; fi
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessions":[{"sessionId":"cx-read","cwd":"'"$PWD"'","updatedAt":"'"$ts"'"}]}}' ;;
+            *"_session/read"*)
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-read","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"initial"}}}}'
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-read","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"reply-1"}}}}'
+                if test -f terminal_extra; then
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-read","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"from-terminal"}}}}'
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-read","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"reply-2"}}}}'
+                fi
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{}}' ;;
+            *"session/load"*)
+                if test -f locked; then
+                    echo '{"jsonrpc":"2.0","id":'"$id"',"error":{"code":-32600,"message":"Invalid request","data":{"reason":"thread_active_writer"}}}'
+                    continue
+                fi
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-read","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"initial"}}}}'
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-read","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"reply-1"}}}}'
+                if test -f terminal_extra; then
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-read","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"from-terminal"}}}}'
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-read","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"reply-2"}}}}'
+                fi
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessionId":"cx-read"}}' ;;
+            *"session/prompt"*)
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-read","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"from-sololab"}}}}'
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"stopReason":"end_turn"}}' ;;
+            *) exit 1 ;;
+            esac
+        done
+        """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+
+        // External terminal holds active writer lock from the start.
+        let locked = root.appendingPathComponent("locked")
+        try Data().write(to: locked)
+        let attachment = root.appendingPathComponent("note.md")
+        try "# Note".write(to: attachment, atomically: true, encoding: .utf8)
+
+        let chat = Conversation("无锁预览测试", .codex, project: nil)
+        chat.native = NativeSession(sessionId: "cx-read", cwd: root.path)
+        let store = WorkbenchStore(chats: [chat])
+        let engine = RustCoreEngineClient(store: store, endpoints: [.codex: executable])
+        defer { engine.shutdown() }
+
+        // 1. Sidebar preview & background synchronizeRecent must use _session/read without thread_active_writer lock!
+        await engine.refreshSidebar(for: .codex)
+        await engine.sync(chat, checkAccess: true)
+        #expect(!chat.isExternallyLocked && chat.syncError == nil)
+        #expect(chat.blocks == [.prompt("initial", []), .prose("reply-1")])
+
+        try Data().write(to: root.appendingPathComponent("terminal_extra"))
+        await engine.synchronizeRecent()
+        #expect(!chat.isExternallyLocked && chat.syncError == nil)
+        #expect(chat.blocks == [
+            .prompt("initial", []), .prose("reply-1"),
+            .prompt("from-terminal", []), .prose("reply-2")
+        ])
+        let previewLog = try String(contentsOf: root.appendingPathComponent("requests.log"), encoding: .utf8)
+        #expect(previewLog.contains("\"_session/read\"") && !previewLog.contains("\"session/load\""))
+
+        // 2. Sending while external writer still holds lock captures InUse and preserves draft + attachment.
+        chat.draft = "继续追问"
+        chat.files = [attachment.path]
+        engine.send(chat)
+        for _ in 0..<400 where chat.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!chat.running && chat.isExternallyLocked)
+        #expect(chat.draft == "继续追问" && chat.files == [attachment.path])
+
+        // 3. Clicking retry while external terminal is still open keeps the lock state honest.
+        await engine.sync(chat, checkAccess: true)
+        #expect(chat.isExternallyLocked)
+        #expect(chat.draft == "继续追问" && chat.files == [attachment.path])
+
+        // 4. Closing external terminal and clicking retry unlocks and allows resuming.
+        try FileManager.default.removeItem(at: locked)
+        await engine.sync(chat, checkAccess: true)
+        #expect(!chat.isExternallyLocked && chat.syncError == nil)
+        #expect(chat.draft == "继续追问" && chat.files == [attachment.path])
+    }
+
+    @Test func warmLinkReusesSamePidAcrossConsecutiveTurnsAndReleasesCleanly() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = root.appendingPathComponent("codex-acp")
+        let script = #"""
+        #!/bin/sh
+        cd "$(dirname "$0")"
+        while IFS= read -r line; do
+            echo "$line" >> requests.log
+            id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+            case "$line" in
+            *initialize*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{},"close":{}}},"_meta":{"sessionRead":{"supported":true}}}}' ;;
+            *"session/new"*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessionId":"cx-warm","configOptions":[{"id":"model","category":"model","currentValue":"gpt-5","options":[{"value":"gpt-5","name":"GPT-5"},{"value":"gpt-5-mini","name":"GPT-5 Mini"}]}]}}' ;;
+            *"session/set_config_option"*)
+                echo "$$" >> config_pids.log
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"configOptions":[{"id":"model","category":"model","currentValue":"gpt-5-mini","options":[{"value":"gpt-5","name":"GPT-5"},{"value":"gpt-5-mini","name":"GPT-5 Mini"}]}]}}' ;;
+            *"session/prompt"*)
+                echo "$$" >> prompt_pids.log
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-warm","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"pong"}}}}'
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"stopReason":"end_turn"}}' ;;
+            *"session/close"*)
+                echo "$$" >> closed_pids.log
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{}}' ;;
+            *) exit 1 ;;
+            esac
+        done
+        """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+
+        let store = WorkbenchStore(chats: [])
+        store.addProject(root)
+        store.newChat(in: root.lastPathComponent, agent: .codex)
+        let engine = RustCoreEngineClient(store: store, endpoints: [.codex: executable])
+        defer { engine.shutdown() }
+
+        let chat = store.current
+        chat.modelId = "gpt-5"
+        chat.model = "GPT-5"
+        for idx in 1...3 {
+            if idx == 3 {
+                chat.modelId = "gpt-5-mini"
+                chat.model = "GPT-5 Mini"
+            }
+            chat.draft = "turn-\(idx)"
+            engine.send(chat)
+            for _ in 0..<400 where chat.running { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(!chat.running)
+        }
+
+        #expect(engine.hasWarmLink(for: chat))
+        let pids = try String(contentsOf: root.appendingPathComponent("prompt_pids.log"), encoding: .utf8)
+            .split(whereSeparator: \.isNewline)
+            .map(String.init)
+        #expect(pids.count == 3 && Set(pids).count == 1)
+
+        // Differential config update sent only on turn 3 when model changed from gpt-5 to gpt-5-mini.
+        let configCalls = (try? String(contentsOf: root.appendingPathComponent("config_pids.log"), encoding: .utf8))?
+            .split(whereSeparator: \.isNewline) ?? []
+        #expect(configCalls.count == 1)
+
+        let requests = try String(contentsOf: root.appendingPathComponent("requests.log"), encoding: .utf8)
+        #expect(!requests.contains("\"session/load\""))
+
+        // Releasing idle sessions (e.g. app resigning active) gracefully closes and recycles the warm PID.
+        let warmPid = try #require(pid_t(pids[0]))
+        engine.releaseIdleSessions()
+        for _ in 0..<100 where engine.hasWarmLink(for: chat) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!engine.hasWarmLink(for: chat))
+        for _ in 0..<100 where kill(warmPid, 0) == 0 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(kill(warmPid, 0) != 0)
+    }
+
     // Use a disposable external ACP session. Only load the supplied ID.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SOLOLAB_CODEX_TEST_ID"] != nil))
     func liveCodexHistory() async throws {

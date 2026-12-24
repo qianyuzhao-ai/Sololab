@@ -195,9 +195,9 @@ struct ConversationView: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: DS.Space.sm) {
-                Text(chat.syncError != nil ? "会话同步失败，暂时无法发送" : "已在另一个应用中打开")
+                Text(chat.syncError != nil ? "会话同步失败，暂时无法发送" : "该会话正在其他终端或编辑器中运行")
                     .font(DS.Typography.controlSemibold)
-                Text(chat.syncError != nil ? "同步成功后即可继续，已有草稿会保留。" : "请先在那边关闭会话，才能在这里继续。")
+                Text(chat.syncError != nil ? "同步成功后即可继续，已有草稿会保留。" : "关闭后点击重试即可在此继续，已有草稿与附件已完整保留。")
                     .font(DS.Typography.control)
                     .foregroundStyle(DS.Color.contentSecondary)
             }

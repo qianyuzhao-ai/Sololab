@@ -289,7 +289,7 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
         };
         let client_can_reload = client.can_load;
         let keep_warm = result.is_ok()
-            && client.provider == Provider::Antigravity
+            && matches!(client.provider, Provider::Antigravity | Provider::Codex)
             && client.browser.is_none();
         if keep_warm {
             set_warm_link(&state, true);
@@ -682,6 +682,49 @@ impl Link {
         Ok(())
     }
 
+    async fn verify_listed_cwd(
+        &mut self,
+        cwd: &Path,
+        target: &NativeSession,
+    ) -> std::result::Result<PathBuf, HistoryError> {
+        let mut load_cwd = cwd.to_path_buf();
+        if self.can_list {
+            let mut candidates = vec![cwd.to_string_lossy().into_owned()];
+            if let Ok(canon) = cwd.canonicalize() {
+                let canon_str = canon.to_string_lossy().into_owned();
+                if !candidates.contains(&canon_str) {
+                    candidates.push(canon_str);
+                }
+            }
+            if !candidates.contains(&target.cwd) {
+                candidates.push(target.cwd.clone());
+            }
+            if let Ok(target_canon) = Path::new(&target.cwd).canonicalize() {
+                let target_canon_str = target_canon.to_string_lossy().into_owned();
+                if !candidates.contains(&target_canon_str) {
+                    candidates.push(target_canon_str);
+                }
+            }
+            let mut matched_cwd: Option<String> = None;
+            for query_dir in &candidates {
+                if let Some(entry) = self.entries(Some(query_dir)).await?.into_iter().find(|e| {
+                    e.native.session_id == target.session_id
+                        && history::same_dir(&e.native.cwd, &target.cwd)
+                }) {
+                    matched_cwd = Some(entry.native.cwd);
+                    break;
+                }
+            }
+            let Some(found_cwd) = matched_cwd else {
+                return Err("在原目录未找到该 CLI 会话，已保留本地记录。".into());
+            };
+            if self.provider == Provider::Antigravity {
+                load_cwd = PathBuf::from(found_cwd);
+            }
+        }
+        Ok(load_cwd)
+    }
+
     async fn initialize(
         &mut self,
         cwd: &Path,
@@ -691,6 +734,18 @@ impl Link {
         blocks: &[Value],
     ) -> std::result::Result<Vec<Output>, HistoryError> {
         self.handshake().await?;
+        self.initialize_after_handshake(cwd, state, native, config, blocks)
+            .await
+    }
+
+    async fn initialize_after_handshake(
+        &mut self,
+        cwd: &Path,
+        state: &Shared,
+        native: Option<&NativeSession>,
+        config: Option<&TurnConfig>,
+        blocks: &[Value],
+    ) -> std::result::Result<Vec<Output>, HistoryError> {
         let servers = match &self.browser {
             None => json!([]),
             Some(_) if !self.browser_supported => {
@@ -703,43 +758,7 @@ impl Link {
             if !self.can_load {
                 return Err("当前 ACP 入口 不支持续接，历史仍可查看。".into());
             }
-            let mut load_cwd = cwd.to_path_buf();
-            if self.can_list {
-                let mut candidates = vec![cwd.to_string_lossy().into_owned()];
-                if let Ok(canon) = cwd.canonicalize() {
-                    let canon_str = canon.to_string_lossy().into_owned();
-                    if !candidates.contains(&canon_str) {
-                        candidates.push(canon_str);
-                    }
-                }
-                if !candidates.contains(&target.cwd) {
-                    candidates.push(target.cwd.clone());
-                }
-                if let Ok(target_canon) = Path::new(&target.cwd).canonicalize() {
-                    let target_canon_str = target_canon.to_string_lossy().into_owned();
-                    if !candidates.contains(&target_canon_str) {
-                        candidates.push(target_canon_str);
-                    }
-                }
-                let mut matched_cwd: Option<String> = None;
-                for query_dir in &candidates {
-                    if let Some(entry) =
-                        self.entries(Some(query_dir)).await?.into_iter().find(|e| {
-                            e.native.session_id == target.session_id
-                                && history::same_dir(&e.native.cwd, &target.cwd)
-                        })
-                    {
-                        matched_cwd = Some(entry.native.cwd);
-                        break;
-                    }
-                }
-                let Some(found_cwd) = matched_cwd else {
-                    return Err("在原目录未找到该 CLI 会话，已保留本地记录。".into());
-                };
-                if self.provider == Provider::Antigravity {
-                    load_cwd = PathBuf::from(found_cwd);
-                }
-            }
+            let load_cwd = self.verify_listed_cwd(cwd, target).await?;
             self.send(
                 "session/load",
                 json!({"sessionId":target.session_id,"cwd":load_cwd,"mcpServers":servers}),
@@ -1041,7 +1060,9 @@ impl Link {
                 let cost = current
                     .as_ref()
                     .and_then(|c| c.since(self.previous_cost.as_ref(), self.new_session));
-                self.previous_cost = current;
+                if current.is_some() {
+                    self.previous_cost = current;
+                }
                 self.new_session = false;
                 if frame["result"]["stopReason"].is_string() && frame["error"].is_null() {
                     let result = &frame["result"];
@@ -3214,13 +3235,14 @@ pub async fn read_archived(
             catalog: guard.view.catalog.take(),
         });
     }
-    link.io.close().await;
-    read(program, native).await
+    link.close().await;
+    read(program, native, false).await
 }
 
 pub async fn read(
     program: &Program,
     native: &NativeSession,
+    verify_writable: bool,
 ) -> std::result::Result<history::HistoryReplay, HistoryError> {
     let cwd = Path::new(&native.cwd);
     if !cwd.is_absolute() || !cwd.is_dir() {
@@ -3228,9 +3250,52 @@ pub async fn read(
     }
     let cwd = program.cwd(cwd)?;
     let mut link = Link::spawn(program, &cwd)?;
+    let handshake = link.handshake().await;
+    if let Err(err) = handshake {
+        link.close().await;
+        return Err(err.into());
+    }
+    if !verify_writable && link.can_read_session {
+        let state = Shared::default();
+        let read_outcome = async {
+            let resolved_cwd = link.verify_listed_cwd(&cwd, native).await?;
+            link.send(
+                "_session/read",
+                json!({
+                    "sessionId": native.session_id,
+                    "cwd": resolved_cwd.to_string_lossy()
+                }),
+            )?;
+            let response = link
+                .receive_result(Some((&native.session_id, &state)))
+                .await?;
+            if response.get("configOptions").is_some()
+                || response.get("models").is_some()
+                || response.get("modes").is_some()
+            {
+                let catalog = parse_session_catalog_for(Some(program.provider), &response);
+                apply_catalog_to_state(&state, &catalog);
+            }
+            Ok::<_, HistoryError>(())
+        }
+        .await;
+        link.close().await;
+        read_outcome?;
+        let mut guard = state.lock().unwrap();
+        return Ok(history::HistoryReplay {
+            blocks: std::mem::take(&mut guard.view.blocks),
+            model: guard.view.model.take(),
+            model_id: guard.view.model_id.take(),
+            thought_level: guard.view.thought_level.take(),
+            mode_id: guard.view.mode_id.take(),
+            catalog: guard.view.catalog.take(),
+        });
+    }
     let state = Shared::default();
-    let result = link.initialize(&cwd, &state, Some(native), None, &[]).await;
-    link.io.close().await;
+    let result = link
+        .initialize_after_handshake(&cwd, &state, Some(native), None, &[])
+        .await;
+    link.close().await;
     let mut guard = state.lock().unwrap();
     Ok(history::HistoryReplay {
         blocks: result?,

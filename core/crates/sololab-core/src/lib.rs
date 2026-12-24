@@ -604,8 +604,8 @@ impl Engine {
             return Some("当前会话已断开，请新建聊天。".into());
         }
         state.cancel_requested = false;
-        // A reused Antigravity link needs its last confirmed config IDs on the next turn.
-        let catalog = if exe.provider == Provider::Antigravity {
+        // A reused warm link needs its last confirmed config IDs on the next turn.
+        let catalog = if matches!(exe.provider, Provider::Antigravity | Provider::Codex) {
             state.view.catalog.take()
         } else {
             None

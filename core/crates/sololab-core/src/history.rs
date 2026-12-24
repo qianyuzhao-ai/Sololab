@@ -408,11 +408,22 @@ impl Engine {
     }
 
     pub fn read_history(&self, native: NativeSession) -> Result<HistoryReplay, HistoryError> {
+        self.read_history_checked(native, false)
+    }
+
+    pub fn read_history_checked(
+        &self,
+        native: NativeSession,
+        verify_writable: bool,
+    ) -> Result<HistoryReplay, HistoryError> {
         let exe = self.program.as_ref().map_err(failure)?;
         self.runtime.block_on(async {
-            timeout(Duration::from_secs(45), session::read(exe, &native))
-                .await
-                .map_err(|_| failure("读取 CLI 历史超时"))?
+            timeout(
+                Duration::from_secs(45),
+                session::read(exe, &native, verify_writable),
+            )
+            .await
+            .map_err(|_| failure("读取 CLI 历史超时"))?
         })
     }
 

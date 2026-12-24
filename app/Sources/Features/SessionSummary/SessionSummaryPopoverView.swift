@@ -202,9 +202,10 @@ struct SessionSummaryPopoverView: View {
                     Spacer(minLength: DS.Space.xs)
 
                     if hasWarmLink, let engine {
-                        Text("热连接驻留")
+                        Text("连接已就绪 · 可直接追问")
                             .font(DS.Typography.captionMedium)
                             .foregroundStyle(DS.Color.statusSuccess)
+                            .help("后台驻留活跃 ACP 连接，连续追问零冷启动")
 
                         ActionButton("释放连接", variant: .secondary, size: .compact) {
                             engine.releaseSession(chat)
@@ -215,7 +216,13 @@ struct SessionSummaryPopoverView: View {
                             }
                         }
                         .fixedSize()
-                        .help("关闭后台驻留的 ACP 进程，方便在终端直接续接")
+                        .help("关闭后台驻留的 ACP 进程，释放终端锁方便直接续接")
+                    } else if !status.isWarning, !chat.running, !chat.waiting, !chat.syncing,
+                              chat.native != nil, (chat.agent == .codex || chat.agent == .agy) {
+                        Text("已释放终端锁")
+                            .font(DS.Typography.captionMedium)
+                            .foregroundStyle(DS.Color.contentSecondary)
+                            .help("当前未占用终端会话锁，可在终端打开或在此直接发送续接")
                     } else {
                         Text(status.label)
                             .font(DS.Typography.captionMedium)

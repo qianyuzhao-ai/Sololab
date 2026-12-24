@@ -872,9 +872,13 @@ import SololabCore
         return replay.blocks.map(Block.init)
     }
 
-    private func read(_ native: NativeSession, local: [SololabCore.Output]) async throws -> (blocks: [Block], model: String?, modelId: String?, thoughtLevel: String?, modeId: String?, catalog: SessionCatalog?) {
+    private func read(
+        _ native: NativeSession,
+        local: [SololabCore.Output],
+        verifyWritable: Bool = false
+    ) async throws -> (blocks: [Block], model: String?, modelId: String?, thoughtLevel: String?, modeId: String?, catalog: SessionCatalog?) {
         let replay = try await Task.detached { [core] in
-            let remote = try core.readHistory(native: native)
+            let remote = try core.readHistoryChecked(native: native, verifyWritable: verifyWritable)
             let blocks = try reconcileHistory(local: local, remote: remote.blocks)
             return (blocks, remote.model, remote.modelId, remote.thoughtLevel, remote.modeId, remote.catalog)
         }.value
@@ -900,7 +904,11 @@ import SololabCore
             }
         }
         do {
-            let result = try await read(native, local: chat.blocks.compactMap(\.stored))
+            let result = try await read(
+                native,
+                local: chat.blocks.compactMap(\.stored),
+                verifyWritable: chat.isExternallyLocked
+            )
             guard !closed, chat.native == native, !chat.running else { return }
             if let catalog = result.catalog, store?.launchStatus == nil, store?.agentCatalogs[agent] == nil {
                 store?.updateCatalog(catalog, for: agent, isAuthoritative: false)
