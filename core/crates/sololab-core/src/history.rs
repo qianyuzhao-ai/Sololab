@@ -604,6 +604,28 @@ pub fn reconcile_history(
     local: Vec<Output>,
     remote: Vec<Output>,
 ) -> Result<Vec<Output>, HistoryError> {
+    reconcile_inner(local, remote, false)
+}
+
+#[uniffi::export]
+pub fn reconcile_for_provider(
+    provider: crate::Provider,
+    local: Vec<Output>,
+    remote: Vec<Output>,
+) -> Result<Vec<Output>, HistoryError> {
+    reconcile_inner(local, remote, provider == crate::Provider::Pi)
+}
+
+fn pi_control(name: &str) -> bool {
+    matches!(name, "session" | "compact" | "autocompact" | "export" | "name"
+        | "queue" | "steering" | "follow-up" | "changelog")
+}
+
+fn reconcile_inner(
+    local: Vec<Output>,
+    remote: Vec<Output>,
+    pi: bool,
+) -> Result<Vec<Output>, HistoryError> {
     struct TurnSpan<'a> {
         start: usize,
         end: usize,
@@ -617,7 +639,7 @@ pub fn reconcile_history(
         (!name.is_empty()).then_some(name)
     }
 
-    fn is_ephemeral_control_tool(command: Option<&str>, block: &Output) -> bool {
+    fn is_ephemeral_control_tool(command: Option<&str>, block: &Output, pi: bool) -> bool {
         let Some(cmd) = command else {
             return false;
         };
@@ -639,7 +661,7 @@ pub fn reconcile_history(
         ]
         .iter()
         .any(|c| cmd.eq_ignore_ascii_case(c));
-        if !is_ephemeral_cmd {
+        if !(if pi { pi_control(cmd) } else { is_ephemeral_cmd }) {
             return false;
         }
         matches!(
@@ -656,7 +678,7 @@ pub fn reconcile_history(
         )
     }
 
-    fn collect_turns(blocks: &[Output]) -> Vec<TurnSpan<'_>> {
+    fn collect_turns(blocks: &[Output], pi: bool) -> Vec<TurnSpan<'_>> {
         let positions: Vec<(usize, &str, bool)> = blocks
             .iter()
             .enumerate()
@@ -677,7 +699,12 @@ pub fn reconcile_history(
                 let end = positions.get(idx + 1).map_or(blocks.len(), |v| v.0);
                 let command = slash_command_name(text);
                 let has_agent_work = blocks[start + 1..end].iter().any(|b| {
-                    if is_ephemeral_control_tool(command, b) {
+                    if pi && command == Some("export")
+                        && matches!(b, Output::Media { payload } if payload.kind == crate::MediaKind::ResourceLink)
+                    {
+                        return false;
+                    }
+                    if is_ephemeral_control_tool(command, b, pi) {
                         return false;
                     }
                     matches!(
@@ -693,21 +720,40 @@ pub fn reconcile_history(
                     start,
                     end,
                     text,
-                    ephemeral_slash: no_files && command.is_some() && !has_agent_work,
+                    ephemeral_slash: no_files && command.is_some_and(|cmd| !pi || pi_control(cmd)) && !has_agent_work,
                 }
             })
             .collect()
     }
 
-    let old = collect_turns(&local);
-    let new = collect_turns(&remote);
+    let old = collect_turns(&local, pi);
+    let new = collect_turns(&remote, pi);
     if old.is_empty() {
         return Ok(remote);
     }
 
+    // Pi replays a suffix after a confirmed compaction. Only align when the
+    // entire remaining sequence agrees at one unique offset. Never replace
+    // the saved prefix, even across subsequent loads of the same session.
+    let mut skip = 0;
+    if pi && !new.is_empty() && !prompt_matches(&local[old[0].start], new[0].text)
+        && let Some(boundary) = old.iter().rposition(|turn| matches!(
+            &local[turn.start], Output::Prompt { cursor: Some(c), .. } if c.pi_compacted
+        ))
+    {
+        let mut candidates = (1..=boundary).filter(|&index| {
+            let suffix = &old[index..];
+            suffix.len() <= new.len() && suffix.iter().zip(&new)
+                .all(|(saved, incoming)| prompt_matches(&local[saved.start], incoming.text))
+        });
+        if let Some(offset) = candidates.next() && candidates.next().is_none() {
+            skip = offset;
+        }
+    }
+
     let mut matched_old: Vec<Option<usize>> = vec![None; new.len()];
     let mut ni = 0;
-    for (oi, old_turn) in old.iter().enumerate() {
+    for (oi, old_turn) in old.iter().enumerate().skip(skip) {
         if ni < new.len() && prompt_matches(&local[old_turn.start], new[ni].text) {
             matched_old[ni] = Some(oi);
             ni += 1;
@@ -745,7 +791,7 @@ pub fn reconcile_history(
         out
     }
 
-    let mut result = Vec::new();
+    let mut result = if skip == 0 { Vec::new() } else { local[..old[skip].start].to_vec() };
     for (i, new_turn) in new.iter().enumerate() {
         let incoming = &remote[new_turn.start..new_turn.end];
         if let Some(oi) = matched_old[i] {
@@ -790,6 +836,34 @@ mod tests {
     }
     fn reply(s: &str) -> Output {
         Output::Text { text: s.into() }
+    }
+
+    #[test]
+    fn pi_compaction_keeps_the_prefix_but_never_guesses_a_branch() {
+        let mut saved = vec![prompt("a"), prompt("b"), prompt("c")];
+        let replay = vec![prompt("b"), prompt("c"), prompt("d")];
+        let check = |local, remote| reconcile_for_provider(crate::Provider::Pi, local, remote);
+        assert!(check(saved.clone(), replay.clone()).is_err());
+        if let Output::Prompt { cursor, .. } = &mut saved[2] {
+            *cursor = Some(crate::PromptCursor { pi_compacted: true, ..Default::default() });
+        }
+        assert!(check(saved.clone(), vec![prompt("b"), prompt("wrong")]).is_err());
+        assert!(check(saved.clone(), vec![]).is_err());
+        let mut expected = saved.clone();
+        expected.push(prompt("d"));
+        assert_eq!(check(saved, replay.clone()).unwrap(), expected);
+        assert_eq!(check(expected.clone(), replay).unwrap(), expected);
+    }
+
+    #[test]
+    fn pi_replay_skips_only_confirmed_transient_commands() {
+        for name in ["session", "compact", "autocompact", "export", "name", "queue",
+                     "steering", "follow-up", "changelog", "mcp", "skill:plan", "review"] {
+            let local = vec![prompt("before"), prompt(&format!("/{name} arg")), prompt("after")];
+            let remote = vec![prompt("before"), prompt("after")];
+            let matched = reconcile_for_provider(crate::Provider::Pi, local, remote);
+            assert_eq!(matched.is_ok(), !matches!(name, "mcp" | "skill:plan" | "review"));
+        }
     }
 
     #[test]

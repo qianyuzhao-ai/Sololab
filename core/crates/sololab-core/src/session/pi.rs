@@ -139,3 +139,113 @@ pub(super) fn prepare_cursor(provider: Provider, blocks: &mut Vec<Value>) -> Opt
         ..Default::default()
     })
 }
+
+impl Link {
+    pub(super) fn pi_startup_info(&mut self, session: &Value) {
+        let Some(info) = session["_meta"]["piAcp"]["startupInfo"].as_str() else {
+            return;
+        };
+        self.pi_startup_echo = Some(info.to_owned());
+        self.pi_prompt_names = info
+            .lines()
+            .skip_while(|line| line.trim() != "## Prompts")
+            .skip(1)
+            .take_while(|line| !line.starts_with("## "))
+            .filter_map(|line| line.strip_prefix("- /").map(|name| name.trim().to_owned()))
+            .collect();
+        self.label_pi_prompts();
+    }
+
+    pub(super) fn label_pi_prompts(&mut self) {
+        for command in &mut self.pending_commands {
+            if self.pi_prompt_names.contains(&command.name) {
+                command.source = Some("prompt".into());
+            }
+        }
+    }
+
+    pub(super) fn publish_pi_commands(&self, state: &Shared) {
+        update(state, |view| {
+            view.available_commands.clone_from(&self.pending_commands);
+            view.has_available_commands = true;
+            view.catalog
+                .get_or_insert_with(SessionCatalog::default)
+                .available_commands
+                .clone_from(&self.pending_commands);
+        });
+    }
+}
+
+#[uniffi::export]
+impl Engine {
+    /// Only for an unsent composer. A disposable, cwd-scoped ACP probe can
+    /// discover trusted commands without borrowing another project's catalog.
+    pub fn discover_pi_commands(
+        &self,
+        cwd: Option<String>,
+    ) -> std::result::Result<Vec<SlashCommandItem>, HistoryError> {
+        let program = self.program.as_ref().map_err(|err| err.clone())?;
+        if program.provider != Provider::Pi {
+            return Err("仅 Pi 支持此命令目录。".into());
+        }
+        let cwd = program.cwd(&cwd.map(PathBuf::from).unwrap_or_else(std::env::temp_dir))?;
+        self.runtime.block_on(async {
+            let mut link = Link::spawn(program, &cwd)?;
+            let request = async {
+                link.handshake().await?;
+                let session = link.new_probe(&cwd).await?;
+                if let Some(commands) = session.get("availableCommands") {
+                    link.pending_commands = parse_slash_commands(commands);
+                    link.label_pi_prompts();
+                } else {
+                    link.advertises_command("session", None).await?;
+                }
+                Ok::<_, String>(std::mem::take(&mut link.pending_commands))
+            };
+            let result = timeout(Duration::from_secs(10), request).await;
+            link.close().await;
+            Ok(result.map_err(|_| "Pi 未及时返回项目命令。")??)
+        })
+    }
+}
+
+pub(super) const AUTO_COMPACT_FINISHED: &str =
+    "Automatic compaction finished; context was summarized to continue the session.";
+
+/// 0.0.36 emits retries as standalone text chunks and extension messages as
+/// structured notifications. Never infer a turn outcome from either of them.
+pub(super) fn notice(event: &Value, text: &str) -> Option<String> {
+    if let Some(level) = event["_meta"]["piAcp"]["notify"]["level"].as_str() {
+        let title = match level {
+            "error" => "扩展错误",
+            "warning" => "扩展提醒",
+            _ => "扩展通知",
+        };
+        return Some(format!("{title} · {}", text.trim()));
+    }
+    if text == AUTO_COMPACT_FINISHED {
+        return Some("Pi 已自动压缩上下文，早期消息保留在本地。".into());
+    }
+    if text == "Context nearing limit, running automatic compaction..." {
+        return Some("Pi 正在自动压缩上下文…".into());
+    }
+    if text == "Retry finished, resuming." {
+        return Some("Pi 重试成功，正在继续生成。".into());
+    }
+    if let Some(reason) = text.strip_prefix("Retrying...") {
+        return Some(format!("Pi 正在重试…{reason}"));
+    }
+    if let Some(details) = text.strip_prefix("Retrying (attempt ")
+        && let Some((attempt, tail)) = details.split_once(", waiting ")
+        && let Some((seconds, reason)) = tail.split_once("s)...")
+        && let Some((index, total)) = attempt.split_once('/')
+        && [index, total, seconds]
+            .iter()
+            .all(|s| s.parse::<u32>().is_ok())
+    {
+        return Some(format!(
+            "Pi 正在重试 {attempt}，等待 {seconds} 秒。{reason}"
+        ));
+    }
+    None
+}

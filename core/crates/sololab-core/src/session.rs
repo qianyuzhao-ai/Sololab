@@ -71,6 +71,7 @@ struct Link {
     grok_shell: bool,
     pi_session_stats: bool,
     pi_startup_echo: Option<String>,
+    pi_prompt_names: HashSet<String>,
     pi_baseline: Option<super::usage::PiTokens>,
     discard_after_turn: bool,
     can_read_session: bool,
@@ -354,7 +355,7 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
                 state.lock().unwrap().bound = Some(target.clone());
                 set_can_fork(&state, fork_supported);
                 let merged = if native.is_some() {
-                    Some(history::reconcile_history(cached, replay)?)
+                    Some(history::reconcile_for_provider(program.provider, cached, replay)?)
                 } else {
                     None
                 };
@@ -509,6 +510,7 @@ impl Link {
             grok_shell: false,
             pi_session_stats: false,
             pi_startup_echo: None,
+            pi_prompt_names: HashSet::new(),
             pi_baseline: None,
             discard_after_turn: false,
             can_read_session: false,
@@ -618,6 +620,7 @@ impl Link {
         {
             self.commands_session = params["sessionId"].as_str().map(String::from);
             self.pending_commands = parse_slash_commands(&update["availableCommands"]);
+            self.label_pi_prompts();
             self.has_pending_commands = true;
         }
     }
@@ -626,6 +629,7 @@ impl Link {
         self.session.clear();
         self.commands_session = None;
         self.pending_commands.clear();
+        self.pi_prompt_names.clear();
         self.has_pending_commands = false;
         self.send("session/new", json!({"cwd": cwd, "mcpServers": []}))?;
         let session = self.response().await?;
@@ -633,6 +637,9 @@ impl Link {
             .as_str()
             .ok_or("缺少 ACP 探测会话 ID")?
             .into();
+        if self.provider == Provider::Pi {
+            self.pi_startup_info(&session);
+        }
         Ok(session)
     }
 
@@ -740,10 +747,7 @@ impl Link {
                 .unwrap_or(Ok(false))?;
         }
         if self.commands_session.as_deref() == Some(&self.session) {
-            update(state, |v| {
-                v.available_commands.clone_from(&self.pending_commands);
-                v.has_available_commands = true;
-            });
+            self.publish_pi_commands(state);
         }
         // Consume the baseline exactly once, including on cancellation or command removal.
         let cached = self.pi_baseline.take();
@@ -1185,7 +1189,7 @@ impl Link {
             && let Some(info) = session["_meta"]["piAcp"]["startupInfo"].as_str()
                 .filter(|info| !info.trim().is_empty())
         {
-            self.pi_startup_echo = Some(info.to_owned());
+            self.pi_startup_info(&session);
             update(state, |v| v.pi_environment = Some(info.to_owned()));
         }
         let has_explicit_commands =
@@ -1428,6 +1432,8 @@ impl Link {
         state: &Shared,
         token: &mut u64,
     ) -> Result<Option<String>> {
+        let manual_compaction = self.provider == Provider::Pi && blocks.len() == 1
+            && blocks[0]["text"].as_str().and_then(|text| text.split_whitespace().next()) == Some("/compact");
         let cursor = pi::prepare_cursor(self.provider, &mut blocks);
         self.send(
             "session/prompt",
@@ -1572,6 +1578,10 @@ impl Link {
                             continue;
                         }
                         self.record_commands(params);
+                        if self.provider == Provider::Pi && event["sessionUpdate"] == "available_commands_update" {
+                            self.publish_pi_commands(state);
+                            continue;
+                        }
                         if self.provider != Provider::Pi
                             || event["sessionUpdate"] != "current_mode_update"
                         {
@@ -1620,8 +1630,14 @@ impl Link {
                         None
                     };
                     update(state, |v| {
+                        if manual_compaction && result["stopReason"] == "end_turn"
+                            && matches!(v.blocks.first(), Some(Output::Text { text }) if text.starts_with("Compaction completed."))
+                        {
+                            v.pi_compacted = true;
+                        }
+                        let unknown = Value::Null;
                         v.turn_usage = Some(super::TurnUsage::from_response(
-                            delta.as_ref().unwrap_or(usage),
+                            if v.pi_compacted { &unknown } else { delta.as_ref().unwrap_or(usage) },
                             v.model_id.clone().or_else(|| v.model.clone()),
                             cost,
                         ));
@@ -3390,6 +3406,20 @@ impl Turn {
                     can_merge_chunk(self.last_agent_msg_id.as_deref(), msg_id.as_deref());
                 match parse_message_content(&event["content"]) {
                     ParsedMessageContent::Text(chunk) => {
+                        if self.provider == Some(Provider::Pi) && !self.is_replay
+                            && let Some(notice) = pi::notice(event, &chunk)
+                        {
+                            update(state, |v| {
+                                if chunk == pi::AUTO_COMPACT_FINISHED {
+                                    v.pi_compacted = true;
+                                }
+                                if v.pi_notices.len() >= 12 {
+                                    v.pi_notices.remove(0);
+                                }
+                                v.pi_notices.push(notice);
+                            });
+                            return;
+                        }
                         update(state, |v| {
                             if merge_ok && let Some(Output::Text { text }) = v.blocks.last_mut() {
                                 text.push_str(&chunk);
@@ -4626,6 +4656,15 @@ pub async fn read(
     let result = link
         .initialize_after_handshake(&cwd, &state, Some(native), None, &[])
         .await;
+    if program.provider == Provider::Pi && result.is_ok() {
+        // pi-acp publishes commands *after* returning session/load.
+        if !link.has_pending_commands {
+            let _ = timeout(Duration::from_secs(2), link.advertises_command("session", Some(&state))).await;
+        }
+        if link.commands_session.as_deref() == Some(&link.session) {
+            link.publish_pi_commands(&state);
+        }
+    }
     link.close().await;
     let mut guard = state.lock().unwrap();
     Ok(history::HistoryReplay {
@@ -4774,6 +4813,7 @@ fn parse_slash_commands(raw: &Value) -> Vec<SlashCommandItem> {
                 name: name.to_owned(),
                 description,
                 input_hint,
+                source: item["source"].as_str().map(str::to_owned),
             })
         })
         .collect()
@@ -5031,7 +5071,7 @@ fn apply_catalog_to_state(state: &Shared, catalog: &SessionCatalog) {
         if let Some(mode_id) = &catalog.current_mode_id {
             v.mode_id = Some(mode_id.clone());
         }
-        if !catalog.available_commands.is_empty() && v.available_commands.is_empty() {
+        if !v.has_available_commands && !catalog.available_commands.is_empty() && v.available_commands.is_empty() {
             v.available_commands.clone_from(&catalog.available_commands);
         }
         if catalog.current_model_id.is_some()
@@ -5041,7 +5081,11 @@ fn apply_catalog_to_state(state: &Shared, catalog: &SessionCatalog) {
             || !catalog.modes.is_empty()
             || !catalog.available_commands.is_empty()
         {
-            v.catalog = Some(catalog.clone());
+            let mut confirmed = catalog.clone();
+            if v.has_available_commands {
+                confirmed.available_commands.clone_from(&v.available_commands);
+            }
+            v.catalog = Some(confirmed);
         }
     });
 }
@@ -6027,3 +6071,6 @@ done
 
 #[cfg(test)]
 mod pi_tests;
+
+#[cfg(all(test, unix))]
+mod pi_acceptance;

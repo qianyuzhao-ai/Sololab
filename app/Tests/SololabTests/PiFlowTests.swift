@@ -159,3 +159,90 @@ final class PiWorkspace {
         #expect(workspace.trace.contains("cancel") && !workspace.trace.contains("next"))
     }
 }
+
+@MainActor struct PiCommandTests {
+    @Test func projectDiscoveryIsScopedAndExplicitEmptyClearsEverything() async throws {
+        let workspace = try PiWorkspace()
+        defer { workspace.close() }
+        let chat = workspace.chat
+        try workspace.write("commands", "custom")
+        let stale = [SlashCommandItem(name: "other", description: "stale", inputHint: "old")]
+        await workspace.engine.loadPiCommands(in: chat)
+        let sections = SkillCatalog.groupedSections(agent: .pi, chatCommands: chat.availableCommands,
+                                                    catalogCommands: stale, localSkills: stale)
+        #expect(sections.commands.map(\.name) == ["session", "name", "explain", "custom"])
+        #expect(sections.commands[2].description.contains("提示词模板"))
+        #expect(sections.skills.map(\.name) == ["skill:design"])
+        #expect(sections.skills[0].description.contains("Pi 当前项目已加载"))
+        #expect(SkillCatalog.insertionDraft(for: sections.skills[0], agent: .pi) == "/skill:design ")
+        #expect(SkillCatalog.activeCommandContext(in: "/name ", agent: .pi,
+                chatCommands: chat.availableCommands, catalogCommands: stale)?.argumentHint == "<name>")
+        #expect(SkillCatalog.activeCommandContext(in: "/other ", agent: .pi,
+                chatCommands: chat.availableCommands, catalogCommands: stale) == nil)
+        chat.draft = "revoke"
+        workspace.engine.send(chat)
+        try await workspace.wait { !chat.running }
+        #expect(chat.availableCommands.isEmpty)
+        #expect(SkillCatalog.groupedSections(agent: .pi, chatCommands: chat.availableCommands,
+                                             catalogCommands: stale, localSkills: stale).isEmpty)
+        #expect(workspace.store.agentCatalogs[.pi]?.availableCommands.isEmpty != false)
+    }
+
+    @Test func exportAndCompactionAreTransientButTheirResultsAreKept() async throws {
+        let workspace = try PiWorkspace()
+        defer { workspace.close() }
+        let chat = workspace.chat
+        for draft in ["one", "two", "/export", "/compact"] {
+            chat.draft = draft
+            workspace.engine.send(chat)
+            try await workspace.wait { !chat.running }
+            if draft == "/export" {
+                #expect(chat.commandOutput?.text.contains("file:///test.html") == true)
+            }
+        }
+        #expect(chat.blocks.count == 4)
+        guard case let .prompt(_, _, _, cursor) = chat.blocks[2] else {
+            Issue.record("missing prompt")
+            return
+        }
+        #expect(cursor?.piCompacted == true)
+        let restored = try reconcileForProvider(provider: .pi, local: chat.blocks.compactMap(\.stored),
+                                               remote: [.prompt(text: "two", files: []), .text(text: "ok")])
+        #expect(restored.map(Block.init) == chat.blocks)
+    }
+
+    @Test func guidancePreservesDraftAndDoesNotSendUnsupportedCommands() throws {
+        let workspace = try PiWorkspace()
+        defer { workspace.close() }
+        let chat = workspace.chat
+        for draft in ["/model custom", "/thinking high", "/clear", "/queue"] {
+            chat.draft = draft
+            workspace.engine.send(chat)
+            #expect(chat.composerNotice != nil && chat.draft == draft && !chat.running)
+        }
+        #expect(workspace.trace.isEmpty)
+        #expect(SkillCatalog.isEphemeralSlashCommand("/queue", for: .pi))
+        #expect(!SkillCatalog.isEphemeralSlashCommand("/mcp", for: .pi))
+        #expect(!SkillCatalog.isEphemeralSlashCommand("/skill:hello", for: .pi))
+    }
+
+    @Test func retriesStayOutOfProseAndOnlyFinalResponseDeterminesOutcome() async throws {
+        let workspace = try PiWorkspace()
+        defer { workspace.close() }
+        var completions: [Bool] = []
+        workspace.engine.onReplyCompleted = { _, success in completions.append(success) }
+        let chat = workspace.chat
+        chat.draft = "retry"
+        workspace.engine.send(chat)
+        try await workspace.wait { !chat.running }
+        #expect(completions == [true])
+        #expect(chat.piNotices.count == 3)
+        #expect(chat.blocks.last == .prose("**before**"))
+        chat.draft = "failed-retry"
+        workspace.engine.send(chat)
+        try await workspace.wait { !chat.running }
+        #expect(completions == [true, false])
+        #expect(chat.piNotices.count == 2)
+        #expect(chat.blocks.contains { if case let .note(s) = $0 { s.contains("Final failure") } else { false } })
+    }
+}

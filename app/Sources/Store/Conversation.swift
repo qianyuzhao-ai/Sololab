@@ -679,6 +679,9 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
     var attachmentConfirmation: PiAttachmentConfirmation?
     var composerNotice: String?
     var piEnvironment: String?
+    var piNotices: [String] = []
+    var piCommandScope: String?
+    var piCommandRequest: UUID?
     var contextUsage: ContextUsage?
     var availableCommands: [SlashCommandItem] = []
     var commandOutput: EphemeralCommandOutput?
@@ -828,6 +831,16 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
         self.blocks = blocks
     }
 
+    func rememberPiCompaction() {
+        guard agent == .pi, let index = blocks.lastIndex(where: {
+            if case .prompt = $0 { return true }
+            return false
+        }), case let .prompt(text, files, paths, cursor) = blocks[index] else { return }
+        var updated = cursor ?? PromptCursor()
+        updated.piCompacted = true
+        blocks[index] = .prompt(text, files, localPaths: paths, cursor: updated)
+    }
+
     func applyCatalogDefaults(
         _ catalog: SessionCatalog,
         preferredModelId: String? = nil,
@@ -909,7 +922,7 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
                 modeName = catalog.modes.first { $0.id == defaultModeId }?.name ?? defaultModeId
             }
         }
-        if (!onlyIfUnset || availableCommands.isEmpty), !catalog.availableCommands.isEmpty {
+        if agent != .pi, (!onlyIfUnset || availableCommands.isEmpty), !catalog.availableCommands.isEmpty {
             availableCommands = catalog.availableCommands
         }
     }

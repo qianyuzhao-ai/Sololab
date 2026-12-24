@@ -118,6 +118,9 @@ pub struct SlashCommandItem {
     #[serde(default)]
     #[uniffi(default = "")]
     pub input_hint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[uniffi(default = None)]
+    pub source: Option<String>,
 }
 
 #[derive(
@@ -197,6 +200,9 @@ pub struct PromptCursor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[uniffi(default = None)]
     pub pi_replay_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[uniffi(default = false)]
+    pub pi_compacted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[uniffi(default = None)]
     pub rewind_cursor_id: Option<String>,
@@ -207,7 +213,7 @@ pub struct PromptCursor {
 
 impl PromptCursor {
     pub fn is_empty(&self) -> bool {
-        self.rewind_cursor_id.is_none() && self.fork_cursor_id.is_none() && self.pi_replay_digest.is_none()
+        self.rewind_cursor_id.is_none() && self.fork_cursor_id.is_none() && self.pi_replay_digest.is_none() && !self.pi_compacted
     }
 }
 
@@ -523,6 +529,10 @@ pub struct TurnView {
     pub session_title: Option<String>,
     #[uniffi(default = None)]
     pub pi_environment: Option<String>,
+    #[uniffi(default = [])]
+    pub pi_notices: Vec<String>,
+    #[uniffi(default = false)]
+    pub pi_compacted: bool,
     pub available_commands: Vec<SlashCommandItem>,
     pub has_available_commands: bool,
     #[uniffi(default = false)]

@@ -845,7 +845,9 @@ import SololabCore
         saveSidebarLayout()
     }
 
-    func updateCatalog(_ catalog: SessionCatalog, for agent: Agent, isAuthoritative: Bool = true) {
+    func updateCatalog(_ input: SessionCatalog, for agent: Agent, isAuthoritative: Bool = true) {
+        var catalog = input
+        if agent == .pi { catalog.availableCommands = [] }
         guard !catalog.models.isEmpty
             || !catalog.thoughtLevels.isEmpty
             || !catalog.speeds.isEmpty
@@ -1016,6 +1018,10 @@ import SololabCore
             current.modeName = nil
             current.modelFallbackPrompt = nil
             current.availableCommands = []
+            current.piCommandScope = nil
+            current.piCommandRequest = nil
+            current.piNotices = []
+            current.piEnvironment = nil
             if let catalog = agentCatalogs[agent] {
                 current.applyCatalogDefaults(
                     catalog,
@@ -1112,7 +1118,7 @@ import SololabCore
         forked.lastReplyAt = blocks.isEmpty ? nil : Date().timeIntervalSince1970
         forked.draft = draft
         forked.files = files
-        forked.availableCommands = source.availableCommands
+        if source.agent != .pi { forked.availableCommands = source.availableCommands }
         if let catalog {
             updateCatalog(catalog, for: source.agent, isAuthoritative: false)
             forked.applyCatalogDefaults(catalog, onlyIfUnset: true)

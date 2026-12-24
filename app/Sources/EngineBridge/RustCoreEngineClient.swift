@@ -60,6 +60,34 @@ import SololabCore
         }
     }
 
+    func loadPiCommands(in chat: Conversation) async {
+        guard chat.agent == .pi, chat.native == nil, !chat.running,
+              let connection = clients[.pi], let store else { return }
+        let path = chat.project.flatMap { name in store.workspaceProjects.first { $0.name == name }?.path }
+        guard chat.project == nil || path != nil else { return }
+        let scope = path ?? ""
+        guard chat.piCommandScope != scope else { return }
+        chat.availableCommands = []
+        let request = UUID()
+        chat.piCommandRequest = request
+        defer { if chat.piCommandRequest == request { chat.piCommandRequest = nil } }
+        let result = await Task.detached(priority: .userInitiated) { [core = connection.core] in
+            Result { try core.discoverPiCommands(cwd: path.map { ($0 as NSString).expandingTildeInPath }) }
+        }.value
+        guard !Task.isCancelled, clients[.pi] === connection, chat.piCommandRequest == request,
+              chat.agent == .pi, !chat.running, chat.native == nil,
+              store.chats.contains(where: { $0 === chat }) else { return }
+        switch result {
+        case .success(let commands):
+            chat.availableCommands = commands
+            chat.piCommandScope = scope
+        case .failure(let error):
+            if case HistoryError.Unavailable(let message) = error {
+                chat.composerNotice = "未能读取 Pi 命令。\(message)"
+            }
+        }
+    }
+
     func resolveModel(_ id: String, for agent: Agent) async throws -> ModelOption {
         guard let connection = clients[agent], let store,
               let model = store.agentCatalogs[agent]?.models.first(where: { $0.id == id }) else {
@@ -212,6 +240,16 @@ import SololabCore
         clients[agent] = connection
         browser.updateEngine(nextCore, for: agent)
 
+        if agent == .pi {
+            for chat in store.chats where chat.agent == .pi {
+                chat.piCommandRequest = nil
+                chat.piCommandScope = nil
+                chat.availableCommands = []
+                chat.piEnvironment = nil
+                chat.piNotices = []
+                chat.syncedAt = nil
+            }
+        }
         store.agentCatalogs.removeValue(forKey: agent)
         store.catalogErrors.removeValue(forKey: agent)
         store.historyErrors.removeValue(forKey: agent)
@@ -541,6 +579,10 @@ import SololabCore
         guard !closed, !chat.syncing, !chat.isComposerLocked, chat.agent == agent,
               chat.attachmentCheckID == nil, chat.attachmentConfirmation == nil else { return }
         chat.composerNotice = nil
+        if agent == .pi, let tip = SkillCatalog.piGuidance(chat.draft, commands: chat.availableCommands) {
+            chat.composerNotice = tip
+            return
+        }
         guard agent == .pi, !chat.files.isEmpty else {
             performDraft(action, in: chat)
             return
@@ -799,6 +841,8 @@ import SololabCore
             chat.files = []
         }
         chat.running = true
+        chat.piCommandRequest = nil
+        chat.piNotices = []
         chat.lastDiagnostic = nil
         store?.markChatRead(chat)
         chat.bumpRevision()
@@ -813,6 +857,7 @@ import SololabCore
                     submitted = view.submitted
                     if submitted || !view.running { chat.pendingInput = nil }
                     if let native = view.native { chat.native = native }
+                    if agent == .pi { chat.piNotices = view.piNotices }
                     if let environment = view.piEnvironment { chat.piEnvironment = environment }
                     if let replay = view.replay {
                         chat.blocks = replay.map(Block.init)
@@ -936,6 +981,7 @@ import SololabCore
                                 isError: isError
                             )
                         }
+                        if !view.running && view.piCompacted { chat.rememberPiCompaction() }
                         chat.running = view.running
                         chat.bumpRevision()
                         if changed || !view.running || Date().timeIntervalSince(checkpoint) >= 1 {
@@ -993,6 +1039,7 @@ import SololabCore
                             }
                         }
                         chat.blocks.replaceSubrange(start..., with: blocks)
+                        if !view.running && view.piCompacted { chat.rememberPiCompaction() }
                         chat.running = view.running
                         chat.bumpRevision()
                         if let completedAt = view.replyCompletedAt { chat.lastReplyAt = completedAt }
@@ -1086,7 +1133,9 @@ import SololabCore
                 return false
             }
             return true
-        case .plan, .questionSummary, .media, .decisionRecord:
+        case let .media(payload):
+            return ephemeralCommand != "export" || payload.kind != .resourceLink
+        case .plan, .questionSummary, .decisionRecord:
             return true
         case .prompt, .thought, .code, .text, .note:
             return false
@@ -1105,6 +1154,8 @@ import SololabCore
                 if !trimmed.isEmpty {
                     parts.append("```\(language)\n\(trimmed)\n```")
                 }
+            case let .media(payload) where payload.kind == .resourceLink:
+                if let uri = payload.uri { parts.append(uri) }
             case let .note(text):
                 let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty { parts.append(trimmed) }
@@ -1182,9 +1233,10 @@ import SololabCore
         local: [SololabCore.Output],
         verifyWritable: Bool = false
     ) async throws -> (blocks: [Block], model: String?, modelId: String?, thoughtLevel: String?, speed: String?, modeId: String?, canFork: Bool, catalog: SessionCatalog?) {
+        guard let provider = agent.provider else { throw HistoryError.Unavailable(message: "此 Agent 未接入 ACP。") }
         let replay = try await Task.detached { [core] in
             let remote = try core.readHistoryChecked(native: native, verifyWritable: verifyWritable)
-            let blocks = try reconcileHistory(local: local, remote: remote.blocks)
+            let blocks = try reconcileForProvider(provider: provider, local: local, remote: remote.blocks)
             return (blocks, remote.model, remote.modelId, remote.thoughtLevel, remote.speed, remote.modeId, remote.canFork, remote.catalog)
         }.value
         try Task.checkCancellation()
@@ -1215,6 +1267,7 @@ import SololabCore
                 verifyWritable: chat.isExternallyLocked
             )
             guard !closed, chat.native == native, !chat.running else { return }
+            if agent == .pi { chat.availableCommands = result.catalog?.availableCommands ?? [] }
             if let catalog = result.catalog, store?.launchStatus == nil, store?.agentCatalogs[agent] == nil {
                 store?.updateCatalog(catalog, for: agent, isAuthoritative: false)
             }

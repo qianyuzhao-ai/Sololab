@@ -102,6 +102,31 @@ struct Composer: View {
                     .lineLimit(2)
             }
 
+            if chat.agent == .pi, let last = chat.piNotices.last {
+                DisclosureGroup {
+                    ScrollView {
+                        Text(chat.piNotices.joined(separator: "\n\n"))
+                            .font(DS.Typography.control)
+                            .foregroundStyle(DS.Color.contentPrimary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                    }
+                    .frame(maxHeight: DS.Size.editorMaxHeight)
+                } label: {
+                    Text(last)
+                        .font(DS.Typography.captionMedium)
+                        .foregroundStyle(DS.Color.contentSecondary)
+                        .lineLimit(2)
+                        .help(last)
+                }
+            }
+
+            if chat.piCommandRequest != nil && activeSlashQuery != nil {
+                Text("正在读取当前项目的 Pi 命令…")
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Color.contentSecondary)
+            }
+
             if let notice = chat.composerNotice {
                 HStack(spacing: DS.Space.sm) {
                     Text(notice)
@@ -273,7 +298,7 @@ struct Composer: View {
                 }
             }
 
-            if let cmdCtx = activeSlashCommandContext {
+            if chat.agent != .pi, let cmdCtx = activeSlashCommandContext {
                 let showBrowserTip = cmdCtx.showBrowserMCPHint
                     && !engine.browser.owns(chat)
                     && engine.browser.supports(chat.agent)
@@ -419,7 +444,14 @@ struct Composer: View {
                     .allowsHitTesting(false)
             }
         }
-        .task(id: effectiveProjectPath) {
+        .task(id: chat.agent == .pi && activeSlashQuery != nil && chat.native == nil
+              ? chat.id.uuidString + (effectiveProjectPath ?? "") : nil) {
+            if chat.agent == .pi && activeSlashQuery != nil {
+                await engine.loadPiCommands(in: chat)
+            }
+        }
+        .task(id: chat.agent == .pi ? nil : effectiveProjectPath) {
+            guard chat.agent != .pi else { return }
             let revision = await SkillCatalog.preloadLocalSkills(projectPath: effectiveProjectPath)
             if localSkillsRevision != revision {
                 localSkillsRevision = revision
@@ -473,6 +505,16 @@ struct Composer: View {
                     .foregroundStyle(DS.Color.contentTertiary)
                     .lineLimit(1)
                     .allowsHitTesting(false)
+            } else if chat.agent == .pi, let hint = activeSlashCommandContext?.argumentHint,
+                      !chat.draft.contains("\n") {
+                HStack(spacing: DS.Space.xs) {
+                    Text(verbatim: chat.draft).hidden()
+                    Text(hint).foregroundStyle(DS.Color.contentTertiary)
+                }
+                .font(DS.Typography.bodyReading)
+                .lineLimit(1)
+                .allowsHitTesting(false)
+                .accessibilityLabel("参数提示，" + hint)
             }
             Editor(
                 chatID: chat.id,

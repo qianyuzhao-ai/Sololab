@@ -418,7 +418,7 @@ import Testing
             localSkills: localSkills
         )
         #expect(piSections.commands.map(\.name) == ["session"])
-        #expect(piSections.skills.map(\.name) == ["skill:design-md", "stitch::code-to-design", "custom-local"])
+        #expect(piSections.skills.map(\.name) == ["skill:design-md"])
 
         let grokSections = SkillCatalog.groupedSections(
             agent: .grok,

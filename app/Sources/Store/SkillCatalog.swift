@@ -80,8 +80,41 @@ enum SkillCatalog {
     ]
     private static let piEphemeralCommands: Set<String> = [
         "session", "compact", "autocompact", "export", "name",
-        "steering", "follow-up", "changelog", "mcp"
+        "steering", "follow-up", "changelog", "queue"
     ]
+
+    static func piGuidance(_ draft: String, commands: [SlashCommandItem]) -> String? {
+        guard let command = leadingSlashCommandName(in: draft),
+              !commands.contains(where: { $0.name.lowercased() == command }) else { return nil }
+        switch command {
+        case "model", "thinking":
+            return "请使用输入框下方的模型选择器调整模型和思考强度。"
+        case "clear":
+            return "要开始空白对话，请在侧边栏选择「新建会话」。原会话会保留。"
+        case "queue":
+            return "当前 Pi 入口未提供 /queue。回复进行中可使用输入框下方的「排队」。"
+        default:
+            return nil
+        }
+    }
+
+    private static func piDescription(_ item: SlashCommandItem, kind: SlashItemKind) -> String {
+        let source: String
+        if kind == .skill {
+            source = "Pi 当前项目已加载"
+        } else if piEphemeralCommands.contains(item.name) {
+            source = "内置"
+        } else if item.source == "prompt" || item.description == "(prompt)" {
+            source = "提示词模板"
+        } else if item.source == "extension" || item.description == "(extension)" {
+            source = "扩展命令"
+        } else {
+            // The adapter can omit the source. Never infer trust from a local file.
+            source = "Pi 命令"
+        }
+        return item.description.isEmpty || ["(prompt)", "(extension)", "(skill)"].contains(item.description)
+            ? source : "\(source) · \(item.description)"
+    }
 
     /// Built-in slash commands for providers whose ACP `availableCommands` mixes
     /// commands and skills without an explicit prefix or metadata marker.
@@ -222,7 +255,7 @@ enum SkillCatalog {
         catalogCommands: [SlashCommandItem],
         projectPath: String?
     ) -> SlashPickerSections {
-        let localSkills = cachedLocalSkillFiles(projectPath: projectPath)
+        let localSkills = agent == .pi ? [] : cachedLocalSkillFiles(projectPath: projectPath)
         return groupedSections(
             agent: agent,
             chatCommands: chatCommands,
@@ -256,13 +289,14 @@ enum SkillCatalog {
                     case .grok, .pi: return nil
                     }
                 }()
-                let resolvedDescription = guide?.summary ?? item.description
+                let resolvedDescription = agent == .pi
+                    ? piDescription(item, kind: kind) : guide?.summary ?? item.description
                 let resolvedHint = !item.inputHint.isEmpty ? item.inputHint : (guide?.hint ?? "")
                 let entry = SlashPickerItem(
                     item: SlashCommandItem(
                         name: item.name,
                         description: item.description,
-                        inputHint: resolvedHint
+                        inputHint: resolvedHint, source: item.source
                     ),
                     kind: kind,
                     displayDescription: resolvedDescription,
@@ -279,6 +313,9 @@ enum SkillCatalog {
         }
 
         appendACP(chatCommands)
+        if agent == .pi {
+            return SlashPickerSections(commands: commands, skills: skills)
+        }
         appendACP(catalogCommands)
 
         for item in localSkills {
@@ -310,7 +347,7 @@ enum SkillCatalog {
 
         let acpMatch = chatCommands.first {
             $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == command
-        } ?? catalogCommands.first {
+        } ?? (agent == .pi ? [] : catalogCommands).first {
             $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == command
         }
         let fallbackHint: String = {

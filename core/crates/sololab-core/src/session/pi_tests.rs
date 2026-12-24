@@ -411,3 +411,45 @@ fn managed_pi_catalog() {
     );
     assert!(catalog.modes.is_empty() && catalog.current_mode_id.is_none());
 }
+
+#[test]
+fn pi_commands_are_project_scoped_and_handle_late_load() {
+    let f = Fixture::new();
+    fs::write(f.root.join("commands"), "fresh").unwrap();
+    let cwd = f.root.to_string_lossy().into_owned();
+    let commands = f.engine.discover_pi_commands(Some(cwd.clone())).unwrap();
+    assert_eq!(commands[1].input_hint, "<name>");
+    assert_eq!(commands[3].source.as_deref(), Some("prompt"));
+    assert_eq!(commands.last().unwrap().name, "fresh");
+    assert!(!f.log().contains("/session"));
+    fs::write(f.root.join("commands"), "loaded").unwrap();
+    let snapshot = f
+        .engine
+        .read_history(NativeSession {
+            cwd,
+            session_id: "s".into(),
+        })
+        .unwrap();
+    let commands = snapshot.catalog.unwrap().available_commands;
+    assert_eq!(commands.last().unwrap().name, "loaded");
+    assert!(!commands.iter().any(|command| command.name == "fresh"));
+}
+
+#[test]
+fn pi_notices_and_retries_do_not_break_markdown_or_complete_the_turn() {
+    let f = Fixture::new();
+    let first = f.turn("retry", None);
+    assert_eq!(first.pi_notices.len(), 3);
+    assert!(first.pi_notices[0].contains("rate limited"));
+    assert!(first.pi_notices[1].contains("Extension says hello"));
+    assert!(first.reply_completed_at.is_some());
+    assert!(
+        matches!(&first.blocks[..], [Output::Thought { text: thought }, Output::Text { text }]
+        if thought == "late thought" && text == "**before**")
+    );
+    let second = f.turn("failed-retry", first.native);
+    assert!(second.reply_completed_at.is_none());
+    assert!(
+        matches!(second.blocks.last(), Some(Output::Note { text }) if text.contains("Final failure"))
+    );
+}

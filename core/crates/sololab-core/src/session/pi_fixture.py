@@ -31,6 +31,9 @@ def models(active="alpha/0"):
 
 assert os.environ["PI_SKIP_VERSION_CHECK"] == "1"
 root = Path(__file__).parent
+environment = "Pi environment"
+if (root / "commands").exists():
+    environment += "\n## Prompts\n- /explain\n"
 turn = 0
 last = ""
 pending = None
@@ -49,7 +52,7 @@ for line in sys.stdin:
                                                                      image=not (root / "no-image").exists()),
                                              sessionCapabilities=dict(close={}, list={})))
     elif method == "session/new":
-        result = dict(sessionId="s", _meta=dict(piAcp=dict(startupInfo="Pi environment")), configOptions=[
+        result = dict(sessionId="s", _meta=dict(piAcp=dict(startupInfo=environment)), configOptions=[
             dict(id="thought_level", currentValue="high", options=[dict(value="high")])])
         if (root / "many").exists():
             result.update(configOptions=models(), modes=dict(currentModeId="high"))
@@ -91,6 +94,19 @@ for line in sys.stdin:
         pending = None
         continue
     elif method == "session/prompt":
+        if action in ("retry", "failed-retry"):
+            message("**be")
+            message("Retrying (attempt 1/3, waiting 2s)... rate limited")
+            update("agent_message_chunk", content=dict(type="text", text="Extension says hello"),
+                   _meta=dict(piAcp=dict(notify=dict(level="warning"))))
+            update("agent_thought_chunk", content=dict(type="text", text="late thought"))
+            if action == "failed-retry":
+                send(id=req["id"], error=dict(code=-32000, message="Final failure"))
+            else:
+                message("Retry finished, resuming.")
+                message("fore**")
+                send(id=req["id"], result=dict(stopReason="end_turn"))
+            continue
         if action == "hold":
             pending = req["id"]
             message("working")
@@ -114,12 +130,23 @@ for line in sys.stdin:
             if action == "revoke":
                 update("available_commands_update", availableCommands=[])
             update("usage_update", used=42, size=100, cost=dict(amount=turn/4, currency="USD"))
-            message("ok")
+            if action == "/export":
+                message("Session exported: ")
+                update("agent_message_chunk", content=dict(type="resource_link", name="test.html",
+                                                            uri="file:///test.html", mimeType="text/html"))
+            elif action == "/compact":
+                message("Compaction completed.")
+            else:
+                message("ok")
         result = dict(stopReason="end_turn")
     else:
         raise AssertionError(method)
     send(id=req["id"], result=result)
     if method == "session/new":
-        message("Pi environment")
+        message(environment)
     if method in ("session/new", "session/load"):
-        update("available_commands_update", availableCommands=[dict(name="session")])
+        commands = [dict(name="session")]
+        if (root / "commands").exists():
+            commands += [dict(name="name", input=dict(hint="<name>")), dict(name="skill:design"),
+                         dict(name="explain"), dict(name=(root / "commands").read_text().strip())]
+        update("available_commands_update", availableCommands=commands)
