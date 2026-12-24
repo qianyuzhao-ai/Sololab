@@ -40,12 +40,12 @@ impl BrowserCall {
             _ if self.is_error => Some(ToolStatus::Failed),
             _ => status,
         };
-        if !replay && !self.is_error {
-            if BrowserFailure::value_reports_blank_page(&event["rawOutput"])
-                || BrowserFailure::value_reports_blank_page(&event["content"])
-            {
-                self.landed_on_blank_page = true;
-            }
+        if !replay
+            && !self.is_error
+            && (BrowserFailure::value_reports_blank_page(&event["rawOutput"])
+                || BrowserFailure::value_reports_blank_page(&event["content"]))
+        {
+            self.landed_on_blank_page = true;
         }
         if !replay
             && !matches!(
@@ -141,7 +141,8 @@ impl BrowserFailure {
             "invalid pageid",
             "missing chrome target id",
             "ambiguous chrome page id",
-        ]) || (text.contains("page ") && (text.contains(" is closed") || text.contains(" not found")))
+        ]) || (text.contains("page ")
+            && (text.contains(" is closed") || text.contains(" not found")))
         {
             Some(Self::PageUnavailable)
         } else if has(&[

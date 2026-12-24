@@ -281,24 +281,34 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
                 == Some(AGY_FULL_ACCESS_MODE_ID);
         let mut cached = cached;
         let pi_command = (program.provider == Provider::Pi && files.is_empty())
-            .then(|| text.split_whitespace().next()?.strip_prefix('/').map(str::to_owned))
+            .then(|| {
+                text.split_whitespace()
+                    .next()?
+                    .strip_prefix('/')
+                    .map(str::to_owned)
+            })
             .flatten();
         let setup = async {
             let blocks = prompt::prepare(text, files).await?;
             if let Some(existing) = &link {
                 if existing.provider == Provider::Pi && existing.can_load {
                     let bound = state.lock().unwrap().bound.clone();
-                    if !bound.as_ref().zip(native.as_ref()).is_some_and(|(prev, next)| {
-                        prev.session_id == next.session_id && history::same_dir(&prev.cwd, &next.cwd)
-                    }) {
+                    if !bound
+                        .as_ref()
+                        .zip(native.as_ref())
+                        .is_some_and(|(prev, next)| {
+                            prev.session_id == next.session_id
+                                && history::same_dir(&prev.cwd, &next.cwd)
+                        })
+                    {
                         return Err("Pi 会话或原目录已改变，已阻止发送，请重新同步。".into());
                     }
                 }
                 let browser_changed = existing.browser.is_some() != browser.is_some();
                 let permission_flag_changed = existing.skip_permissions != want_skip_permissions;
-                let session_changed = native
-                    .as_ref()
-                    .is_some_and(|n| !existing.session.is_empty() && existing.session != n.session_id);
+                let session_changed = native.as_ref().is_some_and(|n| {
+                    !existing.session.is_empty() && existing.session != n.session_id
+                });
                 if browser_changed || permission_flag_changed || session_changed {
                     if existing.can_load || native.is_none() {
                         link.take().unwrap().close().await;
@@ -306,7 +316,10 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
                     } else if browser_changed {
                         return Err("当前连接无法重新加载浏览器配置。".into());
                     } else {
-                        return Err("当前 ACP 入口不支持续接，无法在已有会话中切换完全访问权限进程模式。".into());
+                        return Err(
+                            "当前 ACP 入口不支持续接，无法在已有会话中切换完全访问权限进程模式。"
+                                .into(),
+                        );
                     }
                 }
             }
@@ -359,7 +372,9 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
                 set_can_fork(&state, fork_supported);
                 let merged = if native.is_some() {
                     let merged = history::reconcile_for_provider(
-                        program.provider, std::mem::take(&mut cached), replay,
+                        program.provider,
+                        std::mem::take(&mut cached),
+                        replay,
                     )?;
                     if pi_command.is_some() {
                         cached.clone_from(&merged);
@@ -423,17 +438,28 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
             .prompt(blocks, before.as_ref(), &mut rx, &state)
             .await;
         if result == Ok(None) && client.pi_session_stats {
-            client.verify_pi_turn(
-                &program, &state, before.as_ref(), cached, advertised, pi_command.as_deref(),
-            ).await;
+            client
+                .verify_pi_turn(
+                    &program,
+                    &state,
+                    before.as_ref(),
+                    cached,
+                    advertised,
+                    pi_command.as_deref(),
+                )
+                .await;
         }
         // No new Send is accepted before finish(). A Steer already placed in
         // the channel just as the reply arrived was never sent to the adapter.
         while let Ok(command) = rx.try_recv() {
             if let Command::Steer(text, files) = command {
-                update(&state, |v| v.uninjected_steers.push(super::UninjectedSteer {
-                    text, files, retry_when_idle: result == Ok(None),
-                }));
+                update(&state, |v| {
+                    v.uninjected_steers.push(super::UninjectedSteer {
+                        text,
+                        files,
+                        retry_when_idle: result == Ok(None),
+                    })
+                });
             }
         }
         let stderr_diag = if result.is_err() {
@@ -512,7 +538,10 @@ impl Link {
         } else if std::env::var_os("HOME").is_some_and(|home| {
             program.path == PathBuf::from(home).join(".local/share/sololab/bin/pi-acp")
         }) {
-            &[("PI_SKIP_VERSION_CHECK", "1"), ("PI_ACP_ENABLE_EMBEDDED_CONTEXT", "true")]
+            &[
+                ("PI_SKIP_VERSION_CHECK", "1"),
+                ("PI_ACP_ENABLE_EMBEDDED_CONTEXT", "true"),
+            ]
         } else {
             &[("PI_SKIP_VERSION_CHECK", "1")]
         };
@@ -626,7 +655,8 @@ impl Link {
 
     // Consume only the first matching echo, never classify replies by their wording.
     fn consume_startup_echo(&mut self, params: &Value) -> bool {
-        if self.pi_startup_echo.is_none() || params["sessionId"] != self.session
+        if self.pi_startup_echo.is_none()
+            || params["sessionId"] != self.session
             || params["update"]["sessionUpdate"] != "agent_message_chunk"
         {
             return false;
@@ -753,7 +783,10 @@ impl Link {
     fn pi_reports_enabled(&self) -> bool {
         self.pi_session_stats
             && self.commands_session.as_deref() == Some(&self.session)
-            && self.pending_commands.iter().any(|item| item.name == "session")
+            && self
+                .pending_commands
+                .iter()
+                .any(|item| item.name == "session")
     }
 
     async fn pi_before_turn(&mut self, state: &Shared) -> Result<Option<pi::Report>> {
@@ -763,9 +796,12 @@ impl Link {
         if self.commands_session.as_deref() != Some(&self.session)
             && !state.lock().unwrap().warm_link
         {
-            let _ = timeout(Duration::from_secs(2), self.advertises_command("session", Some(state)))
-                .await
-                .unwrap_or(Ok(false))?;
+            let _ = timeout(
+                Duration::from_secs(2),
+                self.advertises_command("session", Some(state)),
+            )
+            .await
+            .unwrap_or(Ok(false))?;
         }
         if self.commands_session.as_deref() == Some(&self.session) {
             self.publish_pi_commands(state);
@@ -796,7 +832,11 @@ impl Link {
         match self.pi_report().await {
             Ok(after) => {
                 self.pi_baseline = after;
-                self.pi_baseline.as_ref()?.tokens.as_ref()?.since(before?.tokens.as_ref()?)
+                self.pi_baseline
+                    .as_ref()?
+                    .tokens
+                    .as_ref()?
+                    .since(before?.tokens.as_ref()?)
             }
             Err(_) => {
                 // A late report must never be mistaken for the next assistant reply.
@@ -842,7 +882,9 @@ impl Link {
     }
 
     async fn handshake_for_archive(&mut self) -> Result<()> {
-        self.handshake_inner(self.provider == Provider::Codex).await.map(drop)
+        self.handshake_inner(self.provider == Provider::Codex)
+            .await
+            .map(drop)
     }
 
     async fn handshake_inner(&mut self, enable_session_index: bool) -> Result<Value> {
@@ -902,7 +944,10 @@ impl Link {
         Ok(init)
     }
 
-    async fn rewind_open_session(&mut self, cursor_id: &str) -> std::result::Result<(), HistoryError> {
+    async fn rewind_open_session(
+        &mut self,
+        cursor_id: &str,
+    ) -> std::result::Result<(), HistoryError> {
         if self.session.is_empty() {
             return Err("当前会话尚未打开，无法执行原地回退。".into());
         }
@@ -1206,8 +1251,10 @@ impl Link {
             .to_owned();
         // pi-acp 0.0.36 mirrors this prelude as an update before the command list.
         // Keep the structured original out of replay, reply previews and chat storage.
-        if self.provider == Provider::Pi && native.is_none()
-            && let Some(info) = session["_meta"]["piAcp"]["startupInfo"].as_str()
+        if self.provider == Provider::Pi
+            && native.is_none()
+            && let Some(info) = session["_meta"]["piAcp"]["startupInfo"]
+                .as_str()
                 .filter(|info| !info.trim().is_empty())
         {
             self.pi_startup_info(&session);
@@ -1321,8 +1368,8 @@ impl Link {
             }
         }
         let active_for_thought = latest.as_ref().unwrap_or(current);
-        let thought_available =
-            !active_for_thought.thought_levels.is_empty() || active_for_thought.thought_config_id.is_some();
+        let thought_available = !active_for_thought.thought_levels.is_empty()
+            || active_for_thought.thought_config_id.is_some();
         if thought_available
             && let (Some(config_id), Some(level)) = (
                 active_for_thought
@@ -1436,11 +1483,19 @@ impl Link {
                 }
             }
         }
-        if (matches!(self.provider, Provider::Antigravity | Provider::Pi) || current.models.len() > 8)
+        if (matches!(self.provider, Provider::Antigravity | Provider::Pi)
+            || current.models.len() > 8)
             && let Some(requested) = cfg.model_id.as_deref().filter(|id| !id.is_empty())
-            && latest.as_ref().unwrap_or(current).current_model_id.as_deref() != Some(requested)
+            && latest
+                .as_ref()
+                .unwrap_or(current)
+                .current_model_id
+                .as_deref()
+                != Some(requested)
         {
-            return Err(format!("ACP 未确认所选模型 {requested}，消息尚未发送。请重新选择模型。"));
+            return Err(format!(
+                "ACP 未确认所选模型 {requested}，消息尚未发送。请重新选择模型。"
+            ));
         }
         Ok(latest)
     }
@@ -1453,10 +1508,17 @@ impl Link {
         state: &Shared,
     ) -> Result<Option<String>> {
         let command = (self.provider == Provider::Pi && blocks.len() == 1)
-            .then(|| blocks[0]["text"].as_str()?.split_whitespace().next()?.strip_prefix('/'))
+            .then(|| {
+                blocks[0]["text"]
+                    .as_str()?
+                    .split_whitespace()
+                    .next()?
+                    .strip_prefix('/')
+            })
             .flatten();
         let manual_compaction = command == Some("compact");
-        let advertised_command = command.is_some_and(|name| self.pending_commands.iter().any(|cmd| cmd.name == name));
+        let advertised_command =
+            command.is_some_and(|name| self.pending_commands.iter().any(|cmd| cmd.name == name));
         let cursor = pi::prepare_cursor(self.provider, &mut blocks);
         self.send(
             "session/prompt",
@@ -1585,9 +1647,7 @@ impl Link {
                         static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
                         let token = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
                         if let Some(mut p) = Permission::parse(id, params, token) {
-                            if is_child
-                                && let Some(sub_label) = turn.subagent_label(incoming_sid)
-                            {
+                            if is_child && let Some(sub_label) = turn.subagent_label(incoming_sid) {
                                 p.decision.title = format!("{sub_label} · {}", p.decision.title);
                             }
                             turn.enqueue_permission(state, p);
@@ -1604,7 +1664,9 @@ impl Link {
                             continue;
                         }
                         self.record_commands(params);
-                        if self.provider == Provider::Pi && event["sessionUpdate"] == "available_commands_update" {
+                        if self.provider == Provider::Pi
+                            && event["sessionUpdate"] == "available_commands_update"
+                        {
                             self.publish_pi_commands(state);
                             continue;
                         }
@@ -1647,7 +1709,8 @@ impl Link {
                     let result = &frame["result"];
                     let usage = super::usage::response_usage(self.provider, result);
                     // The stats exchange is isolated from visible blocks and persisted history.
-                    let delta = if !self.discard_after_turn && !usage.is_object()
+                    let delta = if !self.discard_after_turn
+                        && !usage.is_object()
                         && result["stopReason"] == "end_turn"
                         && turn.cancel_deadline.is_none()
                     {
@@ -1656,23 +1719,35 @@ impl Link {
                         None
                     };
                     update(state, |v| {
-                        if advertised_command && result["stopReason"] == "end_turn"
-                            && self.pi_baseline.as_ref().zip(before).is_some_and(|(after, before)| after.same_history(before))
-                            && v.blocks.iter().all(|block| matches!(block, Output::DecisionRecord { .. }))
+                        if advertised_command
+                            && result["stopReason"] == "end_turn"
+                            && self
+                                .pi_baseline
+                                .as_ref()
+                                .zip(before)
+                                .is_some_and(|(after, before)| after.same_history(before))
+                            && v.blocks
+                                .iter()
+                                .all(|block| matches!(block, Output::DecisionRecord { .. }))
                         {
                             v.turn_cursor.get_or_insert_default().pi_local_command = true;
                             if v.blocks.is_empty() && v.pi_notices.is_empty() {
                                 v.pi_notices.push("扩展未返回可显示的内容。Pi ACP 无法显示终端专用界面，可尝试带参数的命令，例如 /review uncommitted。".into());
                             }
                         }
-                        if manual_compaction && result["stopReason"] == "end_turn"
+                        if manual_compaction
+                            && result["stopReason"] == "end_turn"
                             && matches!(v.blocks.first(), Some(Output::Text { text }) if text.starts_with("Compaction completed."))
                         {
                             v.pi_compacted = true;
                         }
                         let unknown = Value::Null;
                         v.turn_usage = Some(super::TurnUsage::from_response(
-                            if v.pi_compacted { &unknown } else { delta.as_ref().unwrap_or(usage) },
+                            if v.pi_compacted {
+                                &unknown
+                            } else {
+                                delta.as_ref().unwrap_or(usage)
+                            },
                             v.model_id.clone().or_else(|| v.model.clone()),
                             cost,
                         ));
@@ -1739,7 +1814,8 @@ fn error_text(error: &Value) -> String {
     if message.contains("Cannot change this thread's model provider")
         || message.contains("This chat uses model provider")
     {
-        return "该会话由另一模型服务商创建，无法在当前认证配置下续接；历史记录仍可只读查看。".into();
+        return "该会话由另一模型服务商创建，无法在当前认证配置下续接；历史记录仍可只读查看。"
+            .into();
     }
     if error["code"] == -32000 || reason == "auth_required" {
         format!("{message}，请先通过对应 CLI 完成登录。")
@@ -1898,7 +1974,8 @@ fn parse_locations(call: &Value) -> Vec<String> {
                 && (1..=i32::MAX as u64).contains(&line)
             {
                 if let Some(end_line) = item.get("endLine").and_then(Value::as_u64)
-                    && end_line > line && end_line <= i32::MAX as u64
+                    && end_line > line
+                    && end_line <= i32::MAX as u64
                 {
                     format!("{path}:{line}-{end_line}")
                 } else {
@@ -2228,10 +2305,12 @@ fn parse_tool_content_array(parts: &[Value]) -> ParsedToolContent {
                     .get("oldText")
                     .and_then(Value::as_str)
                     .map(ToOwned::to_owned)
-                    .or_else(|| {
-                        (part["_meta"]["kind"] == "add").then(String::new)
-                    });
-                let Some(new_text) = part.get("newText").and_then(Value::as_str).map(str::to_owned) else {
+                    .or_else(|| (part["_meta"]["kind"] == "add").then(String::new));
+                let Some(new_text) = part
+                    .get("newText")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                else {
                     // Missing content is not a deletion. An explicit empty string is.
                     continue;
                 };
@@ -2495,11 +2574,7 @@ fn extract_network_host_target(option: &Value, label: &str, call: &Value) -> Opt
         .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned)
         .or_else(|| extract_backticked_segment(label))
-        .or_else(|| {
-            call["title"]
-                .as_str()
-                .and_then(extract_backticked_segment)
-        })
+        .or_else(|| call["title"].as_str().and_then(extract_backticked_segment))
 }
 
 fn classify_permission_scope(
@@ -2650,13 +2725,16 @@ impl Permission {
             let mut sections = Vec::new();
             for key in ["description", "message", "hint", "placeholder"] {
                 if let Some(value) = call_val["rawInput"][key].as_str()
-                    && !value.trim().is_empty() && value != title && !sections.contains(&value)
+                    && !value.trim().is_empty()
+                    && value != title
+                    && !sections.contains(&value)
                 {
                     sections.push(value);
                 }
             }
             if let Some(text) = detail.as_deref()
-                && !text.trim().is_empty() && !sections.contains(&text)
+                && !text.trim().is_empty()
+                && !sections.contains(&text)
             {
                 sections.push(text);
             }
@@ -2738,7 +2816,10 @@ impl Permission {
             .zip(kinds)
             .zip(scopes)
             .map(
-                |(((option_id, label), kind), (scope_label, scope_target, modifies_persistent_rules))| {
+                |(
+                    ((option_id, label), kind),
+                    (scope_label, scope_target, modifies_persistent_rules),
+                )| {
                     DecisionChoice {
                         option_id: option_id.clone(),
                         label: label.clone(),
@@ -2797,7 +2878,9 @@ impl Turn {
     }
 
     fn subagent_label(&self, session_id: &str) -> Option<String> {
-        self.subagents.get(session_id).map(SubagentTrack::display_title)
+        self.subagents
+            .get(session_id)
+            .map(SubagentTrack::display_title)
     }
 
     fn sync_subagent_block(&self, state: &Shared, child_sid: &str) {
@@ -3048,16 +3131,15 @@ impl Turn {
                 if let Some(chunk) = extract_plain_text(&event["content"])
                     && let Some(track) = self.subagents.get_mut(child_sid)
                     && track.current_step.is_none()
+                    && let Some(line) = chunk.lines().map(str::trim).find(|l| !l.is_empty())
                 {
-                    if let Some(line) = chunk.lines().map(str::trim).find(|l| !l.is_empty()) {
-                        let snippet = if line.chars().count() > 80 {
-                            format!("{}…", line.chars().take(80).collect::<String>())
-                        } else {
-                            line.to_owned()
-                        };
-                        track.current_step = Some(snippet);
-                        self.sync_subagent_block(state, child_sid);
-                    }
+                    let snippet = if line.chars().count() > 80 {
+                        format!("{}…", line.chars().take(80).collect::<String>())
+                    } else {
+                        line.to_owned()
+                    };
+                    track.current_step = Some(snippet);
+                    self.sync_subagent_block(state, child_sid);
                 }
             }
             Some("agent_message_chunk") => {
@@ -3104,7 +3186,10 @@ impl Turn {
                     .as_u64()
                     .or_else(|| event["pid"].as_u64())
                     .and_then(|v| u32::try_from(v).ok());
-                let can_stop = event.get("canStop").and_then(Value::as_bool).unwrap_or(true);
+                let can_stop = event
+                    .get("canStop")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
                 update(state, |v| {
                     if let Some(existing) =
                         v.background_tasks.iter_mut().find(|t| t.task_id == task_id)
@@ -3202,10 +3287,10 @@ impl Turn {
                         if cur.fork_cursor_id.as_deref() == Some(cursor_id) {
                             cur.fork_cursor_id = None;
                         }
-                        if cur.is_empty() {
-                            if let Output::Prompt { cursor, .. } = block {
-                                *cursor = None;
-                            }
+                        if cur.is_empty()
+                            && let Output::Prompt { cursor, .. } = block
+                        {
+                            *cursor = None;
                         }
                     }
                 }
@@ -3229,8 +3314,7 @@ impl Turn {
         if !can_rewind && !can_fork {
             return;
         }
-        let is_before =
-            event["anchor"]["position"] == "before" || cursor_id.starts_with("before:");
+        let is_before = event["anchor"]["position"] == "before" || cursor_id.starts_with("before:");
         let is_after = event["anchor"]["position"] == "after" || cursor_id.starts_with("after:");
         update(state, |v| {
             if can_fork {
@@ -3246,10 +3330,8 @@ impl Turn {
                 if can_rewind && is_before {
                     cur.rewind_cursor_id = Some(cursor_id.to_owned());
                 }
-                if can_fork {
-                    if is_after || cur.fork_cursor_id.is_none() {
-                        cur.fork_cursor_id = Some(cursor_id.to_owned());
-                    }
+                if can_fork && (is_after || cur.fork_cursor_id.is_none()) {
+                    cur.fork_cursor_id = Some(cursor_id.to_owned());
                 }
                 if !cur.is_empty() {
                     *cursor = Some(cur);
@@ -3260,10 +3342,8 @@ impl Turn {
                 if can_rewind && is_before {
                     live_cur.rewind_cursor_id = Some(cursor_id.to_owned());
                 }
-                if can_fork {
-                    if is_after || live_cur.fork_cursor_id.is_none() {
-                        live_cur.fork_cursor_id = Some(cursor_id.to_owned());
-                    }
+                if can_fork && (is_after || live_cur.fork_cursor_id.is_none()) {
+                    live_cur.fork_cursor_id = Some(cursor_id.to_owned());
                 }
                 if !live_cur.is_empty() {
                     v.turn_cursor = Some(live_cur);
@@ -3459,7 +3539,8 @@ impl Turn {
                     can_merge_chunk(self.last_agent_msg_id.as_deref(), msg_id.as_deref());
                 match parse_message_content(&event["content"]) {
                     ParsedMessageContent::Text(chunk) => {
-                        if self.provider == Some(Provider::Pi) && !self.is_replay
+                        if self.provider == Some(Provider::Pi)
+                            && !self.is_replay
                             && let Some(notice) = pi::notice(event, &chunk)
                         {
                             update(state, |v| {
@@ -3930,7 +4011,10 @@ impl Turn {
                 if self.is_replay {
                     return;
                 }
-                let full_options = event.get("configOptions").and_then(Value::as_array).is_some();
+                let full_options = event
+                    .get("configOptions")
+                    .and_then(Value::as_array)
+                    .is_some();
                 let normalized = if full_options {
                     event.clone()
                 } else if let Some(single) = event.get("configOption") {
@@ -4034,9 +4118,7 @@ pub(super) fn replay_frames(session_id: &str, lines: &[String], as_history: bool
             if !as_history && method == "session/request_permission" {
                 token += 1;
                 if let Some(mut perm) = Permission::parse(&frame["id"], params, token) {
-                    if is_child
-                        && let Some(sub_label) = turn.subagent_label(sid)
-                    {
+                    if is_child && let Some(sub_label) = turn.subagent_label(sid) {
                         perm.decision.title = format!("{sub_label} · {}", perm.decision.title);
                     }
                     turn.enqueue_permission(&state, perm);
@@ -4074,9 +4156,11 @@ pub(super) struct Catalog {
 impl Catalog {
     pub async fn fetch(&self, program: &Program, list: bool) -> Result<Vec<HistoryEntry>> {
         if list && program.provider == Provider::Pi {
-            return self.read_with(&self.pi_history_link, program, async |client| {
-                client.entries(None).await
-            }).await;
+            return self
+                .read_with(&self.pi_history_link, program, async |client| {
+                    client.entries(None).await
+                })
+                .await;
         }
         self.read(program, async |client| {
             if list {
@@ -4171,19 +4255,18 @@ impl Catalog {
                     Ok(rows) => rows,
                     Err(err) => return Ok(Err(err)),
                 };
-                if pools.is_empty() && client.can_query_auth_status {
-                    if let Some(auth) = client.codex_auth_status().await {
-                        match auth["type"].as_str() {
-                            Some("unauthenticated") => {
-                                return Ok(Err(login_guidance(Provider::Codex)));
-                            }
-                            Some("api-key" | "gateway") => {
-                                return Ok(Err(
-                                    "当前账号采用 API 按量计费，无固定周期额度上限".into(),
-                                ));
-                            }
-                            _ => {}
+                if pools.is_empty()
+                    && client.can_query_auth_status
+                    && let Some(auth) = client.codex_auth_status().await
+                {
+                    match auth["type"].as_str() {
+                        Some("unauthenticated") => {
+                            return Ok(Err(login_guidance(Provider::Codex)));
                         }
+                        Some("api-key" | "gateway") => {
+                            return Ok(Err("当前账号采用 API 按量计费，无固定周期额度上限".into()));
+                        }
+                        _ => {}
                     }
                 }
                 return Ok(Ok(pools));
@@ -4201,16 +4284,21 @@ impl Catalog {
                         .await?;
                 }
                 if !client.session.is_empty()
-                    && timeout(Duration::from_secs(2), client.advertises_command("usage", None))
-                        .await
-                        .unwrap_or(Ok(false))?
+                    && timeout(
+                        Duration::from_secs(2),
+                        client.advertises_command("usage", None),
+                    )
+                    .await
+                    .unwrap_or(Ok(false))?
                 {
                     let text = client.command_report("/usage").await?;
                     return Ok(super::usage::parse_agy_quota(&text));
                 }
             }
             if client.provider == Provider::Pi {
-                return Ok(Err("Pi 按所选上游模型 API 计费，不支持账户周期额度查询。".into()));
+                return Ok(Err(
+                    "Pi 按所选上游模型 API 计费，不支持账户周期额度查询。".into()
+                ));
             }
             Ok(Err("当前 ACP 入口不支持额度查询".into()))
         })
@@ -4407,9 +4495,8 @@ fn summarize_capabilities(provider: Provider, init: &Value) -> Vec<String> {
         caps.push("运行中插话".into());
     }
     let air_caps = init["_meta"]["jetbrains"]["air"]["capabilities"].as_array();
-    let has_air = |name: &str| {
-        air_caps.is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some(name)))
-    };
+    let has_air =
+        |name: &str| air_caps.is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some(name)));
     if session_caps["subagents"].is_object() || has_air("nativeSubagentSessions") {
         caps.push("子 Agent 协同".into());
     }
@@ -4520,7 +4607,9 @@ pub async fn probe_endpoint(program: &Program) -> EndpointProbe {
 
         let terminal_login = program.provider == Provider::Pi
             && init["authMethods"].as_array().is_some_and(|methods| {
-                methods.iter().any(|m| m["id"] == "pi_terminal_login" && m["type"] == "terminal")
+                methods
+                    .iter()
+                    .any(|m| m["id"] == "pi_terminal_login" && m["type"] == "terminal")
             });
         let login_help = || {
             if terminal_login {
@@ -4530,10 +4619,19 @@ pub async fn probe_endpoint(program: &Program) -> EndpointProbe {
             }
         };
         match link.new_probe(&probe_dir).await {
-            Ok(payload) if terminal_login
-                && parse_session_catalog_for(Some(Provider::Pi), &payload).models.is_empty() =>
+            Ok(payload)
+                if terminal_login
+                    && parse_session_catalog_for(Some(Provider::Pi), &payload)
+                        .models
+                        .is_empty() =>
             {
-                Ok((EndpointHealth::NeedsLogin, agent_name, agent_version, capabilities, Some(login_help())))
+                Ok((
+                    EndpointHealth::NeedsLogin,
+                    agent_name,
+                    agent_version,
+                    capabilities,
+                    Some(login_help()),
+                ))
             }
             Ok(_) => Ok((
                 EndpointHealth::Ready,
@@ -4542,14 +4640,18 @@ pub async fn probe_endpoint(program: &Program) -> EndpointProbe {
                 capabilities,
                 None,
             )),
-            Err(err) if is_login_required_error(&err)
-                || (terminal_login && err.contains("Configure an API key")) => Ok((
-                EndpointHealth::NeedsLogin,
-                agent_name,
-                agent_version,
-                capabilities,
-                Some(login_help()),
-            )),
+            Err(err)
+                if is_login_required_error(&err)
+                    || (terminal_login && err.contains("Configure an API key")) =>
+            {
+                Ok((
+                    EndpointHealth::NeedsLogin,
+                    agent_name,
+                    agent_version,
+                    capabilities,
+                    Some(login_help()),
+                ))
+            }
             Err(err) => Err((err, Some((agent_name, agent_version, capabilities)))),
         }
     };
@@ -4571,7 +4673,8 @@ pub async fn probe_endpoint(program: &Program) -> EndpointProbe {
             detail,
         },
         Ok(Err((err, meta))) => {
-            let (agent_name, agent_version, capabilities) = meta.unwrap_or((None, None, Vec::new()));
+            let (agent_name, agent_version, capabilities) =
+                meta.unwrap_or((None, None, Vec::new()));
             if is_login_required_error(&err) {
                 return EndpointProbe {
                     health: EndpointHealth::NeedsLogin,
@@ -4732,7 +4835,11 @@ pub async fn read(
     if program.provider == Provider::Pi && result.is_ok() {
         // pi-acp publishes commands *after* returning session/load.
         if !link.has_pending_commands {
-            let _ = timeout(Duration::from_secs(2), link.advertises_command("session", Some(&state))).await;
+            let _ = timeout(
+                Duration::from_secs(2),
+                link.advertises_command("session", Some(&state)),
+            )
+            .await;
         }
         if link.commands_session.as_deref() == Some(&link.session) {
             link.publish_pi_commands(&state);
@@ -5144,7 +5251,10 @@ fn apply_catalog_to_state(state: &Shared, catalog: &SessionCatalog) {
         if let Some(mode_id) = &catalog.current_mode_id {
             v.mode_id = Some(mode_id.clone());
         }
-        if !v.has_available_commands && !catalog.available_commands.is_empty() && v.available_commands.is_empty() {
+        if !v.has_available_commands
+            && !catalog.available_commands.is_empty()
+            && v.available_commands.is_empty()
+        {
             v.available_commands.clone_from(&catalog.available_commands);
         }
         if catalog.current_model_id.is_some()
@@ -5156,7 +5266,9 @@ fn apply_catalog_to_state(state: &Shared, catalog: &SessionCatalog) {
         {
             let mut confirmed = catalog.clone();
             if v.has_available_commands {
-                confirmed.available_commands.clone_from(&v.available_commands);
+                confirmed
+                    .available_commands
+                    .clone_from(&v.available_commands);
             }
             v.catalog = Some(confirmed);
         }
@@ -5309,7 +5421,15 @@ mod tests {
             {"path":"zero.swift","line":0},
             {"path":"big.swift","line":4294967296_u64}
         ]}));
-        assert_eq!(locations, ["first.swift:1", "second.swift:2-3", "zero.swift", "big.swift"]);
+        assert_eq!(
+            locations,
+            [
+                "first.swift:1",
+                "second.swift:2-3",
+                "zero.swift",
+                "big.swift"
+            ]
+        );
     }
 
     #[test]
@@ -5525,7 +5645,10 @@ mod tests {
             ]
         }));
         let merged_mode = merge_catalog(&base, mode_only, false);
-        assert_eq!(merged_mode.current_model_id.as_deref(), Some("gemini-4-neon"));
+        assert_eq!(
+            merged_mode.current_model_id.as_deref(),
+            Some("gemini-4-neon")
+        );
         assert_eq!(merged_mode.current_thought_level.as_deref(), Some("high"));
         assert_eq!(merged_mode.thought_levels.len(), 2);
         assert_eq!(merged_mode.current_mode_id.as_deref(), Some("plan"));
@@ -5586,7 +5709,10 @@ done
             Some(root.join("missing").to_string_lossy().into_owned()),
             Provider::Antigravity,
         );
-        assert_eq!(missing.probe_endpoint().health, EndpointHealth::HandshakeFailed);
+        assert_eq!(
+            missing.probe_endpoint().health,
+            EndpointHealth::HandshakeFailed
+        );
 
         let engine = crate::Engine::new(
             Some(agy.to_string_lossy().into_owned()),
@@ -5774,15 +5900,17 @@ done
         let catalog = engine.discover_catalog().expect("catalog still loads");
         assert_eq!(catalog.models.len(), 3);
         assert_eq!(catalog.models[0].id, "gemini-4-hydrogen");
-        assert_eq!(
-            catalog.models[0].effort.as_ref().unwrap().levels.len(),
-            2
-        );
+        assert_eq!(catalog.models[0].effort.as_ref().unwrap().levels.len(), 2);
         // Restricted model was unconfirmed so effort stays None, without breaking Carbon!
         assert!(catalog.models[1].effort.is_none());
         assert_eq!(catalog.models[2].id, "gemini-4-carbon");
         assert_eq!(
-            catalog.models[2].effort.as_ref().unwrap().current.as_deref(),
+            catalog.models[2]
+                .effort
+                .as_ref()
+                .unwrap()
+                .current
+                .as_deref(),
             Some("medium")
         );
 
@@ -5896,7 +6024,10 @@ done
             assert!(guard.view.has_available_commands);
             assert_eq!(guard.view.available_commands.len(), 2);
             assert_eq!(guard.view.available_commands[0].name, "plan");
-            assert_eq!(guard.view.available_commands[0].input_hint, "<feature goal>");
+            assert_eq!(
+                guard.view.available_commands[0].input_hint,
+                "<feature goal>"
+            );
             assert_eq!(guard.view.available_commands[1].name, "grill-me");
             assert_eq!(guard.view.available_commands[1].input_hint, "<topic>");
         }
@@ -6052,10 +6183,8 @@ done
         std::fs::write(&codex, script).unwrap();
         std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o700)).unwrap();
 
-        let engine = crate::Engine::new(
-            Some(codex.to_string_lossy().into_owned()),
-            Provider::Codex,
-        );
+        let engine =
+            crate::Engine::new(Some(codex.to_string_lossy().into_owned()), Provider::Codex);
         assert_eq!(
             engine.submit(
                 "chat-cx".into(),
@@ -6071,8 +6200,8 @@ done
 
         let mut saw_running_subagent = false;
         for _ in 0..300 {
-            if let Some(v) = engine.take_update("chat-cx".into()) {
-                if v.blocks.iter().any(|b| {
+            if let Some(v) = engine.take_update("chat-cx".into())
+                && v.blocks.iter().any(|b| {
                     matches!(
                         b,
                         Output::Tool {
@@ -6080,10 +6209,10 @@ done
                             ..
                         } if sub.session_id == "sub-stuck" && sub.can_cancel
                     )
-                }) {
-                    saw_running_subagent = true;
-                    break;
-                }
+                })
+            {
+                saw_running_subagent = true;
+                break;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -6117,11 +6246,15 @@ done
             )
         }));
         assert_eq!(
-            done.turn_cursor.as_ref().and_then(|c| c.rewind_cursor_id.as_deref()),
+            done.turn_cursor
+                .as_ref()
+                .and_then(|c| c.rewind_cursor_id.as_deref()),
             Some("before:t2")
         );
         assert_eq!(
-            done.turn_cursor.as_ref().and_then(|c| c.fork_cursor_id.as_deref()),
+            done.turn_cursor
+                .as_ref()
+                .and_then(|c| c.fork_cursor_id.as_deref()),
             Some("after:t2")
         );
         let cancel_log = std::fs::read_to_string(root.join("cancel.log")).unwrap();

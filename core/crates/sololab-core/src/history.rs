@@ -488,9 +488,12 @@ impl Engine {
     ) -> Result<HistoryReplay, HistoryError> {
         let exe = self.program.as_ref().map_err(failure)?;
         self.runtime.block_on(async {
-            timeout(Duration::from_secs(45), session::read_archived(exe, &native))
-                .await
-                .map_err(|_| failure("读取已归档历史超时"))?
+            timeout(
+                Duration::from_secs(45),
+                session::read_archived(exe, &native),
+            )
+            .await
+            .map_err(|_| failure("读取已归档历史超时"))?
         })
     }
 
@@ -628,8 +631,18 @@ pub fn reconcile_for_provider(
 }
 
 pub(crate) fn pi_control(name: &str) -> bool {
-    matches!(name, "session" | "compact" | "autocompact" | "export" | "name"
-        | "queue" | "steering" | "follow-up" | "changelog")
+    matches!(
+        name,
+        "session"
+            | "compact"
+            | "autocompact"
+            | "export"
+            | "name"
+            | "queue"
+            | "steering"
+            | "follow-up"
+            | "changelog"
+    )
 }
 
 fn reconcile_inner(
@@ -673,7 +686,11 @@ fn reconcile_inner(
         ]
         .iter()
         .any(|c| cmd.eq_ignore_ascii_case(c));
-        if !(if pi { pi_control(cmd) } else { is_ephemeral_cmd }) {
+        if !(if pi {
+            pi_control(cmd)
+        } else {
+            is_ephemeral_cmd
+        }) {
             return false;
         }
         matches!(
@@ -750,17 +767,26 @@ fn reconcile_inner(
     // entire remaining sequence agrees at one unique offset. Never replace
     // the saved prefix, even across subsequent loads of the same session.
     let mut skip = 0;
-    if pi && !new.is_empty() && !prompt_matches(&local[old[0].start], new[0].text)
-        && let Some(boundary) = old.iter().rposition(|turn| matches!(
-            &local[turn.start], Output::Prompt { cursor: Some(c), .. } if c.pi_compacted
-        ))
+    if pi
+        && !new.is_empty()
+        && !prompt_matches(&local[old[0].start], new[0].text)
+        && let Some(boundary) = old.iter().rposition(|turn| {
+            matches!(
+                &local[turn.start], Output::Prompt { cursor: Some(c), .. } if c.pi_compacted
+            )
+        })
     {
         let mut candidates = (1..=boundary).filter(|&index| {
             let suffix = &old[index..];
-            suffix.len() <= new.len() && suffix.iter().zip(&new)
-                .all(|(saved, incoming)| prompt_matches(&local[saved.start], incoming.text))
+            suffix.len() <= new.len()
+                && suffix
+                    .iter()
+                    .zip(&new)
+                    .all(|(saved, incoming)| prompt_matches(&local[saved.start], incoming.text))
         });
-        if let Some(offset) = candidates.next() && candidates.next().is_none() {
+        if let Some(offset) = candidates.next()
+            && candidates.next().is_none()
+        {
             skip = offset;
         }
     }
@@ -778,7 +804,9 @@ fn reconcile_inner(
             local_only[ni].push(oi);
         } else if old_turn.ephemeral_slash {
             continue;
-        } else if pi && ni < new.len() && !new[ni].text.is_empty()
+        } else if pi
+            && ni < new.len()
+            && !new[ni].text.is_empty()
             && !old_turn.text.starts_with(new[ni].text)
             && matches!(&local[old_turn.start], Output::Prompt { files, .. } if files.is_empty())
         {
@@ -805,10 +833,14 @@ fn reconcile_inner(
         {
             let mut merged = saved_cursor.clone().unwrap_or_default();
             if remote_cursor.rewind_cursor_id.is_some() {
-                merged.rewind_cursor_id.clone_from(&remote_cursor.rewind_cursor_id);
+                merged
+                    .rewind_cursor_id
+                    .clone_from(&remote_cursor.rewind_cursor_id);
             }
             if remote_cursor.fork_cursor_id.is_some() {
-                merged.fork_cursor_id.clone_from(&remote_cursor.fork_cursor_id);
+                merged
+                    .fork_cursor_id
+                    .clone_from(&remote_cursor.fork_cursor_id);
             }
             if !merged.is_empty() {
                 *saved_cursor = Some(merged);
@@ -817,7 +849,11 @@ fn reconcile_inner(
         out
     }
 
-    let mut result = if skip == 0 { Vec::new() } else { local[..old[skip].start].to_vec() };
+    let mut result = if skip == 0 {
+        Vec::new()
+    } else {
+        local[..old[skip].start].to_vec()
+    };
     for (i, new_turn) in new.iter().enumerate() {
         for &oi in &local_only[i] {
             result.extend_from_slice(&local[old[oi].start..old[oi].end]);
@@ -877,7 +913,10 @@ mod tests {
         let check = |local, remote| reconcile_for_provider(crate::Provider::Pi, local, remote);
         assert!(check(saved.clone(), replay.clone()).is_err());
         if let Output::Prompt { cursor, .. } = &mut saved[2] {
-            *cursor = Some(crate::PromptCursor { pi_compacted: true, ..Default::default() });
+            *cursor = Some(crate::PromptCursor {
+                pi_compacted: true,
+                ..Default::default()
+            });
         }
         assert!(check(saved.clone(), vec![prompt("b"), prompt("wrong")]).is_err());
         assert!(check(saved.clone(), vec![]).is_err());
@@ -899,7 +938,11 @@ mod tests {
             reconcile_for_provider(crate::Provider::Codex, local.clone(), branch),
             Err(HistoryError::Unavailable { .. })
         ));
-        for replay in [vec![], vec![prompt("same")], vec![prompt("same"), prompt("second")]] {
+        for replay in [
+            vec![],
+            vec![prompt("same")],
+            vec![prompt("same"), prompt("second")],
+        ] {
             assert!(matches!(
                 reconcile_for_provider(crate::Provider::Pi, local.clone(), replay),
                 Err(HistoryError::Unavailable { .. })
@@ -909,12 +952,31 @@ mod tests {
 
     #[test]
     fn pi_replay_skips_only_confirmed_transient_commands() {
-        for name in ["session", "compact", "autocompact", "export", "name", "queue",
-                     "steering", "follow-up", "changelog", "mcp", "skill:plan", "review"] {
-            let local = vec![prompt("before"), prompt(&format!("/{name} arg")), prompt("after")];
+        for name in [
+            "session",
+            "compact",
+            "autocompact",
+            "export",
+            "name",
+            "queue",
+            "steering",
+            "follow-up",
+            "changelog",
+            "mcp",
+            "skill:plan",
+            "review",
+        ] {
+            let local = vec![
+                prompt("before"),
+                prompt(&format!("/{name} arg")),
+                prompt("after"),
+            ];
             let remote = vec![prompt("before"), prompt("after")];
             let matched = reconcile_for_provider(crate::Provider::Pi, local, remote);
-            assert_eq!(matched.is_ok(), !matches!(name, "mcp" | "skill:plan" | "review"));
+            assert_eq!(
+                matched.is_ok(),
+                !matches!(name, "mcp" | "skill:plan" | "review")
+            );
         }
     }
 

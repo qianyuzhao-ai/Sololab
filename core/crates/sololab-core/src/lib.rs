@@ -216,7 +216,11 @@ pub struct PromptCursor {
 
 impl PromptCursor {
     pub fn is_empty(&self) -> bool {
-        self.rewind_cursor_id.is_none() && self.fork_cursor_id.is_none() && self.pi_replay_digest.is_none() && !self.pi_compacted && !self.pi_local_command
+        self.rewind_cursor_id.is_none()
+            && self.fork_cursor_id.is_none()
+            && self.pi_replay_digest.is_none()
+            && !self.pi_compacted
+            && !self.pi_local_command
     }
 }
 
@@ -309,6 +313,10 @@ pub struct EndpointProbe {
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "UniFFI exports Tool fields directly. Boxing its subagent would change the shared Swift interface."
+)]
 pub enum Output {
     Prompt {
         text: String,
@@ -654,10 +662,14 @@ impl Program {
         if provider == Provider::Pi
             && (path.file_name().is_some_and(|name| name == "pi")
                 || prompt::find_binary("pi").is_some_and(|pi| {
-                    pi.canonicalize().is_ok_and(|target| path.canonicalize().ok() == Some(target))
+                    pi.canonicalize()
+                        .is_ok_and(|target| path.canonicalize().ok() == Some(target))
                 }))
         {
-            return Err("Pi 需要 pi-acp 适配器，请运行 ./scripts/install-pi-acp.sh，不能直接选择 pi。".into());
+            return Err(
+                "Pi 需要 pi-acp 适配器，请运行 ./scripts/install-pi-acp.sh，不能直接选择 pi。"
+                    .into(),
+            );
         }
         Ok(Self { path, provider })
     }
@@ -917,13 +929,19 @@ impl Engine {
 
     pub fn answer_option(&self, id: String, token: u64, option_id: String) -> bool {
         let sessions = self.sessions.lock().unwrap();
-        let Some(session) = sessions.get(&id) else { return false };
+        let Some(session) = sessions.get(&id) else {
+            return false;
+        };
         let mut state = session.state.lock().unwrap();
-        if state.cancel_requested || !state.view.running
+        if state.cancel_requested
+            || !state.view.running
             || !state.view.decision.as_ref().is_some_and(|d| {
                 d.token == token && d.options.iter().any(|o| o.option_id == option_id)
             })
-            || session.commands.try_send(Command::Answer(token, option_id)).is_err()
+            || session
+                .commands
+                .try_send(Command::Answer(token, option_id))
+                .is_err()
         {
             return false;
         }
@@ -985,7 +1003,9 @@ impl Engine {
                 agent_name: None,
                 agent_version: None,
                 capabilities: Vec::new(),
-                detail: Some("未找到 pi-acp，请检查自定义路径或运行 ./scripts/install-pi-acp.sh。".into()),
+                detail: Some(
+                    "未找到 pi-acp，请检查自定义路径或运行 ./scripts/install-pi-acp.sh。".into(),
+                ),
             },
             Ok(exe) => self.runtime.block_on(session::probe_endpoint(exe)),
         }
