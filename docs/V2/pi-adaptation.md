@@ -1,12 +1,12 @@
 # V2 · Pi 深度适配计划书
 
-**定位**：Pi 拥有高度可定制的多模型接入、提示词模板、Skills 与 TypeScript 扩展（Packages / Hooks / Custom Tools）生态，但其 ACP 桥接层 `svkozak/pi-acp`（基线版本 `pi` 1.10.0+、`pi-acp` 0.0.36+）以终端 RPC 模式驱动，存在较多面向终端/Zed 的默认行为。V2 的目标是在承接初版适配结论的基础上，彻底解决私有目录扫描、双重冷启动高延迟、TUI 启动横幅刷屏、文本附件硬报错、粗暴杀进程插话、斜杠命令分类失准及扩展会话漂移等细节问题，让 Pi 在 Sololab 原生 GUI 下既保留完整的扩展生产力，又具备干净利落的桌面级体验。
+**定位**：Pi 拥有高度可定制的多模型接入、提示词模板、Skills 与 TypeScript 扩展（Packages / Hooks / Custom Tools）生态，但其 ACP 桥接层 `svkozak/pi-acp`（基线版本 `pi` 1.10.0+、`pi-acp` 0.0.36+）以终端 RPC 模式驱动，存在较多面向终端/Zed 的默认行为。V2 的目标是在承接初版适配结论的基础上，彻底解决私有目录扫描、双重冷启动高延迟、TUI 启动横幅刷屏、文本附件硬报错、API 登录超长模型列表与全量预探测卡顿、粗暴杀进程插话、斜杠命令分类失准及扩展会话漂移等细节问题，让 Pi 在 Sololab 原生 GUI 下既保留完整的扩展生产力，又具备干净利落的桌面级体验。
 
 **协议红线**：严格遵循 [ACP 连接规则](../V1/acp-compatibility.md#连接规则)。唯一允许链路为 `SwiftUI → UniFFI → Rust Core → 本地 stdio ACP → pi-acp`（由 `pi-acp` 内部管理 `pi --mode rpc`）。Sololab 正式代码、安装/调试脚本与自动化测试均**禁止**直接启动 `pi` 普通 CLI 或 RPC 模式、直接调用 Pi TypeScript SDK / 模型接口，或直接读写 `~/.pi/agent/`（会话 JSONL、`settings.json`、凭据）与 `~/.pi/pi-acp/session-map.json`。所有会话发现、续接、配置、扩展问答与统计均只消费 ACP 协议事件。
 
 ---
 
-## 1. 现状诊断：V1 与初版接入中的 8 处粗糙细节
+## 1. 现状诊断：V1 与初版接入中的 9 处粗糙细节
 
 结合当前仓库 `0.1.10` 代码、`scripts/install-pi-acp.sh` 及 `pi-acp` 0.0.36 实现核查，以下细节直接影响日常主力使用体验：
 
@@ -20,6 +20,7 @@
 | **6. 命令分类与参数提示缺失** | [`SkillCatalog.swift`](../../app/Sources/Store/SkillCatalog.swift) 将非 `skill:` 命令全归为 `.command`；`piEphemeralCommands` 误含 `mcp`、漏 `queue`；未读 `input.hint` | 内置命令、提示词模板与扩展命令混杂；显式空命令列表无法清空旧缓存；命令带参用法（如 `/name <name>`、`/compact [instructions]`）无提示 | **精细命令目录**：保留 `input.hint`、支持显式空列表清空、校准瞬态命令集、明确区分 Pi 已加载 `skill:*` 与本地候选技能 |
 | **7. 自动重试与迟到思考流** | `pi-acp` 在上游 API 波动自动重试时会流式推送每次尝试的报错原因，成功后再继续吐字；部分模型迟到推理受 `PI_ACP_THINK_HOLD_MS` 控制 | 若将中间重试提示误当终态错误或与正文混排，会造成界面状态跳变；扩展 `notify` 消息与普通回复缺少边界 | **韧性流式状态机**：直到 `session/prompt` 最终返回才判定轮次成败，优雅展示重试恢复过程；保持迟到 `agent_thought_chunk` 插入正文之前 |
 | **8. 扩展切会话与 TUI 边界** | `pi-acp` 明示扩展调用 `ctx.fork` / `ctx.switchSession` / `ctx.navigateTree` 后重载会回到原会话；`ctx.ui.custom` / `input` / `editor` 被自动取消 | 扩展切会话后继续发送会导致本地缓存与原 ID 回放严重错位锁死；用户点无参 `/review` 触发 TUI 选择器时静默取消不明所以 | **漂移防护与诚实引导**：检测会话分支切换风险并引导刷新侧栏新会话；对 TUI 受限交互明确给出「改用带参数命令」的可执行提示 |
+| **9. API 多模型列表爆炸与 O(N) 探测卡顿** | [`ModelMenu.swift`](../../app/Sources/Features/AgentRegistry/ModelMenu.swift) 对 `.pi` 全量平铺进 `NSMenu` 且每行嵌套思考子菜单；[`session.rs`](../../core/crates/sololab-core/src/session.rs) `probe_session_catalog` 逐模型串行发 `set_config_option` | API Key 登录常返回数十至上百个 `<provider>/<model>`（含日期快照与行业衍生版），原生菜单撑满全屏不可搜、满屏重复 `openai/` 前缀，且后台逐个切模型预探测极易触发 15s 超时 | **可搜索 Popover 面板 + 按需探测**：跳过大目录 O(N) 预探测；提供搜索框、Provider 筛选、星标收藏与最近 5 个置顶、快照/变体折叠、底部独立思考强度及按钮去前缀展示 |
 
 ---
 
@@ -92,12 +93,34 @@
    - 若用户指定了外部未开启 `embeddedContext` 的自定义 `pi-acp`（握手 `resources == false`），在 [`Composer.swift`](../../app/Sources/Features/Composer/Composer.swift) 发送前检测到文本文件附件时，不再等到 Rust 层冷冰冰报错，而是弹出紧凑确认提示：「当前 Pi 适配器未开启内嵌资源块，是否将 `foo.swift` 等文件转为可预览的内联文本片段发送？」用户确认并查看范围后再发送，取消则原样保留草稿；
    - 对图片按 `promptCapabilities.image` 发送；对不支持的音频或超大二进制文件明确点名文件名并保留草稿，绝不静默丢弃。
 
-### 4.2 多 Provider 模型、思考强度与流式重试打磨
+### 4.2 API 多模型可搜索面板、按需思考强度探测与流式重试打磨
 
-1. **模型与思考强度解耦**：
-   - 保持 `session.rs` 对 Pi 旧版 `modes` 与 `current_mode_update` 的过滤（`pi-acp` 为兼容 Zed 将思考强度重复映射到了 `modes`，不能在 `Composer` 显示成权限审批选择器）；
-   - 完全基于 `configOptions`（`model` 与 `thought_level` / `reasoning_effort`）渲染 `ModelEffortPicker`；当用户切换至由 Pi 扩展注册的第三方模型或无推理档位模型时，实时根据 `set_config_option` 返回值刷新可用思考档位，失效值自动回退，设置失败则恢复上次确认值并提示原因。
-2. **上游自动重试与迟到思考片段处理**：
+Pi 通过多服务商 API Key（如 OpenAI、DeepSeek、Anthropic、OpenRouter 或自定义扩展网关）登录时，`pi-acp` 会将全部可用模型以 `modelId = "<provider>/<id>"`、`name = "<provider>/<Name>"`（或 `"<id> (<provider>)"`）平铺在 `configOptions[id="model"].options` 中，总量常达数十至数百项。必须从**内核探测复杂度**与**桌面选择器交互**两端同时治理：
+
+1. **消除启动时 O(N) 逐模型预探测风暴（按需懒加载思考档位）**：
+   - 现有 [`session.rs`](../../core/crates/sololab-core/src/session.rs) `probe_session_catalog` 会在临时会话中对 `catalog.models` 的每一项串行发送 `session/set_config_option`，而 `pi-acp` 每次切换模型都会重新向 `pi` 查询 `get_state` + `get_available_models` + `get_available_thinking_levels`。当模型达到数十至上百个时，串行切换不仅耗时数秒，更会直接触发 15 秒超时（`读取模型列表超时`）。
+   - **改造规则**：当 `provider == Provider::Pi`（或任意 Agent 返回的 `catalog.models.len() > 8`）时，`probe_session_catalog` **跳过启动时逐模型 `set_config_option` 循环**，仅采集初始 `session/new` 返回的完整 `models` 列表与当前激活模型的 `thought_levels`。
+   - **按需刷新与缓存**：当用户在面板或会话中切换至尚未缓存 `ModelEffort` 的模型时，通过当前活跃热驻留连接（或轻量单次 `session/set_config_option`）即时获取该模型的 `thought_levels` 并写入内存 `agentCatalogs` 缓存（复杂度从 `O(N)` 降至 `O(1)`）；若原选思考档位不在新模型支持列表内，自动回退至新模型的 `current` 默认档位，设置失败则恢复上次确认值并提示原因。
+   - **旧版 `modes` 过滤与档位名清洗**：继续保持 `session.rs` 对 Pi 旧版 `modes` 与 `current_mode_update` 的过滤（避免 `Composer` 误将思考档位渲染为权限审批选择器）；对 `pi-acp` 下发的 `"Thinking: medium"` 显示名自动剥离冗余 `"Thinking: "` 前缀，回传时严格保留原始 `value`。
+
+2. **可搜索模型与思考强度 Popover 面板（替代超长扁平 `NSMenu`）**：
+   - 将 [`ModelEffortPicker`](../../app/Sources/Features/AgentRegistry/AgentPicker.swift)（以及 [`SettingsView.swift`](../../app/Sources/Features/Settings/SettingsView.swift) 中的「默认模型」选择器）升级为遵循 `DESIGN.md` 令牌的可搜索 **Popover 面板**（在 `DESIGN.md` 补充语义化面板尺寸令牌并经 `swift scripts/ds-theme.swift` 生成，严禁硬编码宽高与间距）：
+     - **顶部即时搜索与全键盘导航**：顶部复用单实例 [`SearchField`](../../app/Sources/DesignSystem/Components/SearchField.swift)（遵守 `maxPerView: 1`、`maxLabelChars: 24`，占位符 `"搜索模型或服务商…"`），弹出自动聚焦；支持按模型显示名、原始 `modelId` 与 `provider` 大小写不敏感子串/分词过滤，支持 `↑` / `↓` 移动高亮、`⏎` 选中、`Esc` 清空搜索词或关闭浮层。
+     - **Provider 命名空间解析与筛选条**：自动从 `<provider>/<id>` 与 `<provider>/<Name>` 提取 `provider`（如 `openai`、`deepseek`、`anthropic`、`openrouter` 等）。当存在多个服务商或已收藏项时，搜索框下方提供紧凑横向胶囊筛选条（`全部`、`★ 收藏`、各 `<provider>`）；在具体服务商分组内自动剥离模型名前缀 `<provider>/`，消除满屏重复前缀的视觉噪音。
+     - **「★ 星标收藏」与「最近使用（最多 5 个）」置顶**：
+       - 每行模型右侧提供星标收藏开关（悬停显示、已收藏常驻高亮），按 `(agent, modelId)` 持久化在 `AppSettings` 中，固定置顶于「收藏」分区；
+       - 自动按选用时间倒序维护当前 Agent **最近使用的最多 5 个模型**（自动剔除当前目录中已失效的 ID，并与已展示的收藏项去重），让日常 95% 的主力模型切换无需滚动与输入即可一键直达。
+     - **日期快照与衍生变体默认折叠降噪**：
+       - 在未输入搜索词的浏览态下，对同一基础模型族识别日期快照后缀（如 `(2024-08-06)`、`(2024-11-20)`、`-20250514` 等日期模式）与垂直/实验衍生后缀（如 `Healthcare`、`Daybreak *`、`Preview` 等同前缀次级变体），默认仅平铺主干型号，将次级变体收纳进同组「展开 N 个快照与变体」折叠行；
+       - **搜索自动穿透折叠**：一旦用户输入任何搜索词，立即跨全部主干与已折叠快照/变体进行全量匹配并直接平铺结果，确保任意特定版本快照均可秒级定位。
+     - **底部独立「思考强度」控制区（解耦行内二级子菜单）**：
+       - 移除过去每行模型右侧嵌套 `>` 子菜单的繁琐悬停路径，点击列表中的模型行即直接切换模型；
+       - 面板底部固定独立的 `surface-sunken` 配置栏，集中展示当前选中模型的可用思考强度档位（如 `off` / `minimal` / `low` / `medium` / `high` / `xhigh`，无推理档位的模型显示「该模型无思考强度选项」，按需探测返回前显示平滑加载态；若 Agent 同时具备 `speeds` 档位亦在此区并列管理）。
+     - **输入框底部按钮隐藏 `provider/` 前缀**：
+       - `Composer` 底部的 `ModelEffortPicker` 按钮文案默认剥离 `<provider>/` 前缀，仅紧凑展示纯模型名称与思考强度（如将 `openai/GPT-5.4 medium` 显示为 `GPT-5.4 medium`）；
+       - 悬停 `.help(...)` Tooltip 与无障碍标签保留完整 `<provider>/<model>` 标识与思考档位（如 `模型与思考强度：openai/GPT-5.4 · medium`），兼顾工具栏简洁度与多服务商溯源准确性。
+
+3. **上游自动重试与迟到思考片段处理**：
    - `pi-acp` 在上游模型限流或瞬时故障自动重试时，会在 `session/prompt` 结束前流式发出重试提示并可能自动恢复：内核必须以 `session/prompt` 的最终 JSON-RPC 响应为准结束整轮，不因中途提示提前中断观察循环；
    - 保持迟到 `agent_thought_chunk`（受 `PI_ACP_THINK_HOLD_MS` 缓冲后仍可能晚于首段正文到达）归入末尾正文前的 `Output::Thought`，绝不切碎或覆盖正在流式渲染的 Markdown 正文。
 
@@ -167,6 +190,6 @@
 | **P0-1** | 移除 `~/.pi` 私有会话扫描与热驻留 `/session` 统计优化 | 文件访问记录器断言刷新用量零读取 `~/.pi`；连续追问复用上轮统计基线（单轮仅 1 次后置 `/session`），统计回复零污染对话、计数回退记 `None` |
 | **P0-2** | `PI_SKIP_VERSION_CHECK` 提速、热连接驻留、原 ID 续接与启动通告收纳 | 新建会话无 ~1s 版本检查卡顿；同项目两条同名不同内容历史精准续接目标 ID；首轮前 Startup Info 收敛为可展开环境摘要且不影响 `reconcile_history`；改路径热生效 |
 | **P1-1** | `PI_ACP_ENABLE_EMBEDDED_CONTEXT` 开启、发送前转换确认与 `_session/steering` | 受管适配器可直接发代码文本附件且重载对账一致；未声明能力时弹窗预览转换不丢草稿；运行中插话经 `_session/steering` 注入不杀 `pi` 子进程 |
-| **P1-2** | 模型/思考联动、流式自动重试、斜杠命令校准与 `input.hint` | 旧版 `modes` 不展示为权限选择器；切换模型实时刷新思考档位；显式空命令列表可清空旧项；执行 `/session`、`/compact`、`/name` 等命令后历史同步零冲突 |
+| **P1-2** | 可搜索模型 Popover 面板、按需思考探测、流式重试与斜杠命令校准 | 50+ 多 Provider 模型目录跳过启动 O(N) 预探测秒级返回，切模型按需刷新思考档位；Popover 支持搜索过滤、键盘导航、Provider 筛选、星标收藏、最近 5 个置顶、快照/衍生变体折叠与搜索穿透、底部独立思考控制、输入框隐藏 `provider/` 前缀（Tooltip 完整显示）及设置页默认模型复用；旧版 `modes` 不误显为权限；斜杠命令空列表清空、`input.hint` 与历史同步零冲突 |
 | **P1-3** | 真实扩展生态验收（`hello.ts` / `permission-gate.ts` / `protected-paths.ts`）与漂移防护 | 自定义工具、确认放行、拒绝拦截（目标文件未变）、三选一精确 `optionId` 回传、`custom` 不永久卡死、扩展 `fork` 分叉后侧栏刷新与防锁死恢复全部真机验证留档 |
 | **P2-1** | 多项目并发重复请求 ID 压测与后续 `pi-acp` 版本升级回归门禁 | 双路并发同 ID 询问反序回答与单路取消零串线；升级 `pi-acp` 版本后自动重跑握手与能力矩阵校验 |

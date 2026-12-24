@@ -33,7 +33,7 @@
 | --- | --- |
 | [Codex 深度适配计划书](./V2/codex-adaptation.md) | `_session/read` 无锁预览、热连接驻留、Speed 与 Permission Profiles、精细化审批、`_session/steering`、子 Agent 与 `rewind/fork` 规划 |
 | [Google Antigravity（反重力）深度适配计划书](./V2/antigravity-adaptation.md) | 目录软链接对齐、热连接驻留与权限无缝切换、Neon/Carbon/Orchestrator 模型分组、同工具分步审批、`/grill-me` 问卷及 GFM Alerts / Carousel / `file://` 渲染规划 |
-| [Pi 深度适配计划书](./V2/pi-adaptation.md) | 纯 ACP `/session` 低开销统计、启动提速与 Startup Info 收纳、`embeddedContext` 与 `_session/steering`、TypeScript 扩展生态兼容与漂移防护规划 |
+| [Pi 深度适配计划书](./V2/pi-adaptation.md) | 纯 ACP `/session` 低开销统计、启动提速与 Startup Info 收纳、API 多模型可搜索 Popover 与按需思考探测、`embeddedContext` 与 `_session/steering`、TypeScript 扩展生态兼容与漂移防护规划 |
 
 ---
 
