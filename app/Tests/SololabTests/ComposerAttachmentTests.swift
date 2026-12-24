@@ -4,6 +4,44 @@ import Testing
 @testable import Sololab
 
 @MainActor struct ComposerAttachmentTests {
+    @Test func pasteKeepsLocalFilesInOrderAndLeavesTextToAppKit() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let files = [URL(fileURLWithPath: "/tmp/图片.png"), URL(fileURLWithPath: "/tmp/文档 1.pdf")]
+        #expect(board.writeObjects(files as [NSURL]))
+        #expect(ComposerPaste.supportsAttachments(board))
+        #expect(try ComposerPaste.urls(from: board) == files)
+        board.clearContents()
+        board.setString("https://example.org/image.png", forType: .string)
+        #expect(!ComposerPaste.supportsAttachments(board))
+        #expect(try ComposerPaste.urls(from: board).isEmpty)
+    }
+
+    @Test func pasteCachesOnePNGPerImageEvenWithMultipleRepresentations() throws {
+        let root = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let bitmap = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 4, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        let tiff = try #require(bitmap.tiffRepresentation)
+        let png = try #require(bitmap.representation(using: .png, properties: [:]))
+        for includePNG in [false, true] {
+            board.clearContents()
+            board.setData(tiff, forType: .tiff)
+            if includePNG { board.setData(png, forType: .png) }
+            #expect(ComposerPaste.supportsAttachments(board))
+            let urls = try ComposerPaste.urls(from: board, in: root)
+            #expect(urls.count == 1)
+            let url = try #require(urls.first)
+            let data = try Data(contentsOf: url)
+            #expect(data.starts(with: png.prefix(8)))
+            #expect(NSBitmapImageRep(data: data)?.pixelsWide == 8)
+        }
+    }
+
     @Test func previewDistinguishesMediaAndFormatsVideoTime() {
         #expect(ComposerAttachment("截图.PNG").isImage)
         #expect(ComposerAttachment("录屏.mov").isVideo)

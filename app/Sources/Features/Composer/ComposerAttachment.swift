@@ -22,6 +22,35 @@ struct DroppedFile: Transferable {
     }
 }
 
+@MainActor enum ComposerPaste {
+    static func supportsAttachments(_ board: NSPasteboard) -> Bool {
+        board.types?.contains(.fileURL) == true || imageType(on: board) != nil
+    }
+
+    private static func imageType(on board: NSPasteboard) -> NSPasteboard.PasteboardType? {
+        board.availableType(from: [.png, .tiff]) ?? board.types?.first {
+            UTType($0.rawValue)?.conforms(to: .image) == true
+        }
+    }
+
+    static func urls(from board: NSPasteboard, in directory: URL = ScreenshotCacheStore.cacheDirectory) throws -> [URL] {
+        // Finder may also advertise a preview image. Keep the original files.
+        if board.types?.contains(.fileURL) == true {
+            let files = DroppedFile.urls(from: board)
+            if !files.isEmpty { return files }
+        }
+        guard let type = imageType(on: board) else { return [] }
+        guard let data = board.data(forType: type),
+              let bitmap = NSBitmapImageRep(data: data),
+              let png = type == .png ? data : bitmap.representation(using: .png, properties: [:]) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let url = try ScreenshotCacheStore.makeAttachmentURL(in: directory)
+        try png.write(to: url, options: .atomic)
+        return [url]
+    }
+}
+
 struct ComposerAttachment {
     let name: String
     private let type: UTType?

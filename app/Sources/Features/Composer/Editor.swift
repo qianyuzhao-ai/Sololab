@@ -77,6 +77,35 @@ struct Editor: NSViewRepresentable {
         var onFileDrop: (([URL]) -> Void)?
         var onFileTargetChange: ((Bool) -> Void)?
 
+        private func canPasteAttachments(_ action: Selector?) -> Bool {
+            action == #selector(paste(_:)) && isEditable && onFileDrop != nil
+                && ComposerPaste.supportsAttachments(.general)
+        }
+
+        override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+            canPasteAttachments(item.action) || super.validateMenuItem(item)
+        }
+
+        override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+            canPasteAttachments(item.action) || super.validateUserInterfaceItem(item)
+        }
+
+        override func paste(_ sender: Any?) {
+            if isEditable, let onFileDrop {
+                do {
+                    let urls = try ComposerPaste.urls(from: .general)
+                    if !urls.isEmpty {
+                        onFileDrop(urls)
+                        return
+                    }
+                } catch {
+                    presentError(error)
+                    return
+                }
+            }
+            super.paste(sender)
+        }
+
         override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
             [.fileURL] + super.acceptableDragTypes
         }
