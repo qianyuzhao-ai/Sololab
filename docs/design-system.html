@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sololab · 设计系统</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:var(--surface-canvas);color:var(--content-primary);font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+aside{position:fixed;inset:0 auto 0 0;width:218px;background:var(--surface-shell);padding:30px 18px;overflow:auto}
+strong,header,nav a,.row,.sample,.hero,.glass,.track{display:flex;align-items:center;gap:12px}
+strong{font-size:21px;letter-spacing:-.6px;margin:0 10px 36px}
+nav a{color:inherit;text-decoration:none;padding:9px 12px;border-radius:8px;margin:4px 0}
+nav span,small,p,code{color:var(--content-secondary)}
+code,nav span,small{font:12px/1.5 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+nav a:hover,button:hover{background:var(--surface-hover)}
+nav a.active,button[aria-pressed=true]{background:var(--surface-selected);font-weight:600}
+main{margin-left:218px;padding:0 5vw 100px}
+article{max-width:1040px;margin:auto}
+header,.hero,.row{justify-content:space-between}
+header{height:78px;position:sticky;top:0;z-index:2;background:var(--surface-canvas)}
+button,input{font:inherit;border:0;color:inherit;background:none;border-radius:8px;padding:6px 12px}
+button{cursor:pointer}
+button:active{transform:scale(.97)}
+input,.segment,.sample,.track{background:var(--surface-sunken)}
+input{min-width:0;width:100%;max-width:290px}
+.segment{display:flex;padding:3px;border-radius:10px;font-size:13px;flex-shrink:0}
+.hero,.glass{background:radial-gradient(circle,#ffffff54 1px,transparent 1.3px) 0 0/16px 16px,linear-gradient(115deg,#263aab,#536af0 54%,#98bffd);color:white;border-radius:20px}
+.hero{padding:32px 6%;min-height:232px}
+.hero svg{width:40%;max-width:260px;filter:drop-shadow(0 12px 12px #15258447)}
+.hero code{color:white;letter-spacing:1.4px}
+h1{font-size:clamp(32px,4vw,52px);letter-spacing:-.04em;margin:6px 0;font-weight:650}
+section{scroll-margin:90px;margin-top:52px}
+h2{font-size:24px;letter-spacing:-.6px;margin:0 0 5px}
+h2 code{margin-left:12px}
+h3{margin:26px 0 10px;font-size:14px;font-weight:550}
+p{margin:0 0 18px;font-size:13px}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px 14px}
+.tile{display:grid;gap:4px;min-width:0;align-content:start}
+.swatch{height:78px;border-radius:12px;box-shadow:inset 0 0 0 1px var(--border-elevated);margin-bottom:5px}
+.tile b{font-size:13px;font-weight:550;overflow-wrap:anywhere}
+.row{border-bottom:1px solid var(--border-subtle);padding:16px 0;flex-wrap:wrap}
+.row>code{width:180px}
+.sample,.glass{justify-content:center;padding:18px;min-height:82px;border-radius:12px;flex-wrap:wrap}
+.glass{background-size:16px 16px,100% 100%;min-height:110px}
+.pill{border-radius:999px;padding:6px 14px;background:#ffffff45;box-shadow:inset 0 1px 1px #ffffff91,0 2px 6px #14266328;backdrop-filter:blur(7px);font-size:13px}
+.pair{grid-template-columns:repeat(2,minmax(0,1fr))}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px}
+.track{width:40%;height:24px;border-radius:20px;padding:4px}
+.track i{background:var(--ghost-edge);width:16px;height:16px;border-radius:100%}
+[hidden]{display:none!important}
+@media(max-width:950px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:740px){
+aside{position:static;width:auto;padding:12px 16px}strong{margin:0 0 8px}nav{display:flex;overflow:auto;white-space:nowrap}nav span{display:none}
+main{margin:0}.hero{min-height:160px;padding:20px}.hero code{letter-spacing:0;font-size:10px}.hero svg{width:34%}
+.pair{grid-template-columns:1fr}.segment button{padding:6px 8px}.row>code{width:auto}.track{width:100%}
+}
+</style>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+<linearGradient id="body" x2=".3" y2="1"><stop stop-color="white"/><stop offset="1" stop-color="var(--ghost-base)"/></linearGradient>
+<symbol id="ghost" viewBox="-48 -50 96 100">
+<path d="M-42 31V-4a42 42 0 0 1 84 0v35q0 16-12 10l-10-6q-4-2-9 2L4 43q-4 3-8 0l-9-7q-4-3-9 0l-8 5q-12 6-12-10Z" fill="url(#body)" stroke="var(--ghost-edge)" stroke-width="4"/>
+<path d="M-19-17l12 12-12 12M5 6h15" stroke="var(--ghost-ink)" stroke-linecap="round" stroke-linejoin="round" stroke-width="6" fill="none"/>
+</symbol>
+</defs></svg>
+<aside><strong><svg width="34" height="36"><use href="#ghost"/></svg>Sololab</strong><nav></nav></aside>
+<main><article>
+<header><input type="search" aria-label="搜索规范" placeholder="搜索令牌或组件"><div class="segment"><button data-mode="auto">系统</button><button data-mode="light">浅色</button><button data-mode="dark">深色</button></div></header>
+<div class="hero"><div><code>SOLOLAB / macOS 27</code><h1>设计系统</h1><div id="counts"></div></div>
+<svg viewBox="-100 -66 200 132" aria-label="Sololab 终端幽灵"><ellipse cy="56" rx="31" ry="4" fill="#223cb544"/>
+<use href="#ghost" x="-48" y="-50" width="96" height="100" transform="rotate(8)"/>
+<path d="M-59-12q-9 10 0 20m-12-28q-17 18 0 36M59-12q9 10 0 20m12-28q17 18 0 36" stroke="white" fill="none" stroke-width="3.5" stroke-linecap="round"/></svg></div>
+<div id="catalog"></div><p id="empty" hidden>没有匹配的规范，请换个关键词。</p>
+</article></main>
+<script id="tokens" type="application/json">
+{
+  "palette": {"appkit.accent":"swiftui:accentColor","appkit.blue":"nsColor:systemBlue","appkit.gray":"nsColor:systemGray","appkit.green":"nsColor:systemGreen","appkit.indigo":"nsColor:systemIndigo","appkit.label":"nsColor:labelColor","appkit.orange":"nsColor:systemOrange","appkit.quaternaryFill":"nsColor:quaternarySystemFill","appkit.red":"nsColor:systemRed","appkit.secondaryFill":"nsColor:secondarySystemFill","appkit.secondaryLabel":"nsColor:secondaryLabelColor","appkit.separator":"nsColor:separatorColor","appkit.tertiaryFill":"nsColor:tertiarySystemFill","appkit.tertiaryLabel":"nsColor:tertiaryLabelColor","appkit.textBackground":"nsColor:textBackgroundColor","appkit.underPageBackground":"nsColor:underPageBackgroundColor","appkit.yellow":"nsColor:systemYellow","capture.hudBg":"#111318D9","capture.scrim":"#00000073","cobalt.dark":"#4D8FF7","cobalt.light":"#1E6AE1","diff.addedDark":"#2AC77022","diff.addedLight":"#1E9E5A1A","diff.removedDark":"#FF4F4F22","diff.removedLight":"#E03E3E1A","folderWash.blueDark":"#3395FF26","folderWash.blueLight":"#0A7AFF1E","folderWash.greenDark":"#2AC77026","folderWash.greenLight":"#1E9E5A1E","folderWash.orangeDark":"#FF8C4226","folderWash.orangeLight":"#E06D3624","folderWash.pinkDark":"#FF648226","folderWash.pinkLight":"#DE5B821E","folderWash.purpleDark":"#7D7AFF26","folderWash.purpleLight":"#5E5CE61E","folderWash.redDark":"#FF4F4F26","folderWash.redLight":"#E03E3E1E","folderWash.yellowDark":"#FFD60A24","folderWash.yellowLight":"#D99B0021","ghost.base":"#DFE4FB","ghost.edge":"#4055DE","ghost.edgeDark":"#657BFF","ghost.ink":"#090B19","iris.dark":"#7D7AFF","iris.light":"#5856D6","neutral.raisedDark":"#282828","neutral.shellDark":"#141416","neutral.white":"#FFFFFF","notch.base":"#1B1F2B","notch.black":"#000000","notch.blue":"#A0BFFE","notch.cell":"#FFFFFF12","notch.fade":"#648DFD66","notch.keycap":"#FFFFFF1F","notch.keycapOnPrimary":"#00000014","notch.mint":"#74DEC9","notch.primaryInk":"#111318","notch.track":"#FFFFFF28","pine.dark":"#34A892","pine.light":"#23806E","rim.dark":"#FFFFFF1A","rim.light":"#00000012","rose.dark":"#ED7E9C","rose.light":"#DE6B8A","terracotta.dark":"#E07A57","terracotta.light":"#C96442"},
+  "color": {"accent":{"dark":"appkit.accent","light":"appkit.accent"},"agent-antigravity":{"dark":"terracotta.dark","light":"terracotta.light"},"agent-codex":{"dark":"pine.dark","light":"pine.light"},"agent-grok":{"dark":"cobalt.dark","light":"cobalt.light"},"agent-pi":{"dark":"iris.dark","light":"iris.light"},"border-elevated":{"dark":"rim.dark","light":"rim.light"},"border-subtle":{"dark":"appkit.separator","light":"appkit.separator"},"capture-hud-bg":{"dark":"capture.hudBg","light":"capture.hudBg"},"capture-hud-ink":{"dark":"neutral.white","light":"neutral.white"},"capture-scrim":{"dark":"capture.scrim","light":"capture.scrim"},"capture-selection-border":{"dark":"neutral.white","light":"neutral.white"},"content-on-accent":{"dark":"neutral.white","light":"neutral.white"},"content-primary":{"dark":"appkit.label","light":"appkit.label"},"content-secondary":{"dark":"appkit.secondaryLabel","light":"appkit.secondaryLabel"},"content-tertiary":{"dark":"appkit.tertiaryLabel","light":"appkit.tertiaryLabel"},"diff-added-bg":{"dark":"diff.addedDark","light":"diff.addedLight"},"diff-removed-bg":{"dark":"diff.removedDark","light":"diff.removedLight"},"folder-bg-blue":{"dark":"folderWash.blueDark","light":"folderWash.blueLight"},"folder-bg-gray":{"dark":"appkit.tertiaryFill","light":"appkit.tertiaryFill"},"folder-bg-green":{"dark":"folderWash.greenDark","light":"folderWash.greenLight"},"folder-bg-orange":{"dark":"folderWash.orangeDark","light":"folderWash.orangeLight"},"folder-bg-pink":{"dark":"folderWash.pinkDark","light":"folderWash.pinkLight"},"folder-bg-purple":{"dark":"folderWash.purpleDark","light":"folderWash.purpleLight"},"folder-bg-red":{"dark":"folderWash.redDark","light":"folderWash.redLight"},"folder-bg-yellow":{"dark":"folderWash.yellowDark","light":"folderWash.yellowLight"},"folder-blue":{"dark":"appkit.blue","light":"appkit.blue"},"folder-gray":{"dark":"appkit.gray","light":"appkit.gray"},"folder-green":{"dark":"appkit.green","light":"appkit.green"},"folder-orange":{"dark":"appkit.orange","light":"appkit.orange"},"folder-pink":{"dark":"rose.dark","light":"rose.light"},"folder-purple":{"dark":"appkit.indigo","light":"appkit.indigo"},"folder-red":{"dark":"appkit.red","light":"appkit.red"},"folder-yellow":{"dark":"appkit.yellow","light":"appkit.yellow"},"ghost-base":{"dark":"ghost.base","light":"ghost.base"},"ghost-edge":{"dark":"ghost.edgeDark","light":"ghost.edge"},"ghost-highlight":{"dark":"neutral.white","light":"neutral.white"},"ghost-ink":{"dark":"ghost.ink","light":"ghost.ink"},"notch-bottom":{"dark":"notch.base","light":"notch.base"},"notch-cell":{"dark":"notch.cell","light":"notch.cell"},"notch-keycap":{"dark":"notch.keycap","light":"notch.keycap"},"notch-keycap-on-primary":{"dark":"notch.keycapOnPrimary","light":"notch.keycapOnPrimary"},"notch-primary-ink":{"dark":"notch.primaryInk","light":"notch.primaryInk"},"notch-primary-surface":{"dark":"neutral.white","light":"neutral.white"},"notch-top":{"dark":"notch.black","light":"notch.black"},"notch-track":{"dark":"notch.track","light":"notch.track"},"quota-fade":{"dark":"notch.fade","light":"notch.fade"},"quota-short":{"dark":"notch.blue","light":"notch.blue"},"quota-week":{"dark":"notch.mint","light":"notch.mint"},"status-danger":{"dark":"appkit.red","light":"appkit.red"},"status-success":{"dark":"appkit.green","light":"appkit.green"},"status-warning":{"dark":"appkit.orange","light":"appkit.orange"},"surface-canvas":{"dark":"appkit.textBackground","light":"appkit.textBackground"},"surface-hover":{"dark":"appkit.quaternaryFill","light":"appkit.quaternaryFill"},"surface-raised":{"dark":"neutral.raisedDark","light":"neutral.white"},"surface-selected":{"dark":"appkit.secondaryFill","light":"appkit.secondaryFill"},"surface-shell":{"dark":"neutral.shellDark","light":"appkit.underPageBackground"},"surface-sunken":{"dark":"appkit.tertiaryFill","light":"appkit.tertiaryFill"}},
+  "typography": {"type-body-reading":{"design":"default","lineSpacing":"6","size":"14","tracking":"0","weight":"regular"},"type-caption":{"design":"default","lineSpacing":"2","size":"11","tracking":"0","weight":"regular"},"type-code":{"design":"monospaced","lineSpacing":"4","size":"12","tracking":"0","weight":"regular"},"type-control":{"design":"default","lineSpacing":"2","size":"13","tracking":"0","weight":"regular"},"type-metric":{"design":"default","lineSpacing":"2","size":"24","tracking":"0","weight":"semibold"},"type-quota":{"design":"default","lineSpacing":"2","size":"17","tracking":"0","weight":"semibold"},"type-quota-total":{"design":"default","lineSpacing":"2","size":"32","tracking":"0","weight":"semibold"},"type-title":{"design":"default","lineSpacing":"2","size":"15","tracking":"-0.2","weight":"semibold"}},
+  "radius": {"radius-cell":"2","radius-full":"999","radius-lg":"14","radius-md":"12","radius-sm":"8","radius-xl":"16","radius-xs":"6","radius-xxl":"20"},
+  "space": {"space-lg":"12","space-md":"8","space-sm":"6","space-xl":"16","space-xs":"4","space-xxl":"24","space-xxs":"2","space-xxxl":"32"},
+  "size": {"accent-bar-width":"3","agent-dot":"7","attachment-preview-height":"68","attachment-preview-width":"96","bar-top":"44","compact-reading-threshold":"560","control-md":"32","control-sm":"28","conversation-bottom-buffer":"140","diff-gutter-width":"18","editor-max-height":"112","editor-min-height":"24","guide-line-width":"2","icon-lg":"16","icon-md":"14","icon-sm":"11","launch-art-height":"144","launch-art-width":"200","menu-width":"244","metric-column":"56","model-popover-height":"448","model-popover-width":"384","pendant-drop":"40","pendant-ghost":"22","pendant-height":"44","pendant-width":"204","quota-cell":"7.5","quota-height":"392","quota-meter-height":"25","quota-trend-height":"88","quota-wide-trend-height":"48","quota-width":"748","reading-max-width":"720","resize-handle-width":"6","row-sidebar":"34","screenshot-handle-size":"8","screenshot-loupe-size":"112","screenshot-swatch-dot":"16","screenshot-toolbar-height":"44","sidebar-auto-collapse-width":"680","sidebar-max-width":"360","sidebar-min-width":"200","sidebar-width":"240","summary-popover-max-height":"480","summary-popover-width":"368","summary-process-list-max-height":"172","swatch-dot":"18","swatch-ring":"24","tool-detail-max-height":"240","traffic-light-inset":"76","translation-card-max-height":"320","translation-card-width":"360","trend-height":"56","usage-table-min-width":"496","voice-ghost":"84","voice-notch-max-height":"216","voice-notch-min-height":"156","voice-notch-width":"448","voice-rec-dot":"6","voice-transcript-max-height":"68","voice-vocab-editor-height":"88","window-min-height":"460","window-min-width":"480"},
+  "shadow": {"shadow-canvas":{"darkOpacity1":"0.24","darkRadius1":"6","darkY1":"2","lightOpacity1":"0.06","lightOpacity2":"0.0","lightRadius1":"4","lightRadius2":"0","lightY1":"1","lightY2":"0"},"shadow-floating":{"darkOpacity1":"0.36","darkRadius1":"16","darkY1":"6","lightOpacity1":"0.08","lightOpacity2":"0.07","lightRadius1":"2","lightRadius2":"14","lightY1":"1","lightY2":"5"}},
+  "glass": {"glass-control":{"interactive":"true","variant":"regular"},"glass-destructive":{"interactive":"true","tint":"status-danger","variant":"regular"},"glass-floating":{"interactive":"false","variant":"regular"},"glass-prominent":{"interactive":"true","tint":"accent","variant":"regular"},"glass-subtle":{"interactive":"true","variant":"clear"}},
+  "motion": {"motion-disclosure":{"damping":"1.00","response":"0.24"},"motion-panel":{"damping":"0.94","response":"0.34"},"motion-pendant":{"damping":"0.52","response":"0.42"},"motion-press":{"damping":"1.00","response":"0.20"}}
+}
+</script>
+<script>
+const $=s=>document.querySelector(s), entries=Object.entries
+const {palette,...ds}=JSON.parse($('#tokens').textContent)
+const system={
+ underPageBackground:['f4f5f7','141416'],textBackground:['ffffff','1e1e1e'],
+ tertiaryFill:['76768014','ffffff10'],quaternaryFill:['7676800a','ffffff08'],secondaryFill:['76768024','ffffff20'],
+ label:['17171a','f5f5f7'],secondaryLabel:['64646e','b6b6be'],tertiaryLabel:['aaaab0','74747b'],
+ separator:['00000019','ffffff21'],accent:['007aff','0a84ff'],gray:['8e8e93','98989d'],
+ green:['34c759','30d158'],blue:['007aff','0a84ff'],indigo:['5856d6','5e5ce6'],
+ yellow:['ffcc00','ffd60a'],orange:['ff9500','ff9f0a'],red:['ff3b30','ff453a']
+}
+const appearance=matchMedia('(prefers-color-scheme: dark)')
+let mode='auto'
+function theme(){
+ const dark=mode==='auto'?appearance.matches:mode==='dark'
+ const key=dark?'dark':'light', style=document.documentElement.style
+ style.colorScheme=key
+ document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===mode))
+ for(const [name,pair] of entries(ds.color)){
+   const primitive=pair[key],value=palette[primitive]
+   style.setProperty('--'+name,value.startsWith('#')?value:'#'+system[primitive.split('.')[1]][+dark])
+   $('#'+name).textContent=value
+ }
+ for(const [name,v] of entries(ds.shadow)){
+   const layers=dark?[1]:[1,2]
+   $('#'+name).style.boxShadow=layers.map(i=>'0 '+v[key+'Y'+i]+'px '+v[key+'Radius'+i]+'px rgba(0,0,0,'+v[key+'Opacity'+i]+')').join(',')
+ }
+ filter()
+}
+appearance.onchange=theme
+document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;theme()})
+const agentNames={codex:'Codex',antigravity:'Antigravity',grok:'Grok',pi:'Pi'}
+const demos={
+ ActionButton:['主要操作每个视图限一个，标签最多 20 字','<span class="pill" style="background:var(--accent);color:white">允许一次</span><span class="pill">取消</span><span class="pill" style="background:var(--status-danger);color:white">停止</span>'],
+ IconButton:['顶栏辅助操作，悬停时显示底色','<button aria-label="切换侧栏示例" aria-pressed="false"><svg width="16" height="14" viewBox="0 0 16 14" fill="none" stroke="currentColor"><rect x="1" y="1" width="14" height="12" rx="3"/><path d="M6 1v12"/></svg></button>'],
+ AgentBadge:['身份圆点直径 7 pt，搭配名称',entries(agentNames).map(([k,n])=>'<span><i class="dot" style="background:var(--agent-'+k+')"></i>'+n+'</span>').join('')],
+ SearchField:['单行即时过滤，每个视图限一个','<input type="search" aria-label="过滤示例文件" placeholder="搜索文件"><span id="result">DESIGN.md</span>'],
+ ContextPill:['已附加的上下文，标签最多 32 字','<span style="background:var(--surface-selected);padding:4px 10px;border-radius:999px">MessageView.swift　×</span>'],
+ SettingRow:['设置标题最多 28 字，可附说明','<label>流式输出自动跟随　<input style="width:auto;accent-color:var(--accent)" type="checkbox" checked></label>'],
+ SidebarRow:['会话或文件选择，行高 34 pt','<button style="height:34px" aria-pressed="true">ConversationView.swift　+18 −6</button>']
+}
+$('#counts').textContent=Object.values(ds).reduce((n,x)=>n+Object.keys(x).length,0)+' 个语义令牌　/　'+Object.keys(demos).length+' 个组件'
+let index=0
+function section(id,title,note,html){
+ const num=String(++index).padStart(2,'0')
+ $('nav').insertAdjacentHTML('beforeend','<a href="#'+id+'"><span>'+num+'</span>'+title+'</a>')
+ $('#catalog').insertAdjacentHTML('beforeend','<section id="'+id+'"><h2>'+title+'<code>'+(id==='Components'?'SwiftUI':'DS.'+id)+'</code></h2><p>'+note+'</p>'+html+'</section>')
+}
+function tile(name,visual,info){
+ return '<div class="tile">'+visual+'<b>'+name+'</b><small>'+info+'</small></div>'
+}
+function grid(items,wide=false){return '<div class="grid '+(wide?'pair':'')+'">'+items.join('')+'</div>'}
+function row(name,visual,info){return '<div class="row"><code>'+name+'</code>'+visual+'<small>'+info+'</small></div>'}
+const groups=[
+ ['Agent 身份','agent-'],['操作与状态','accent|status-|diff-'],['界面层级','surface-|border-|content-'],
+ ['项目文件夹','folder-'],['启动插画','ghost-'],['用量与语音','quota-|notch-'],['截图','capture-']
+]
+section('Color','语义色','切换外观查看对应色值。系统颜色按 AppKit 名称标注，网页色样为近似值。',groups.map(([label,pattern])=>{
+ const names=Object.keys(ds.color).filter(n=>new RegExp('^('+pattern+')').test(n))
+ return '<div class="group"><h3>'+label+'</h3>'+grid(names.map(n=>tile(n,'<div class="swatch" style="background:var(--'+n+')"></div>','<span id="'+n+'"></span>')))+'</div>'
+}).join(''))
+const samples={'quota-total':'1,248,096',quota:'本周用量',metric:'98.6%',title:'新建会话','body-reading':'已整理本次会话的变更记录。',control:'选择工作区',code:'let radius = DS.Radius.md',caption:'更新于 09:41'}
+section('Typography','字体','按 1 pt 对应 1 CSS px 预览，行距为额外间距。',entries(ds.typography).sort((a,b)=>b[1].size-a[1].size).map(([n,v])=>row(n,
+ '<span style="font-size:'+v.size+'px;font-weight:'+(v.weight==='semibold'?600:400)+';font-family:'+(v.design==='monospaced'?'ui-monospace,monospace':'inherit')+';letter-spacing:'+v.tracking+'px;line-height:calc(1.2em + '+v.lineSpacing+'px)">'+samples[n.slice(5)]+'</span>',
+ v.size+' pt · '+v.weight+' · 行距 '+v.lineSpacing)).join(''))
+for(const [id,title,note] of [['Radius','圆角','从用量方格到胶囊按钮。'],['Space','间距','蓝色区域表示两个元素之间的距离。']]){
+ section(id,title,note,grid(entries(ds[id.toLowerCase()]).sort((a,b)=>a[1]-b[1]).map(([n,v])=>tile(n,
+ '<div class="sample" style="gap:0">'+(id==='Radius'?'<div style="width:82px;height:48px;background:var(--ghost-edge);border-radius:'+v+'px"></div>':
+ '<div style="width:'+v+'px;height:38px;background:var(--quota-short);border-inline:24px solid var(--ghost-edge);box-sizing:content-box"></div>')+'</div>',v+' pt'))))
+}
+section('Size','布局尺寸','按尺寸排序，条形长度相对于最大值。',grid(entries(ds.size).sort((a,b)=>a[1]-b[1]).map(([n,v])=>tile(n,'<div style="height:5px;background:var(--surface-sunken)"><div style="height:100%;background:var(--ghost-edge);width:'+100*v/Math.max(...Object.values(ds.size))+'%"></div></div>',v+' pt')),true))
+section('Shadow','阴影','主画布和浮层使用不同的高度。',grid(entries(ds.shadow).map(([n])=>tile(n,'<div class="sample"><div id="'+n+'" style="padding:18px 32px;background:var(--surface-raised);border-radius:14px">'+(n.endsWith('canvas')?'会话画布':'浮动输入框')+'</div></div>','')),true))
+const glassLabels={control:'回到最新',prominent:'完成',destructive:'停止',subtle:'更多',floating:'浮动面板'}
+section('Glass','Liquid Glass','网页模拟材质。玻璃用于浮层和控件，正文与代码块保留实色背景。',grid(entries(ds.glass).map(([n,v])=>tile(n,'<div class="glass"><span class="pill" style="'+(v.tint?'background:var(--'+v.tint+')':v.variant==='clear'?'background:#ffffff16':v.interactive==='false'?'padding:18px 30px;border-radius:16px':'')+'">'+glassLabels[n.slice(6)]+'</span></div>',v.variant+(v.interactive==='true'?' · interactive':'')))))
+section('Motion','动效','点击播放查看弹簧响应。开启减少动态效果时改用 150 ms 淡入。',entries(ds.motion).map(([n,v])=>row(n,'<div class="track"><i></i></div><button data-play="'+n+'">播放</button>',v.response+' s · 阻尼 '+v.damping)).join(''))
+section('Components','组件','七个 SwiftUI 基础组件的网页示例。',grid(entries(demos).map(([n,[info,demo]])=>tile(n,'<div class="sample">'+demo+'</div>',info)),true))
+theme()
+document.querySelectorAll('.sample button').forEach(b=>b.onclick=()=>b.setAttribute('aria-pressed',b.getAttribute('aria-pressed')!=='true'))
+$('.sample input[type=search]').oninput=e=>$('#result').textContent='design.md'.includes(e.target.value.toLowerCase())?'DESIGN.md':'无匹配文件'
+document.querySelectorAll('[data-play]').forEach(b=>b.onclick=()=>{
+ const dot=b.previousElementSibling.firstChild,{response,damping:d}=ds.motion[b.dataset.play]
+ dot.getAnimations().forEach(a=>a.cancel())
+ if(matchMedia('(prefers-reduced-motion: reduce)').matches)return dot.animate([{opacity:0},{opacity:1}],150)
+ const width=dot.parentElement.clientWidth-24
+ const frames=Array.from({length:101},(_,i)=>{
+   const t=i*.02*2*Math.PI,w=Math.sqrt(1-d*d)
+   const x=1-Math.exp(-d*t)*(w?Math.cos(w*t)+d*Math.sin(w*t)/w:1+t)
+   return {transform:'translateX('+width*.82*x+'px)'}
+ })
+ dot.animate(frames,{duration:response*2000,fill:'forwards'})
+})
+function filter(){
+ const q=$('header input').value.trim().toLowerCase()
+ let any=false
+ document.querySelectorAll('section').forEach((s,i)=>{
+   const all=s.querySelector('h2').textContent.toLowerCase().includes(q)
+   s.querySelectorAll('.tile,.row').forEach(el=>{
+     const text=el.textContent+' '+(el.closest('.group')?.querySelector('h3').textContent||'')
+     el.hidden=!all&&!text.toLowerCase().includes(q)
+   })
+   s.querySelectorAll('.group').forEach(g=>g.hidden=!g.querySelector('.tile:not([hidden])'))
+   $('nav').children[i].hidden=s.hidden=!s.querySelector('.tile:not([hidden]),.row:not([hidden])')
+   any ||= !s.hidden
+ })
+ $('#empty').hidden=any
+ $('.hero').hidden=!!q
+ highlight()
+}
+function highlight(){
+ const visible=[...document.querySelectorAll('section:not([hidden])')]
+ const current=visible.filter(s=>s.getBoundingClientRect().top<100).pop()||visible[0]
+ document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('active',a.hash==='#'+current?.id))
+}
+$('header input').oninput=filter
+addEventListener('scroll',highlight,{passive:true})
+</script>
+</html>

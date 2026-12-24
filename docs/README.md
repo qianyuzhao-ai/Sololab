@@ -4,6 +4,10 @@
 
 **Sololab** 是面向 macOS 开发者的原生多 Agent 工作台。项目文档按版本归档。
 
+## 设计系统
+
+下载或在本地打开 [设计系统可视化](design-system.html)，可离线查看语义令牌、组件和动效。修改 [DESIGN.md](../DESIGN.md) 后，在仓库根目录运行 `swift scripts/ds-theme.swift` 同步 Swift 和 HTML 令牌，运行 `swift scripts/ds-theme.swift --check` 检查一致性。组件示例需随 SwiftUI 实现手动维护。
+
 ## V1 版本规划
 
 [V1 文档](./V1/) 覆盖从界面原型到发布的五个阶段（Phase 0 至 Phase 4）。

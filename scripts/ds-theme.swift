@@ -3,7 +3,7 @@ import Foundation
 
 // Generates app/Sources/DesignSystem/DesignTokens.generated.swift from DESIGN.md.
 // Usage:
-//   swift scripts/ds-theme.swift          # writes DesignTokens.generated.swift
+//   swift scripts/ds-theme.swift          # updates Swift tokens and docs/design-system.html
 //   swift scripts/ds-theme.swift --check  # exits 1 if generated file is out of sync
 
 enum ThemeGenError: Error, CustomStringConvertible {
@@ -506,7 +506,36 @@ do {
     let parsed = parseFrontMatter(fmLines)
     let generated = try generateSwift(from: parsed)
 
+    // Keep the reference portable under file:// without fetching DESIGN.md at runtime.
+    let pageURL = root.appendingPathComponent("docs/design-system.html")
+    let page = try String(contentsOf: pageURL, encoding: .utf8)
+    let marker = #"<script id="tokens" type="application/json">"#
+    guard let start = page.range(of: marker)?.upperBound,
+          let end = page.range(of: "</script>", range: start..<page.endIndex)?.lowerBound else {
+        throw ThemeGenError.message("Missing token data block in docs/design-system.html")
+    }
+    func section<T>(_ name: String, _ pairs: [(String, T)]) throws -> String {
+        let values = Dictionary(uniqueKeysWithValues: pairs)
+        let data = try JSONSerialization.data(withJSONObject: values, options: [.sortedKeys])
+        return "  \"\(name)\": " + String(decoding: data, as: UTF8.self)
+    }
+    let lines = try [
+        section("palette", parsed.colorPrimitives),
+        section("color", parsed.colorRoles),
+        section("typography", parsed.typographyRoles),
+        section("radius", parsed.radiusRoles),
+        section("space", parsed.spaceRoles),
+        section("size", parsed.sizeRoles),
+        section("shadow", parsed.shadowRoles),
+        section("glass", parsed.glassRoles),
+        section("motion", parsed.motionRoles),
+    ]
+    let updated = page.replacingCharacters(in: start..<end, with: "\n{\n" + lines.joined(separator: ",\n") + "\n}\n")
+
     if CommandLine.arguments.contains("--check") {
+        guard updated == page else {
+            throw ThemeGenError.message("docs/design-system.html is stale. Run swift scripts/ds-theme.swift")
+        }
         let existing = (try? String(contentsOf: outputURL, encoding: .utf8)) ?? ""
         if existing != generated {
             FileHandle.standardError.write(Data("app/Sources/DesignSystem/DesignTokens.generated.swift:1 theme-drift Generated theme differs from DESIGN.md. Run `swift scripts/ds-theme.swift`.\n".utf8))
@@ -515,6 +544,7 @@ do {
         exit(0)
     }
 
+    if updated != page { try updated.write(to: pageURL, atomically: true, encoding: .utf8) }
     try generated.write(to: outputURL, atomically: true, encoding: .utf8)
     print("Generated \(outputURL.path)")
 } catch {
