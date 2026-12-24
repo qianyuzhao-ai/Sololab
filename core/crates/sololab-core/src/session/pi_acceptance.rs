@@ -92,8 +92,12 @@ exec /usr/bin/env -i HOME="$base" PATH="/usr/bin:/bin:/opt/homebrew/bin:/usr/loc
         for name in ["hello.ts", "protected-paths.ts", "permission-gate.ts"] {
             fs::copy(source.join(name), extensions.join(name)).unwrap();
         }
+        self.install_dialogs();
+    }
+
+    fn install_dialogs(&self) {
         fs::write(
-            extensions.join("dialogs.ts"),
+            self.root.join("agent/extensions/dialogs.ts"),
             include_str!("../../tests/fixtures/dialogs.ts"),
         )
         .unwrap();
@@ -203,6 +207,7 @@ exec /usr/bin/env -i HOME="$base" PATH="/usr/bin:/bin:/opt/homebrew/bin:/usr/loc
 #[ignore = "requires the managed pi-acp; uses only an isolated offline fixture"]
 fn isolated_pi_commands() {
     let mut pi = IsolatedPi::new();
+    pi.install_dialogs();
     let view = pi.turn("anchor");
     assert!(
         matches!(view.blocks.last(), Some(Output::Text { text }) if text == "fixture answer"),
@@ -250,6 +255,23 @@ fn isolated_pi_commands() {
                     .count(),
                 4
             );
+            // An extension question immediately before compaction leaves a
+            // receipt in Sololab only. It must not break suffix alignment.
+            let question = "/fixture-dialog select";
+            let answer = pi.answering(question, Some("choice-2"));
+            assert!(
+                answer
+                    .turn_cursor
+                    .as_ref()
+                    .is_some_and(|c| c.pi_local_command)
+            );
+            saved.push(Output::Prompt {
+                text: question.into(),
+                files: vec![],
+                local_paths: vec![],
+                cursor: answer.turn_cursor,
+            });
+            saved.extend(answer.blocks);
         }
         let view = pi.turn(command);
         assert!(

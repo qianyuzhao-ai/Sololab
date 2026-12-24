@@ -4297,7 +4297,7 @@ impl Catalog {
             }
             if client.provider == Provider::Pi {
                 return Ok(Err(
-                    "Pi 按所选上游模型 API 计费，不支持账户周期额度查询。".into()
+                    "Pi 使用所选上游模型的 API 按量计费，不支持账户周期配额。".into(),
                 ));
             }
             Ok(Err("当前 ACP 入口不支持额度查询".into()))

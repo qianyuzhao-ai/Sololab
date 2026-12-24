@@ -777,12 +777,20 @@ fn reconcile_inner(
         })
     {
         let mut candidates = (1..=boundary).filter(|&index| {
-            let suffix = &old[index..];
-            suffix.len() <= new.len()
-                && suffix
-                    .iter()
-                    .zip(&new)
-                    .all(|(saved, incoming)| prompt_matches(&local[saved.start], incoming.text))
+            // The first retained turn must itself be a real replay anchor.
+            // Between anchors Pi omits confirmed extension dialogs and controls.
+            if !prompt_matches(&local[old[index].start], new[0].text) {
+                return false;
+            }
+            let mut next = 1;
+            old[index + 1..].iter().all(|saved| {
+                if next < new.len() && prompt_matches(&local[saved.start], new[next].text) {
+                    next += 1;
+                    true
+                } else {
+                    saved.local_command || saved.ephemeral_slash
+                }
+            })
         });
         if let Some(offset) = candidates.next()
             && candidates.next().is_none()
@@ -924,6 +932,46 @@ mod tests {
         expected.push(prompt("d"));
         assert_eq!(check(saved, replay.clone()).unwrap(), expected);
         assert_eq!(check(expected.clone(), replay).unwrap(), expected);
+    }
+
+    #[test]
+    fn pi_compaction_preserves_local_dialogs_between_and_after_anchors() {
+        let dialog = |compacted| Output::Prompt {
+            text: "/choose".into(),
+            files: vec![],
+            local_paths: vec![],
+            cursor: Some(crate::PromptCursor {
+                pi_local_command: true,
+                pi_compacted: compacted,
+                ..Default::default()
+            }),
+        };
+        let saved = vec![
+            prompt("old"),
+            dialog(false),
+            reply("before"),
+            prompt("b"),
+            dialog(false),
+            reply("between"),
+            prompt("c"),
+            dialog(true),
+            reply("after"),
+        ];
+        let check = |local, remote| reconcile_for_provider(crate::Provider::Pi, local, remote);
+        let replay = vec![prompt("b"), prompt("c"), prompt("next")];
+        let mut expected = saved.clone();
+        expected.push(prompt("next"));
+        assert_eq!(check(saved.clone(), replay.clone()).unwrap(), expected);
+        assert_eq!(check(expected.clone(), replay).unwrap(), expected);
+        assert!(check(saved, vec![prompt("b")]).is_err());
+        let repeated = vec![
+            prompt("old"),
+            prompt("b"),
+            dialog(false),
+            prompt("b"),
+            dialog(true),
+        ];
+        assert!(check(repeated, vec![prompt("b"), prompt("b")]).is_err());
     }
 
     #[test]

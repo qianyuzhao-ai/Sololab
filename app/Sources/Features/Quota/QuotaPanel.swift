@@ -24,9 +24,18 @@ import SwiftUI
         agents.filter { pools[$0]?.isEmpty == false }
     }
 
+    var meteredNotice: String? {
+        let notices = agents.compactMap { agent -> String? in
+            guard let message = messages[agent], message.contains("按量计费") else { return nil }
+            if agent == .pi || visibleAgents.isEmpty && agents.count == 1 { return message }
+            return "\(agent.rawValue) · \(message)"
+        }
+        return notices.isEmpty ? nil : notices.joined(separator: "\n")
+    }
+
     var refreshHelp: String {
         let reasons = agents.compactMap { agent in
-            messages[agent].map { "\(agent.rawValue) · \($0)" }
+            messages[agent].map { $0.hasPrefix(agent.rawValue + " ") ? $0 : "\(agent.rawValue) · \($0)" }
         }
         return (["刷新额度与用量"] + reasons).joined(separator: "\n")
     }
@@ -317,15 +326,15 @@ struct QuotaPanel: View {
     private var allowances: some View {
         let agents = model.visibleAgents
         let pools = agents.flatMap { model.pools[$0] ?? [] }
-        let payAsYouGoNotice = Agent.allCases.compactMap { agent -> String? in
-            guard let msg = model.messages[agent], msg.contains("按量计费") else { return nil }
-            return agents.isEmpty ? msg : "\(agent.rawValue)：\(msg)"
-        }.first
+        let payAsYouGoNotice = model.meteredNotice
+        let meteredOnly = agents.isEmpty && payAsYouGoNotice != nil
         return VStack(alignment: .leading, spacing: DS.Space.sm) {
             HStack(spacing: DS.Space.lg) {
-                Text("剩余额度").frame(maxWidth: .infinity, alignment: .leading)
-                Text("5 小时").frame(width: DS.Size.quotaMeterWidth, alignment: .trailing)
-                Text("每周").frame(width: DS.Size.quotaMeterWidth, alignment: .trailing)
+                Text(meteredOnly ? "计费方式" : "剩余额度").frame(maxWidth: .infinity, alignment: .leading)
+                if !meteredOnly {
+                    Text("5 小时").frame(width: DS.Size.quotaMeterWidth, alignment: .trailing)
+                    Text("每周").frame(width: DS.Size.quotaMeterWidth, alignment: .trailing)
+                }
             }
             .font(DS.Typography.caption)
             .foregroundStyle(DS.Color.contentSecondary)
@@ -362,7 +371,8 @@ struct QuotaPanel: View {
                     Text(payAsYouGoNotice)
                         .font(DS.Typography.caption)
                         .foregroundStyle(DS.Color.contentSecondary)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .help(payAsYouGoNotice)
                 } else if pools.contains(where: { $0.fiveHour == nil || $0.weekly == nil }) {
                     Text("— 表示未上报该周期额度")
                         .font(DS.Typography.caption)
