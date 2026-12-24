@@ -673,20 +673,27 @@ extension Agent {
             return (expanded, true, fm.isExecutableFile(atPath: expanded))
         }
 
+        let path = locateBinary(agent.acpBinaryName)
+        return (path ?? agent.acpBinaryName, false, path != nil)
+    }
+
+    func locateBinary(_ name: String) -> String? {
+        let fm = FileManager.default
         let envPath = ProcessInfo.processInfo.environment["PATH"] ?? ""
         let home = NSHomeDirectory()
         let searchDirs = envPath.split(separator: ":").map(String.init)
             + ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin", "\(home)/.npm-global/bin", "\(home)/.local/share/sololab/bin"]
 
         var visited = Set<String>()
-        for dir in searchDirs where visited.insert(dir).inserted {
-            let candidate = (dir as NSString).appendingPathComponent(agent.acpBinaryName)
-            if fm.isExecutableFile(atPath: candidate) {
-                return (candidate, false, true)
+        for dir in searchDirs where dir.hasPrefix("/") && visited.insert(dir).inserted {
+            let candidate = (dir as NSString).appendingPathComponent(name)
+            var directory: ObjCBool = false
+            if fm.fileExists(atPath: candidate, isDirectory: &directory), !directory.boolValue,
+               fm.isExecutableFile(atPath: candidate) {
+                return candidate
             }
         }
-
-        return (agent.acpBinaryName, false, false)
+        return nil
     }
 
     // MARK: - Voice Input Derived Configuration

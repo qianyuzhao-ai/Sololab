@@ -31,7 +31,17 @@ pub struct Connection {
 
 impl Connection {
     pub fn spawn(program: &Path, args: &[&str], cwd: &Path) -> Result<Self, String> {
+        Self::spawn_with_env(program, args, cwd, &[])
+    }
+
+    pub fn spawn_with_env(
+        program: &Path,
+        args: &[&str],
+        cwd: &Path,
+        env: &[(&str, &str)],
+    ) -> Result<Self, String> {
         let mut child = Command::new(program)
+            .envs(env.iter().copied())
             .args(args)
             .current_dir(cwd)
             .stdin(Stdio::piped())

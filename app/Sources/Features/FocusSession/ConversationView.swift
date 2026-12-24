@@ -67,6 +67,13 @@ struct ConversationView: View {
         return ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.Space.xxl) {
+                    if chat.agent == .pi, let environment = chat.piEnvironment {
+                        JSONTreeSectionView(
+                            title: "Pi 会话环境 · 已加载技能与扩展",
+                            rawText: environment,
+                            defaultExpanded: false
+                        )
+                    }
                     if turns.isEmpty && chat.syncError == nil {
                         EmptySessionStageView(chat: chat, projectInfo: projectInfo)
                     }

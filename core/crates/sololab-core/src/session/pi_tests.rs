@@ -31,11 +31,14 @@ impl Fixture {
             ),
             None
         );
+        let mut environment = None;
         for _ in 0..600 {
-            if let Some(view) = self.engine.take_update("chat".into())
-                && !view.running
-            {
-                return view;
+            if let Some(mut view) = self.engine.take_update("chat".into()) {
+                environment = view.pi_environment.take().or(environment);
+                if !view.running {
+                    view.pi_environment = environment;
+                    return view;
+                }
             }
             thread::sleep(Duration::from_millis(10));
         }
@@ -58,6 +61,7 @@ impl Drop for Fixture {
 fn warm_pi_rolls_stats_and_recovers_from_counter_reset() {
     let f = Fixture::new();
     let first = f.turn("one", None);
+    assert_eq!(first.pi_environment.as_deref(), Some("Pi environment"));
     let native = first.native.clone().unwrap();
     let second = f.turn("two", Some(native.clone()));
     for view in [first, second] {
@@ -112,4 +116,170 @@ fn pi_revoking_commands_disables_reports_even_with_a_warm_baseline() {
     let next = f.turn("two", revoked.native);
     assert_eq!(next.turn_usage.unwrap().total, None);
     assert_eq!(f.log().matches("/session").count(), 2);
+}
+
+#[test]
+fn pi_loads_exact_id_on_second_page_and_never_falls_back_to_new() {
+    for repeated in [false, true] {
+        let f = Fixture::new();
+        if repeated {
+            fs::write(f.root.join("repeat"), "").unwrap();
+        }
+        let native = NativeSession {
+            session_id: "s".into(),
+            cwd: f.root.to_string_lossy().into_owned(),
+        };
+        let replay = f.engine.read_history(native);
+        if repeated {
+            assert!(replay.is_err());
+            assert!(!f.log().contains("load"));
+        } else {
+            assert!(matches!(&replay.unwrap().blocks[..],
+                [Output::Prompt { text, .. }, Output::Text { text: reply }] if text == "selected" && reply == "reply"));
+            assert!(f.log().contains("list\nlist\nload"));
+        }
+        assert!(!f.log().contains("new"));
+    }
+}
+
+#[test]
+fn pi_stats_require_load_support_and_an_exact_adapter_version() {
+    for marker in ["unverified", "no-load"] {
+        let f = Fixture::new();
+        fs::write(f.root.join(marker), "").unwrap();
+        let view = f.turn("one", None);
+        assert!(matches!(&view.blocks[..], [Output::Text { text }] if text == "ok"));
+        assert_eq!(view.turn_usage.unwrap().total, None);
+        assert!(!f.log().contains("/session"));
+    }
+}
+
+// Opt-in only. Runs two short model prompts through the managed ACP adapter.
+// Remove only sessions created here, and only via the advertised ACP delete method.
+#[test]
+#[ignore = "requires a configured managed pi-acp and consumes API tokens"]
+fn managed_pi_roundtrip() {
+    let exe =
+        PathBuf::from(std::env::var_os("HOME").unwrap()).join(".local/share/sololab/bin/pi-acp");
+    let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let engine = Engine::new(Some(exe.to_string_lossy().into_owned()), Provider::Pi);
+    let program = engine.program.as_ref().unwrap();
+    let mut sessions = Vec::new();
+    let check = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let probe = engine.probe_endpoint();
+        assert_eq!(probe.agent_name.as_deref(), Some("pi-acp"));
+        assert_eq!(probe.agent_version.as_deref(), Some("0.0.36"));
+        assert_eq!(probe.health, EndpointHealth::Ready);
+        eprintln!("pi-acp 0.0.36 · {}", probe.capabilities.join(" · "));
+        for label in ["alpha", "beta"] {
+            let input = format!("Do not use tools. Respond with just the word {label}.");
+            let mut target = None;
+            for text in [&input[..], "/name Sololab-ACP-test"] {
+                let start = Instant::now();
+                assert_eq!(
+                    engine.submit(
+                        label.into(),
+                        Some(root.to_string_lossy().into_owned()),
+                        text.into(),
+                        vec![],
+                        target.clone(),
+                        vec![],
+                        None
+                    ),
+                    None
+                );
+                let mut environment = false;
+                let view = loop {
+                    assert!(start.elapsed() < Duration::from_secs(60), "turn timeout");
+                    if let Some(view) = engine.take_update(label.into()) {
+                        if target.is_none()
+                            && let Some(native) = &view.native
+                        {
+                            assert!(history::same_dir(&native.cwd, root.to_str().unwrap()));
+                            target = Some(native.clone());
+                            sessions.push(native.clone());
+                        }
+                        environment |= view.pi_environment.is_some();
+                        assert!(view.decision.is_none(), "unexpected permission request");
+                        if !view.running {
+                            break view;
+                        }
+                    }
+                    thread::sleep(Duration::from_millis(10));
+                };
+                eprintln!(
+                    "{}: {:?}, environment={}, usage={:?}",
+                    if text == input { "model" } else { "warm /name" },
+                    start.elapsed(),
+                    environment,
+                    view.turn_usage.as_ref().and_then(|u| u.total)
+                );
+                assert!(view.submitted && engine.has_warm_link(label.into()));
+                if text == input {
+                    assert!(
+                        matches!(&view.blocks.last(), Some(Output::Text {text}) if text.trim().to_lowercase().contains(label))
+                    );
+                    assert!(view.turn_usage.unwrap().total.is_some_and(|n| n > 0));
+                    assert!(view.available_commands.iter().any(|cmd| cmd.name == "name"));
+                }
+            }
+            engine.release_session(label.into());
+            for _ in 0..300 {
+                if !engine.has_warm_link(label.into()) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            assert!(!engine.has_warm_link(label.into()));
+        }
+        assert_ne!(sessions[0].session_id, sessions[1].session_id);
+        let mut client = engine.runtime.block_on(async {
+            let mut link = Link::spawn(program, &root).unwrap();
+            link.handshake().await.unwrap();
+            link
+        });
+        let entries = engine
+            .runtime
+            .block_on(client.entries(root.to_str()))
+            .unwrap();
+        engine.runtime.block_on(client.close());
+        for (target, label) in sessions.iter().zip(["alpha", "beta"]) {
+            assert!(
+                entries
+                    .iter()
+                    .any(|e| e.native.session_id == target.session_id
+                        && e.title == "Sololab-ACP-test")
+            );
+            let replay = engine.read_history(target.clone()).unwrap();
+            assert!(
+                matches!(replay.blocks.first(), Some(Output::Prompt { text, .. }) if text.contains(label))
+            );
+        }
+    }));
+    engine.shutdown();
+    engine.runtime.block_on(async {
+        let mut client = Link::spawn(program, &root).unwrap();
+        client
+            .send(
+                "initialize",
+                json!({"protocolVersion":1,"clientCapabilities":{}}),
+            )
+            .unwrap();
+        let init = client.response().await.unwrap();
+        if init["agentCapabilities"]["sessionCapabilities"]["delete"].is_object() {
+            for target in sessions {
+                client
+                    .send("session/delete", json!({"sessionId":target.session_id}))
+                    .unwrap();
+                client.response().await.unwrap();
+            }
+        }
+        client.close().await;
+    });
+    let _ = fs::remove_dir_all(root);
+    if let Err(error) = check {
+        std::panic::resume_unwind(error);
+    }
 }

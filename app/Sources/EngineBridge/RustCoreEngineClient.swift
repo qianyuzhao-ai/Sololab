@@ -225,7 +225,9 @@ import SololabCore
     func stop(_ chat: Conversation) { clients[chat.agent]?.stop(chat) }
     func answer(_ choice: String, in chat: Conversation) { clients[chat.agent]?.answer(choice, in: chat) }
     func sync(_ chat: Conversation, checkAccess: Bool = false) async {
-        await clients[chat.agent]?.sync(chat, checkAccess: checkAccess)
+        let agent = chat.agent
+        await clients[agent]?.sync(chat, checkAccess: checkAccess)
+        applyDeferredReloadIfIdle(for: agent)
     }
 
     func start(
@@ -730,6 +732,7 @@ import SololabCore
                     submitted = view.submitted
                     if submitted || !view.running { chat.pendingInput = nil }
                     if let native = view.native { chat.native = native }
+                    if let environment = view.piEnvironment { chat.piEnvironment = environment }
                     if let replay = view.replay {
                         chat.blocks = replay.map(Block.init)
                         start = chat.blocks.count
@@ -1160,6 +1163,8 @@ import SololabCore
             }
             let changed = chat.blocks != result.blocks
             if changed {
+                // A separate session/load observed work unknown to the resident Pi process.
+                if agent == .pi { core.releaseSession(id: chat.id.uuidString) }
                 chat.blocks = result.blocks
                 chat.bumpRevision()
             }

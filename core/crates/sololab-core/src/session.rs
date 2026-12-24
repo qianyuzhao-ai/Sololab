@@ -68,6 +68,7 @@ struct Link {
     can_query_auth_status: bool,
     grok_shell: bool,
     pi_session_stats: bool,
+    pi_startup_echo: Option<String>,
     pi_baseline: Option<super::usage::PiTokens>,
     discard_after_turn: bool,
     can_read_session: bool,
@@ -475,7 +476,12 @@ impl Link {
             (Provider::Grok, _) => &["agent", "stdio"],
             (Provider::Codex | Provider::Pi, _) => &[],
         };
-        let io = Connection::spawn(&program.path, args, cwd)?;
+        let env: &[(&str, &str)] = if program.provider == Provider::Pi {
+            &[("PI_SKIP_VERSION_CHECK", "1")]
+        } else {
+            &[]
+        };
+        let io = Connection::spawn_with_env(&program.path, args, cwd, env)?;
         Ok(Self {
             io,
             browser: None,
@@ -489,6 +495,7 @@ impl Link {
             can_query_auth_status: false,
             grok_shell: false,
             pi_session_stats: false,
+            pi_startup_echo: None,
             pi_baseline: None,
             discard_after_turn: false,
             can_read_session: false,
@@ -545,6 +552,9 @@ impl Link {
                     let params = &frame["params"];
                     if frame["method"] == "session/update" {
                         let u = &params["update"];
+                        if self.consume_startup_echo(params) {
+                            continue;
+                        }
                         self.record_commands(params);
                         if let Some((id, state)) = replay {
                             if params["sessionId"] == id {
@@ -576,6 +586,16 @@ impl Link {
                 return Ok(frame["result"].take());
             }
         }
+    }
+
+    // Consume only the first matching echo, never classify replies by their wording.
+    fn consume_startup_echo(&mut self, params: &Value) -> bool {
+        if self.pi_startup_echo.is_none() || params["sessionId"] != self.session
+            || params["update"]["sessionUpdate"] != "agent_message_chunk"
+        {
+            return false;
+        }
+        self.pi_startup_echo.take().as_deref() == params["update"]["content"]["text"].as_str()
     }
 
     fn record_commands(&mut self, params: &Value) {
@@ -611,6 +631,9 @@ impl Link {
                 self.reject_request(&frame)?;
             } else if frame["method"] == "session/update" {
                 let params = &frame["params"];
+                if self.consume_startup_echo(params) {
+                    continue;
+                }
                 self.record_commands(params);
                 if let Some(state) = state
                     && params["sessionId"] == self.session
@@ -1082,6 +1105,15 @@ impl Link {
             .filter(|s| !s.is_empty())
             .ok_or("缺少 ACP 会话 ID")?
             .to_owned();
+        // pi-acp 0.0.36 mirrors this prelude as an update before the command list.
+        // Keep the structured original out of replay, reply previews and chat storage.
+        if self.provider == Provider::Pi && native.is_none()
+            && let Some(info) = session["_meta"]["piAcp"]["startupInfo"].as_str()
+                .filter(|info| !info.trim().is_empty())
+        {
+            self.pi_startup_echo = Some(info.to_owned());
+            update(state, |v| v.pi_environment = Some(info.to_owned()));
+        }
         let has_explicit_commands =
             session.get("availableCommands").is_some() || self.has_pending_commands;
         let mut catalog = parse_session_catalog_for(Some(self.provider), &session);
@@ -1476,6 +1508,9 @@ impl Link {
                 } else if active && method == "session/update" {
                     let event = &params["update"];
                     if is_root {
+                        if self.consume_startup_echo(params) {
+                            continue;
+                        }
                         self.record_commands(params);
                         if self.provider != Provider::Pi
                             || event["sessionUpdate"] != "current_mode_update"
@@ -1551,6 +1586,7 @@ impl Link {
                     });
                 }
             } else if frame["id"] == prompt_req_id {
+                self.pi_startup_echo = None;
                 for (_, (_, reply_tx)) in pending_task_stops.drain() {
                     let _ = reply_tx.send(false);
                 }
@@ -4425,7 +4461,23 @@ pub async fn probe_endpoint(program: &Program) -> EndpointProbe {
             }
         }
 
+        let terminal_login = program.provider == Provider::Pi
+            && init["authMethods"].as_array().is_some_and(|methods| {
+                methods.iter().any(|m| m["id"] == "pi_terminal_login" && m["type"] == "terminal")
+            });
+        let login_help = || {
+            if terminal_login {
+                "请在终端运行 pi-acp --terminal-login 配置模型服务商，然后重新检测。".to_owned()
+            } else {
+                login_guidance(program.provider)
+            }
+        };
         match link.new_probe(&probe_dir).await {
+            Ok(payload) if terminal_login
+                && parse_session_catalog_for(Some(Provider::Pi), &payload).models.is_empty() =>
+            {
+                Ok((EndpointHealth::NeedsLogin, agent_name, agent_version, capabilities, Some(login_help())))
+            }
             Ok(_) => Ok((
                 EndpointHealth::Ready,
                 agent_name,
@@ -4433,12 +4485,13 @@ pub async fn probe_endpoint(program: &Program) -> EndpointProbe {
                 capabilities,
                 None,
             )),
-            Err(err) if is_login_required_error(&err) => Ok((
+            Err(err) if is_login_required_error(&err)
+                || (terminal_login && err.contains("Configure an API key")) => Ok((
                 EndpointHealth::NeedsLogin,
                 agent_name,
                 agent_version,
                 capabilities,
-                Some(login_guidance(program.provider)),
+                Some(login_help()),
             )),
             Err(err) => Err((err, Some((agent_name, agent_version, capabilities)))),
         }

@@ -58,7 +58,7 @@ struct SettingsView: View {
     @State private var agentProbes: [Agent: EndpointProbe] = [:]
     @State private var probingAgents: Set<Agent> = []
     @State private var reloadNotices: [Agent: String] = [:]
-    @State private var copiedInstallAgent: Agent?
+    @State private var copiedCommand: String?
     @State private var showingDesignLab = false
 
     var body: some View {
@@ -415,6 +415,21 @@ struct SettingsView: View {
                 }
             }
 
+            if agent == .pi {
+                let piPath = settings.locateBinary("pi")
+                let ready = liveProbe?.health == .ready
+                SettingRow("Pi 本体", subtitle: piPath ?? (ready
+                    ? "适配器已就绪，系统路径中未发现 pi。"
+                    : "未在系统路径中发现 pi。请先安装 Pi 并在终端配置模型服务商。")) {
+                    if piPath == nil && !ready {
+                        commandCopyButton("npm install -g @earendil-works/pi-coding-agent", label: "复制安装命令")
+                    }
+                }
+                Text("当前 pi-acp 未转交浏览器 MCP 配置，暂不支持 Chrome 协同。")
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Color.contentSecondary)
+            }
+
             if let summaryLine = probeDetailSummary(for: agent, probe: liveProbe) {
                 HStack(alignment: .top, spacing: DS.Space.md) {
                     Text(summaryLine)
@@ -426,27 +441,12 @@ struct SettingsView: View {
 
                     Spacer(minLength: 0)
 
-                    if let installCmd = managedAdapterInstallCommand(for: agent),
-                       liveProbe?.health == .missingBinary || (!localProbe.exists && liveProbe == nil) {
-                        let copied = copiedInstallAgent == agent
-                        ActionButton(
-                            copied ? "已复制命令" : "复制安装命令",
-                            systemImage: copied ? "checkmark" : "doc.on.doc",
-                            variant: .secondary,
-                            size: .compact
-                        ) {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(installCmd, forType: .string)
-                            copiedInstallAgent = agent
-                            Task {
-                                try? await Task.sleep(for: .seconds(2))
-                                if copiedInstallAgent == agent {
-                                    copiedInstallAgent = nil
-                                }
-                            }
-                        }
-                        .fixedSize()
-                        .help("复制受管适配器安装命令：\(installCmd)")
+                    if agent == .pi, liveProbe?.health == .needsLogin,
+                       liveProbe?.detail?.contains("pi-acp --terminal-login") == true {
+                        commandCopyButton("pi-acp --terminal-login", label: "复制登录命令")
+                    } else if let installCmd = managedAdapterInstallCommand(for: agent),
+                              liveProbe?.health == .missingBinary || !localProbe.exists {
+                        commandCopyButton(installCmd, label: "复制适配器安装命令")
                     }
                 }
             }
@@ -766,6 +766,26 @@ struct SettingsView: View {
         return localExists ? "已检测到可执行文件" : "未找到可执行文件"
     }
 
+    private func commandCopyButton(_ command: String, label: String) -> some View {
+        let copied = copiedCommand == command
+        return ActionButton(
+            copied ? "已复制命令" : label,
+            systemImage: copied ? "checkmark" : "doc.on.doc",
+            variant: .secondary,
+            size: .compact
+        ) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(command, forType: .string)
+            copiedCommand = command
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                if copiedCommand == command { copiedCommand = nil }
+            }
+        }
+        .fixedSize()
+        .help(command)
+    }
+
     private func managedAdapterInstallCommand(for agent: Agent) -> String? {
         switch agent {
         case .codex: "./scripts/install-codex-acp.sh"
@@ -823,7 +843,8 @@ struct SettingsView: View {
         if outcome.deferred {
             reloadNotices[agent] = "当前有正在运行的 \(agent.rawValue) 会话，待回复结束后将自动切换至新路径。"
         } else {
-            reloadNotices[agent] = "已应用新路径并完成 ACP 重新握手。"
+            reloadNotices[agent] = outcome.probe.health == .ready
+                ? "已应用新路径并完成 ACP 重新握手。" : "已应用新路径，请查看上方检测结果。"
         }
         probingAgents.remove(agent)
     }

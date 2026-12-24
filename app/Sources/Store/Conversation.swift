@@ -662,6 +662,7 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
     var syncError: String?
     var isExternallyLocked = false
     var isComposerLocked: Bool { isExternallyLocked || syncError != nil }
+    var piEnvironment: String?
     var contextUsage: ContextUsage?
     var availableCommands: [SlashCommandItem] = []
     var commandOutput: EphemeralCommandOutput?

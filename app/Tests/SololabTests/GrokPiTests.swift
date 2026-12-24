@@ -59,8 +59,9 @@ import Testing
           *session/new*)
             result='{"sessionId":"s","configOptions":[{"id":"model","currentValue":"m","options":[{"value":"m"}]}],"modes":{"currentModeId":"plan","availableModes":[{"id":"plan"}]}}'
             if [ "$#" -eq 0 ]; then
-              result='{"sessionId":"s","configOptions":[{"id":"model","currentValue":"m","options":[{"value":"m"}]},{"id":"thought_level","currentValue":"high","options":[{"value":"high"}]}],"modes":{"currentModeId":"high","availableModes":[{"id":"high"}]}}'
+              result='{"sessionId":"s","_meta":{"piAcp":{"startupInfo":"Skills and Extensions"}},"configOptions":[{"id":"model","currentValue":"m","options":[{"value":"m"}]},{"id":"thought_level","currentValue":"high","options":[{"value":"high"}]}],"modes":{"currentModeId":"high","availableModes":[{"id":"high"}]}}'
               echo '{"jsonrpc":"2.0","id":'"$id"',"result":'"$result"'}'
+              message "Skills and Extensions"
               echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"session"}]}}}'
               continue
             fi ;;
@@ -109,10 +110,35 @@ import Testing
         engine.send(chat)
         for _ in 0..<400 where chat.running { try await Task.sleep(for: .milliseconds(10)) }
         #expect(chat.blocks == [.prompt("hello", []), .prose("ok")])
+        #expect(chat.piEnvironment == (agent == .pi ? "Skills and Extensions" : nil))
+        #expect(chat.latestReplyPreview == "ok")
         #expect(chat.usage.count == 1)
         let turn = try #require(chat.usage.first)
         #expect(turn.total == 10 && turn.input == 8 && turn.cachedRead == 4 && turn.output == 2)
         let activity = QuotaActivity(store.usageSamples, now: .now)
         #expect(activity.month[.total] == 10 && activity.month.calls == 1)
+        if agent == .pi {
+            #expect(engine.hasWarmLink(for: chat))
+            let previous = chat.native
+            let other = root.appendingPathComponent("alternate-pi-acp")
+            let alternate = #"""
+            #!/bin/sh
+            while IFS= read -r line; do
+              id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+              case "$line" in
+                *initialize*) result='{"protocolVersion":1,"agentInfo":{"name":"pi-acp","version":"0.0.36"},"authMethods":[{"id":"pi_terminal_login","type":"terminal"}]}' ;;
+                *session/new*) result='{"sessionId":"other","configOptions":[]}' ;;
+                *) exit 1 ;;
+              esac
+              echo '{"jsonrpc":"2.0","id":'"$id"',"result":'"$result"'}'
+            done
+            """#
+            try alternate.write(to: other, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: other.path)
+            let reload = await engine.reloadEndpoint(other, for: .pi)
+            #expect(!reload.deferred && reload.probe.health == .needsLogin)
+            #expect(reload.probe.detail?.contains("pi-acp --terminal-login") == true)
+            #expect(!engine.hasWarmLink(for: chat) && chat.native == previous)
+        }
     }
 }

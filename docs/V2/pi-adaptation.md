@@ -191,3 +191,12 @@ Pi 通过多服务商 API Key（如 OpenAI、DeepSeek、Anthropic、OpenRouter �
 | **P1-2** | 可搜索模型 Popover 面板、按需思考探测、流式重试与斜杠命令校准 | 50+ 多 Provider 模型目录跳过启动 O(N) 预探测秒级返回，切模型按需刷新思考档位；Popover 支持搜索过滤、键盘导航、Provider 筛选、星标收藏、最近 5 个置顶、快照/衍生变体折叠与搜索穿透、底部独立思考控制、输入框隐藏 `provider/` 前缀（Tooltip 完整显示）及设置页默认模型复用；旧版 `modes` 不误显为权限；斜杠命令空列表清空、`input.hint` 与历史同步零冲突 |
 | **P1-3** | 真实扩展生态验收（`hello.ts` / `permission-gate.ts` / `protected-paths.ts`）与漂移防护 | 自定义工具、确认放行、拒绝拦截（目标文件未变）、三选一精确 `optionId` 回传、`custom` 不永久卡死、扩展 `fork` 分叉后侧栏刷新与防锁死恢复全部真机验证留档 |
 | **P2-1** | 多项目并发重复请求 ID 压测与后续 `pi-acp` 版本升级回归门禁 | 双路并发同 ID 询问反序回答与单路取消零串线；升级 `pi-acp` 版本后自动重跑握手与能力矩阵校验 |
+
+## 8. P0 实施与验收记录（2026-12-24）
+
+- **连接与统计**。Rust 只给 Sololab 派生的 Pi ACP 子进程设置 `PI_SKIP_VERSION_CHECK=1`，已有受管启动器无需重装。成功结束的可续接会话沿用 90 秒空闲、切离 30 秒、退至后台及手动释放机制。统计基线随连接销毁。合成 stdio 测试中，两轮正常提问的顺序为 `/session → 提问 1 → /session → 提问 2 → /session`。覆盖了计数回退、撤销命令、版本不匹配、无续接能力和后置统计超时。保留原有本地历史用量同步。
+- **启动信息**。从 `session/new` 的 `_meta.piAcp.startupInfo` 取出原文，仅在当前会话内存中保留，在时间线顶部折叠显示。重新启动应用后，若 `session/load` 没有提供清单，不从旧回复或本地配置推测环境。
+- **原 ID 续接**。合成测试覆盖目标在第二页和游标重复时中止。实机使用本机受管 `pi-acp` 0.0.36，在同一临时目录创建两条内容不同的会话，通过 ACP 的 `/name` 设为同名。两次都收到了启动元数据和有效 Token 差值。释放热连接后，通过带规范化项目目录的 `session/list` 找到两个不同 ID，分别 `session/load` 验证首条消息，最后只对测试创建的两个 ID 调用 `session/delete`。
+- **能力与限制**。实机握手返回历史列表、续接、图片和运行中插话。当前安装的启动器未声明内嵌上下文。P1 仍需验证文本附件、插话和模型目录交互。浏览器 MCP 保持关闭。
+
+手动复验命令为 `cargo test --manifest-path core/Cargo.toml --locked -p sololab-core managed_pi_roundtrip -- --ignored --nocapture`。该用例使用本机已配置的受管适配器，会发出两条简短的模型请求并消耗 API 用量，默认测试不运行它。

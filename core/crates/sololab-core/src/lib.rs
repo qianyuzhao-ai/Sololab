@@ -514,6 +514,8 @@ pub struct TurnView {
     pub context_usage: Option<ContextUsage>,
     pub turn_usage: Option<TurnUsage>,
     pub session_title: Option<String>,
+    #[uniffi(default = None)]
+    pub pi_environment: Option<String>,
     pub available_commands: Vec<SlashCommandItem>,
     pub has_available_commands: bool,
     #[uniffi(default = false)]
@@ -654,6 +656,7 @@ impl Engine {
             .or_else(|| prompt::find_binary(binary))
             .ok_or_else(|| match provider {
                 Provider::Codex => "未找到 codex-acp 适配器，请在仓库根目录运行 ./scripts/install-codex-acp.sh 安装受管适配器，或在设置中指定路径。".into(),
+                Provider::Pi => "未找到 pi-acp，请在仓库根目录运行 ./scripts/install-pi-acp.sh 或指定适配器路径。".into(),
                 _ => format!("未找到 {binary}，请在设置中指定 ACP 入口。"),
             })
             .and_then(|path| {
@@ -665,8 +668,14 @@ impl Engine {
                 {
                     return Err("Codex 需要 codex-acp 适配器，不能直接启动 codex；请在仓库根目录运行 ./scripts/install-codex-acp.sh 安装受管适配器。".into());
                 }
-                if provider == Provider::Pi && path.file_name().is_some_and(|name| name == "pi") {
-                    return Err("Pi 需要 pi-acp 适配器，不能直接启动 pi。".into());
+                if provider == Provider::Pi {
+                    if path.file_name().is_some_and(|name| name == "pi")
+                        || prompt::find_binary("pi").is_some_and(|pi| {
+                            pi.canonicalize().is_ok_and(|target| path.canonicalize().ok() == Some(target))
+                        })
+                    {
+                        return Err("Pi 需要 pi-acp 适配器，请运行 ./scripts/install-pi-acp.sh，不能直接选择 pi。".into());
+                    }
                 }
                 Ok(Program { path, provider })
             });
@@ -769,9 +778,11 @@ impl Engine {
             return None;
         }
         let replay = state.view.replay.take();
+        let pi_environment = state.view.pi_environment.take();
         let uninjected_steers = std::mem::take(&mut state.view.uninjected_steers);
         Some(TurnView {
             replay,
+            pi_environment,
             uninjected_steers,
             ..state.view.clone()
         })
@@ -932,6 +943,14 @@ impl Engine {
                 agent_version: None,
                 capabilities: Vec::new(),
                 detail: Some(error.clone()),
+            },
+            Ok(exe) if exe.provider == Provider::Pi && !exe.path.is_file() => EndpointProbe {
+                health: EndpointHealth::MissingBinary,
+                executable_path: None,
+                agent_name: None,
+                agent_version: None,
+                capabilities: Vec::new(),
+                detail: Some("未找到 pi-acp，请检查自定义路径或运行 ./scripts/install-pi-acp.sh。".into()),
             },
             Ok(exe) => self.runtime.block_on(session::probe_endpoint(exe)),
         }

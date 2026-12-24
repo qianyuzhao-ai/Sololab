@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Synthetic stdio ACP peer for session tests. No external agent is started."""
 import json
+import os
 import sys
 import time
 
@@ -17,6 +18,7 @@ def message(text):
     update("agent_message_chunk", content=dict(type="text", text=text))
 
 
+assert os.environ["PI_SKIP_VERSION_CHECK"] == "1"
 turn = 0
 last = ""
 for line in sys.stdin:
@@ -26,11 +28,24 @@ for line in sys.stdin:
     with open("trace", "a") as log:
         print(action, file=log)
     if method == "initialize":
-        result = dict(protocolVersion=1, agentInfo=dict(name="pi-acp", version="0.0.36"),
-                      agentCapabilities=dict(loadSession=True, sessionCapabilities=dict(close={})))
+        version = "0.0.37" if os.path.exists("unverified") else "0.0.36"
+        result = dict(protocolVersion=1, agentInfo=dict(name="pi-acp", version=version),
+                      agentCapabilities=dict(loadSession=not os.path.exists("no-load"),
+                                             sessionCapabilities=dict(close={}, list={})))
     elif method == "session/new":
-        result = dict(sessionId="s", configOptions=[
+        result = dict(sessionId="s", _meta=dict(piAcp=dict(startupInfo="Pi environment")), configOptions=[
             dict(id="thought_level", currentValue="high", options=[dict(value="high")])])
+    elif method == "session/list":
+        assert req["params"]["cwd"] == os.getcwd()
+        second = req["params"].get("cursor") == "next"
+        result = dict(sessions=[dict(sessionId="s" if second else "other", cwd=os.getcwd(), title="same")])
+        if not second or os.path.exists("repeat"):
+            result["nextCursor"] = "next"
+    elif method == "session/load":
+        assert req["params"]["sessionId"] == "s" and req["params"]["cwd"] == os.getcwd()
+        update("user_message_chunk", content=dict(type="text", text="selected"))
+        message("reply")
+        result = {}
     elif method == "session/close":
         result = {}
     elif method == "session/prompt":
@@ -50,4 +65,6 @@ for line in sys.stdin:
         raise AssertionError(method)
     send(id=req["id"], result=result)
     if method == "session/new":
+        message("Pi environment")
+    if method in ("session/new", "session/load"):
         update("available_commands_update", availableCommands=[dict(name="session")])
