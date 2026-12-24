@@ -631,6 +631,7 @@ fn reconcile_inner(
         end: usize,
         text: &'a str,
         ephemeral_slash: bool,
+        local_command: bool,
     }
 
     fn slash_command_name(text: &str) -> Option<&str> {
@@ -720,6 +721,8 @@ fn reconcile_inner(
                     start,
                     end,
                     text,
+                    local_command: pi && no_files && command.is_some()
+                        && matches!(&blocks[start], Output::Prompt { cursor: Some(c), .. } if c.pi_local_command),
                     ephemeral_slash: no_files && command.is_some_and(|cmd| !pi || pi_control(cmd)) && !has_agent_work,
                 }
             })
@@ -752,11 +755,16 @@ fn reconcile_inner(
     }
 
     let mut matched_old: Vec<Option<usize>> = vec![None; new.len()];
+    // An ACP-confirmed dialog can leave no Pi message. Keep its original
+    // prompt and decision receipt at the same position in the local timeline.
+    let mut local_only = vec![Vec::<usize>::new(); new.len() + 1];
     let mut ni = 0;
     for (oi, old_turn) in old.iter().enumerate().skip(skip) {
         if ni < new.len() && prompt_matches(&local[old_turn.start], new[ni].text) {
             matched_old[ni] = Some(oi);
             ni += 1;
+        } else if old_turn.local_command {
+            local_only[ni].push(oi);
         } else if old_turn.ephemeral_slash {
             continue;
         } else {
@@ -793,6 +801,9 @@ fn reconcile_inner(
 
     let mut result = if skip == 0 { Vec::new() } else { local[..old[skip].start].to_vec() };
     for (i, new_turn) in new.iter().enumerate() {
+        for &oi in &local_only[i] {
+            result.extend_from_slice(&local[old[oi].start..old[oi].end]);
+        }
         let incoming = &remote[new_turn.start..new_turn.end];
         if let Some(oi) = matched_old[i] {
             let old_turn = &old[oi];
@@ -819,6 +830,9 @@ fn reconcile_inner(
         } else {
             result.extend_from_slice(incoming)
         }
+    }
+    for &oi in &local_only[new.len()] {
+        result.extend_from_slice(&local[old[oi].start..old[oi].end]);
     }
     Ok(result)
 }

@@ -37,8 +37,21 @@ if (root / "commands").exists():
 turn = 0
 last = ""
 pending = None
+question = None
 for line in sys.stdin:
     req = json.loads(line)
+    if "method" not in req:
+        assert question is not None and req["id"] == question
+        answer = req["result"]["outcome"]
+        with (root / "answers").open("a") as log:
+            print(json.dumps(dict(id=question, **answer)), file=log)
+        question = None
+        if answer["outcome"] == "selected":
+            message("answered " + answer["optionId"])
+            turn += 1
+            send(id=pending, result=dict(stopReason="end_turn"))
+            pending = None
+        continue
     method = req["method"]
     action = req["params"]["prompt"][0]["text"] if method == "session/prompt" else method.split("/")[-1]
     with (root / "trace").open("a") as log:
@@ -94,6 +107,24 @@ for line in sys.stdin:
         pending = None
         continue
     elif method == "session/prompt":
+        if action in ("ask", "confirm", "string"):
+            pending = req["id"]
+            question = "7" if action == "string" else 7
+            confirm = action == "confirm"
+            options = ([dict(name="Yes", optionId="yes", kind="allow_once"),
+                        dict(name="No", optionId="no", kind="reject_once")] if confirm else
+                       [dict(name=name, optionId=f"choice-{n}", kind="allow_once")
+                        for n, name in enumerate(["One", "Two", "Two"])])
+            send(id=question, method="session/request_permission", params=dict(
+                sessionId="s", toolCall=dict(toolCallId="pi-ui-check", title="Pick an answer",
+                kind="other", rawInput=dict(method="confirm" if confirm else "select",
+                description="Extension detail", message="Exact question")), options=options))
+            continue
+        if action == "unsupported":
+            for method_name in ["input", "editor"]:
+                message(f"Pi {method_name} UI request is not supported in ACP yet; cancelling it.")
+            send(id=req["id"], result=dict(stopReason="end_turn"))
+            continue
         if action in ("retry", "failed-retry"):
             message("**be")
             message("Retrying (attempt 1/3, waiting 2s)... rate limited")

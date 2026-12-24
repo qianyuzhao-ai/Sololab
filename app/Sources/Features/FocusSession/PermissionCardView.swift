@@ -5,7 +5,7 @@ struct PermissionCardView: View {
     let decision: PendingDecision
     let agent: Agent
     var workspaceName: String? = nil
-    let answer: (String) -> Void
+    let answer: (DecisionReply) -> Void
     @State private var submittedChoice: String?
     @State private var showFullDetail = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -130,7 +130,8 @@ struct PermissionCardView: View {
     private var previewSection: some View {
         if !decision.diffs.isEmpty {
             DiffPreviewView(diffs: decision.diffs)
-        } else if let detail = decision.detail?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty {
+        }
+        if let detail = decision.detail?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty {
             let lines = detail.components(separatedBy: "\n")
             let needsCollapse = lines.count > 6
             let displayed = (!showFullDetail && needsCollapse)
@@ -178,7 +179,7 @@ struct PermissionCardView: View {
                         isSuggestedOnce: primaryIdx == index,
                         isSubmitting: submittedChoice != nil
                     ) {
-                        submit(option.label)
+                        submit(option.optionId)
                     }
                 }
             }
@@ -190,7 +191,7 @@ struct PermissionCardView: View {
                             option.label,
                             variant: variantForCompactOption(option, index: index, primaryIdx: primaryIdx)
                         ) {
-                            submit(option.label)
+                            submit(option.optionId)
                         }
                         .disabled(submittedChoice != nil)
                     }
@@ -210,10 +211,10 @@ struct PermissionCardView: View {
         return .secondary
     }
 
-    private func submit(_ label: String) {
+    private func submit(_ optionId: String) {
         guard submittedChoice == nil else { return }
-        submittedChoice = label
-        answer(label)
+        submittedChoice = optionId
+        answer(DecisionReply(token: decision.token, optionId: optionId))
     }
 }
 

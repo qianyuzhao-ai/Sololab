@@ -4,6 +4,37 @@ use crate::{Engine, PromptCursor};
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use sha2::{Digest, Sha256};
 
+/// Private to the live link. Never persist the report, its session file or
+/// the native Pi identifier, which is not the ACP session ID.
+pub(super) struct Report {
+    pub session: Option<String>,
+    pub messages: Option<u64>,
+    pub tokens: Option<crate::usage::PiTokens>,
+}
+
+impl Report {
+    pub fn parse(text: &str) -> Self {
+        let field = |name: &str| text.lines().find_map(|line| line.strip_prefix(name));
+        Self {
+            session: field("Session: ")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+            messages: field("Messages: ").and_then(|s| s.trim().parse().ok()),
+            tokens: crate::usage::PiTokens::parse(text),
+        }
+    }
+
+    pub fn same_history(&self, before: &Self) -> bool {
+        self.session.is_some()
+            && self.session == before.session
+            && self.messages.is_some()
+            && self.messages == before.messages
+            && self.tokens.is_some()
+            && self.tokens == before.tokens
+    }
+}
+
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct PiAttachmentReview {
     pub text: String,
@@ -222,6 +253,16 @@ pub(super) fn notice(event: &Value, text: &str) -> Option<String> {
             _ => "扩展通知",
         };
         return Some(format!("{title} · {}", text.trim()));
+    }
+    if matches!(
+        text,
+        "Pi input UI request is not supported in ACP yet; cancelling it."
+            | "Pi editor UI request is not supported in ACP yet; cancelling it."
+            | "Pi custom UI request is not supported in ACP yet; cancelling it."
+    ) {
+        return Some(format!(
+            "当前 Pi ACP 适配器不支持终端弹窗，已取消。请改用带参数的斜杠命令，例如 /review uncommitted。\n{text}"
+        ));
     }
     if text == AUTO_COMPACT_FINISHED {
         return Some("Pi 已自动压缩上下文，早期消息保留在本地。".into());

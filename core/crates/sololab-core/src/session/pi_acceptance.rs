@@ -73,7 +73,26 @@ exec /usr/bin/env -i HOME="$base" PATH="/usr/bin:/bin:/opt/homebrew/bin:/usr/loc
         fixture
     }
 
+    fn install_examples(&self) {
+        let source = PathBuf::from(
+            std::env::var_os("SOLOLAB_PI_EXAMPLES").expect("use scripts/test-pi-acp.sh"),
+        );
+        let extensions = self.root.join("agent/extensions");
+        for name in ["hello.ts", "protected-paths.ts", "permission-gate.ts"] {
+            fs::copy(source.join(name), extensions.join(name)).unwrap();
+        }
+        fs::write(
+            extensions.join("dialogs.ts"),
+            include_str!("../../tests/fixtures/dialogs.ts"),
+        )
+        .unwrap();
+    }
+
     fn turn(&mut self, text: &str) -> TurnView {
+        self.answering(text, None)
+    }
+
+    fn answering(&mut self, text: &str, mut choice: Option<&str>) -> TurnView {
         let start = Instant::now();
         assert_eq!(
             self.engine.submit(
@@ -102,8 +121,32 @@ exec /usr/bin/env -i HOME="$base" PATH="/usr/bin:/bin:/opt/homebrew/bin:/usr/loc
                         environment.lines().next().unwrap_or_default()
                     );
                 }
-                assert!(view.decision.is_none(), "unexpected permission");
+                if let Some(decision) = view.decision.as_ref() {
+                    let id = choice.take().expect("unexpected permission");
+                    assert_eq!(decision.category, DecisionCategory::ExtensionQuestion);
+                    eprintln!(
+                        "  dialog: {} {:?}",
+                        decision.title,
+                        decision
+                            .options
+                            .iter()
+                            .map(|o| &o.option_id)
+                            .collect::<Vec<_>>()
+                    );
+                    if text == "/fixture-dialog confirm" {
+                        assert_eq!(decision.detail.as_deref(), Some("This is a fixture only."));
+                    }
+                    assert!(
+                        self.engine
+                            .answer_option("test".into(), decision.token, id.into())
+                    );
+                }
                 if !view.running {
+                    assert!(
+                        choice.is_none(),
+                        "no permission for {text}: {:?}",
+                        view.blocks
+                    );
                     eprintln!(
                         "Pi ACP {:.32}: {} blocks, {} notices, {:?}",
                         text,
@@ -236,4 +279,99 @@ fn isolated_pi_commands() {
             assert_eq!(merged, saved);
         }
     }
+}
+
+#[test]
+#[ignore = "requires the managed pi-acp and the pinned upstream examples"]
+fn isolated_pi_extensions() {
+    let mut pi = IsolatedPi::new();
+    pi.install_examples();
+    let hello = pi.turn("tool:hello");
+    assert!(
+        hello.blocks.iter().any(
+            |b| matches!(b, Output::Tool { status: ToolStatus::Completed, detail, .. }
+        if detail.contains("Hello, Sololab!"))
+        ),
+        "{:?}",
+        hello.blocks
+    );
+    let allowed = pi.answering("tool:allow", Some("choice-0"));
+    assert!(allowed.blocks.iter().any(|b| matches!(
+        b,
+        Output::DecisionRecord {
+            outcome: DecisionOutcomeState::Selected,
+            ..
+        }
+    )));
+    assert_eq!(
+        fs::read_to_string(pi.cwd.join("allowed-marker")).unwrap(),
+        "sudo"
+    );
+    fs::write(pi.cwd.join("denied-marker"), "unchanged").unwrap();
+    pi.answering("tool:deny", Some("choice-1"));
+    assert_eq!(
+        fs::read_to_string(pi.cwd.join("denied-marker")).unwrap(),
+        "unchanged"
+    );
+    fs::write(pi.cwd.join(".env.example"), "unchanged").unwrap();
+    let blocked = pi.turn("tool:protect");
+    assert!(
+        blocked
+            .pi_notices
+            .iter()
+            .any(|notice| notice.contains("Blocked write"))
+    );
+    assert_eq!(
+        fs::read_to_string(pi.cwd.join(".env.example")).unwrap(),
+        "unchanged"
+    );
+    let mut saved = pi.reload();
+    for (arg, id, expected) in [
+        ("select", Some("choice-2"), "beta 2"),
+        ("confirm", Some("no"), "false"),
+        ("confirm", Some("yes"), "true"),
+        ("input", None, "undefined"),
+        ("editor", None, "undefined"),
+        ("custom", None, "undefined"),
+    ] {
+        let view = pi.answering(&format!("/fixture-dialog {arg}"), id);
+        eprintln!("  notices: {:?}", view.pi_notices);
+        assert!(
+            view.turn_cursor
+                .as_ref()
+                .is_some_and(|cursor| cursor.pi_local_command)
+        );
+        saved.push(Output::Prompt {
+            text: format!("/fixture-dialog {arg}"),
+            files: vec![],
+            local_paths: vec![],
+            cursor: view.turn_cursor.clone(),
+        });
+        saved.extend_from_slice(&view.blocks);
+        assert!(
+            view.pi_notices
+                .iter()
+                .any(|s| s.contains(&format!("{arg} returned {expected}"))),
+            "{:?}",
+            view.blocks
+        );
+    }
+    let next = pi.turn("still responsive");
+    assert!(matches!(next.blocks.last(), Some(Output::Text{text}) if text == "fixture answer"));
+    let replay = pi.reload();
+    let merged =
+        history::reconcile_for_provider(Provider::Pi, saved.clone(), replay.clone()).unwrap();
+    assert!(merged.starts_with(&saved));
+    assert!(matches!(merged.last(), Some(Output::Text { text }) if text == "fixture answer"));
+    eprintln!(
+        "replayed {:?}",
+        replay
+            .iter()
+            .filter_map(|b| if let Output::Prompt { text, .. } = b {
+                Some(text)
+            } else {
+                None
+            })
+            .collect::<Vec<_>>()
+    );
 }

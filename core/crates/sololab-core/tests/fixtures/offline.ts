@@ -13,6 +13,16 @@ export default function (pi: any) {
     streamSimple(model: any, context: any) {
       const last = context.messages.at(-1);
       const input = typeof last?.content === "string" ? last.content : last?.content?.[0]?.text;
+      // These fixed, harmless tool inputs exercise Pi's real tool hooks.
+      // "sudo" is a quoted printf argument, never an executable.
+      const actions = new Map<string, [string, object]>([
+        ["tool:hello", ["hello", { name: "Sololab" }]],
+        ["tool:allow", ["bash", { command: "printf '%s' 'sudo' > allowed-marker" }]],
+        ["tool:deny", ["bash", { command: "printf '%s' 'sudo' > denied-marker" }]],
+        ["tool:protect", ["write", { path: ".env.example", content: "overwritten" }]],
+        ["tool:edit", ["edit", { path: "example.swift", oldText: "let n = 1", newText: "let n = 2" }]]
+      ]);
+      const action = last?.role === "user" ? actions.get(input) : undefined;
       const body = { type: "text", text: "fixture answer" };
       const partial: any = {
         role: "assistant", provider: model.provider, api: model.api, model: model.id,
@@ -23,6 +33,17 @@ export default function (pi: any) {
       return {
         async *[Symbol.asyncIterator]() {
           yield { type: "start", partial };
+          if (action) {
+            const [name, args] = action;
+            const call = { type: "toolCall", name, id: name + Date.now(), arguments: args };
+            partial.content = [call];
+            yield { type: "toolcall_start", contentIndex: 0, partial };
+            yield { type: "toolcall_delta", contentIndex: 0, delta: JSON.stringify(args), partial };
+            yield { type: "toolcall_end", contentIndex: 0, toolCall: call, partial };
+            partial.stopReason = "toolUse";
+            yield { type: "done", reason: "toolUse", message: partial };
+            return;
+          }
           partial.content = [body];
           yield { type: "text_start", contentIndex: 0, partial };
           yield { type: "text_delta", contentIndex: 0, delta: body.text, partial };

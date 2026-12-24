@@ -246,3 +246,72 @@ final class PiWorkspace {
         #expect(chat.blocks.contains { if case let .note(s) = $0 { s.contains("Final failure") } else { false } })
     }
 }
+
+extension PiWorkspace {
+    func ask(_ command: String, in target: Conversation? = nil) async throws -> PendingDecision {
+        let current = target ?? chat
+        current.draft = command
+        engine.send(current)
+        try await wait { current.waiting }
+        guard case let .pendingDecision(decision) = current.blocks.last else {
+            throw HistoryError.Unavailable(message: "Missing extension question")
+        }
+        return decision
+    }
+
+    var answers: [[String: Any]] {
+        let raw = (try? String(contentsOf: root.appendingPathComponent("answers"), encoding: .utf8)) ?? ""
+        return raw.split(separator: "\n").compactMap {
+            try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+        }
+    }
+}
+
+@MainActor struct PiQuestionTests {
+    @Test func extensionChoicesUseTheOriginalIDAndNeverAcceptStaleAnswers() async throws {
+        let workspace = try PiWorkspace()
+        defer { workspace.close() }
+        let chat = workspace.chat
+        let select = try await workspace.ask("ask")
+        #expect(select.category == .extensionQuestion)
+        #expect(select.title == "Pick an answer" && select.detail == "Extension detail\nExact question")
+        #expect(select.options.map(\.optionId) == ["choice-0", "choice-1", "choice-2"])
+        #expect(select.options.allSatisfy { $0.kind == "allow_once" })
+        let reply = DecisionReply(token: select.token, optionId: "choice-2")
+        workspace.engine.answer(reply, in: chat)
+        try await workspace.wait { !chat.running }
+        #expect(workspace.answers.count == 1)
+        #expect(workspace.answers.first?["id"] as? Int == 7)
+        #expect(workspace.answers.first?["optionId"] as? String == "choice-2")
+        let confirm = try await workspace.ask("confirm")
+        #expect(confirm.token != select.token)
+        workspace.engine.answer(DecisionReply(token: select.token, optionId: "yes"), in: chat)
+        workspace.engine.answer(DecisionReply(token: confirm.token, optionId: "no"), in: chat)
+        try await workspace.wait { !chat.running }
+        #expect(workspace.answers.count == 2)
+        #expect(workspace.answers.last?["optionId"] as? String == "no")
+        #expect(workspace.answers.last?["outcome"] as? String == "selected")
+        _ = try await workspace.ask("string")
+        workspace.engine.stop(chat)
+        try await workspace.wait { !chat.running }
+        #expect(workspace.answers.last?["id"] as? String == "7")
+        #expect(workspace.answers.last?["outcome"] as? String == "cancelled")
+    }
+
+    @Test func unsupportedTUIShowsRawNoticeAndActionableAlternative() async throws {
+        let workspace = try PiWorkspace()
+        defer { workspace.close() }
+        let chat = workspace.chat
+        chat.draft = "unsupported"
+        workspace.engine.send(chat)
+        try await workspace.wait { !chat.running }
+        #expect(!chat.waiting && chat.piNotices.count == 2)
+        #expect(chat.piNotices.first?.contains("Pi input UI request") == true)
+        #expect(chat.piNotices.last?.contains("Pi editor UI request") == true)
+        #expect(chat.piNotices.allSatisfy { $0.contains("/review uncommitted") })
+        chat.draft = "ok"
+        workspace.engine.send(chat)
+        try await workspace.wait { !chat.running }
+        #expect(chat.blocks.last == .prose("ok"))
+    }
+}

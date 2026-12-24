@@ -453,3 +453,78 @@ fn pi_notices_and_retries_do_not_break_markdown_or_complete_the_turn() {
         matches!(second.blocks.last(), Some(Output::Note { text }) if text.contains("Final failure"))
     );
 }
+
+#[test]
+fn pi_answer_is_bound_to_worker_raw_id_and_option_not_label() {
+    let f = Fixture::new();
+    let request = |action: &str| {
+        assert!(
+            f.engine
+                .submit(
+                    "same-chat".into(),
+                    Some(f.root.to_string_lossy().into_owned()),
+                    action.into(),
+                    vec![],
+                    None,
+                    vec![],
+                    None
+                )
+                .is_none()
+        );
+        for _ in 0..500 {
+            if let Some(decision) = f
+                .engine
+                .take_update("same-chat".into())
+                .and_then(|v| v.decision)
+            {
+                return decision;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        panic!("no question");
+    };
+    let first = request("ask");
+    f.engine.close("same-chat".into());
+    let answers = || {
+        fs::read_to_string(f.root.join("answers"))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .collect::<Vec<_>>()
+    };
+    for _ in 0..500 {
+        if !answers().is_empty() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(answers(), vec![json!({"id":7, "outcome":"cancelled"})]);
+    let next = request("string");
+    assert_ne!(first.token, next.token);
+    assert!(
+        !f.engine
+            .answer_option("same-chat".into(), first.token, "choice-0".into())
+    );
+    assert!(
+        !f.engine
+            .answer_option("same-chat".into(), next.token, "Two".into())
+    );
+    assert!(
+        f.engine
+            .answer_option("same-chat".into(), next.token, "choice-2".into())
+    );
+    assert!(
+        !f.engine
+            .answer_option("same-chat".into(), next.token, "choice-1".into())
+    );
+    for _ in 0..500 {
+        if answers().len() == 2 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        answers()[1],
+        json!({"id":"7", "outcome":"selected", "optionId":"choice-2"})
+    );
+}

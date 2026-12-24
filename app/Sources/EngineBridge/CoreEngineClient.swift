@@ -15,7 +15,7 @@ import SololabCore
     func sendQueuedNow(_ promptID: UUID, in chat: Conversation)
     func sendNextQueued(in chat: Conversation)
     func stop(_ chat: Conversation)
-    func answer(_ choice: String, in chat: Conversation)
+    func answer(_ reply: DecisionReply, in chat: Conversation)
     func canSteer(for chat: Conversation) -> Bool
     func cancelSubagent(_ childSessionID: String, in chat: Conversation)
     func rewindAndEdit(fromPromptBlockAt blockIndex: Int, cursorID: String, in chat: Conversation) async -> String?

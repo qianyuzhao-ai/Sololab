@@ -204,7 +204,7 @@ struct ConversationTurnView: View {
     let turn: ConversationTurn
     let agent: Agent
     let workspaceName: String?
-    let answer: (String) -> Void
+    let answer: (DecisionReply) -> Void
     var submitAnswers: ((String) -> Void)? = nil
     var cancelSubagent: ((String) -> Void)? = nil
     var onRewindAndEdit: (() -> Void)? = nil
@@ -294,7 +294,7 @@ struct BlockView: View {
     let block: Block
     var agent: Agent = .agy
     var workspaceName: String? = nil
-    let answer: (String) -> Void
+    let answer: (DecisionReply) -> Void
 
     var body: some View {
         switch block {

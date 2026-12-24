@@ -203,6 +203,9 @@ pub struct PromptCursor {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[uniffi(default = false)]
     pub pi_compacted: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[uniffi(default = false)]
+    pub pi_local_command: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[uniffi(default = None)]
     pub rewind_cursor_id: Option<String>,
@@ -213,7 +216,7 @@ pub struct PromptCursor {
 
 impl PromptCursor {
     pub fn is_empty(&self) -> bool {
-        self.rewind_cursor_id.is_none() && self.fork_cursor_id.is_none() && self.pi_replay_digest.is_none() && !self.pi_compacted
+        self.rewind_cursor_id.is_none() && self.fork_cursor_id.is_none() && self.pi_replay_digest.is_none() && !self.pi_compacted && !self.pi_local_command
     }
 }
 
@@ -897,21 +900,35 @@ impl Engine {
         }
     }
 
+    // Keep the legacy display-label entry point for existing clients. The
+    // native UI submits the exact option ID and the token captured by its card.
     pub fn answer(&self, id: String, token: u64, choice: String) {
-        if let Some(s) = self.sessions.lock().unwrap().get(&id) {
-            let mut state = s.state.lock().unwrap();
-            if !state.cancel_requested
-                && state
-                    .view
-                    .decision
-                    .as_ref()
-                    .is_some_and(|p| p.token == token && p.choices.contains(&choice))
-                && s.commands.try_send(Command::Answer(token, choice)).is_ok()
-            {
-                state.view.decision = None;
-                state.dirty = true;
-            }
+        let option_id = self.sessions.lock().unwrap().get(&id).and_then(|session| {
+            let state = session.state.lock().unwrap();
+            let decision = state.view.decision.as_ref().filter(|d| d.token == token)?;
+            let index = decision.choices.iter().position(|label| label == &choice)?;
+            Some(decision.options[index].option_id.clone())
+        });
+        if let Some(option_id) = option_id {
+            self.answer_option(id, token, option_id);
         }
+    }
+
+    pub fn answer_option(&self, id: String, token: u64, option_id: String) -> bool {
+        let sessions = self.sessions.lock().unwrap();
+        let Some(session) = sessions.get(&id) else { return false };
+        let mut state = session.state.lock().unwrap();
+        if state.cancel_requested || !state.view.running
+            || !state.view.decision.as_ref().is_some_and(|d| {
+                d.token == token && d.options.iter().any(|o| o.option_id == option_id)
+            })
+            || session.commands.try_send(Command::Answer(token, option_id)).is_err()
+        {
+            return false;
+        }
+        state.view.decision = None;
+        state.dirty = true;
+        true
     }
 
     pub fn close(&self, id: String) {

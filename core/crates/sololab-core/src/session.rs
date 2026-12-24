@@ -72,7 +72,7 @@ struct Link {
     pi_session_stats: bool,
     pi_startup_echo: Option<String>,
     pi_prompt_names: HashSet<String>,
-    pi_baseline: Option<super::usage::PiTokens>,
+    pi_baseline: Option<pi::Report>,
     discard_after_turn: bool,
     can_read_session: bool,
     can_close_session: bool,
@@ -229,7 +229,6 @@ fn finish(state: &Shared, message: Option<String>, diagnostic: Option<String>) {
 
 pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
     let mut link: Option<Link> = None;
-    let mut token = 0;
     loop {
         let command = if link.is_some() {
             match timeout(WARM_LINK_IDLE_TIMEOUT, rx.recv()).await {
@@ -404,7 +403,7 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
         };
         let client = link.as_mut().unwrap();
         let result = client
-            .prompt(blocks, before, &mut rx, &state, &mut token)
+            .prompt(blocks, before, &mut rx, &state)
             .await;
         // No new Send is accepted before finish(). A Steer already placed in
         // the channel just as the reply arrived was never sent to the adapter.
@@ -735,7 +734,7 @@ impl Link {
             && self.pending_commands.iter().any(|item| item.name == "session")
     }
 
-    async fn pi_before_turn(&mut self, state: &Shared) -> Result<Option<super::usage::PiTokens>> {
+    async fn pi_before_turn(&mut self, state: &Shared) -> Result<Option<pi::Report>> {
         if !self.pi_session_stats {
             return Ok(None);
         }
@@ -761,21 +760,21 @@ impl Link {
         self.pi_report().await
     }
 
-    async fn pi_report(&mut self) -> Result<Option<super::usage::PiTokens>> {
+    async fn pi_report(&mut self) -> Result<Option<pi::Report>> {
         let report = timeout(Duration::from_secs(3), self.command_report("/session"))
             .await
             .map_err(|_| "Pi 会话统计超时，消息尚未发送。")?;
-        Ok(report.ok().and_then(|text| super::usage::PiTokens::parse(&text)))
+        Ok(report.ok().map(|text| pi::Report::parse(&text)))
     }
 
-    async fn pi_after_turn(&mut self, before: Option<super::usage::PiTokens>) -> Option<Value> {
+    async fn pi_after_turn(&mut self, before: Option<&pi::Report>) -> Option<Value> {
         if !self.pi_reports_enabled() {
             return None;
         }
         match self.pi_report().await {
             Ok(after) => {
                 self.pi_baseline = after;
-                self.pi_baseline.as_ref()?.since(before.as_ref()?)
+                self.pi_baseline.as_ref()?.tokens.as_ref()?.since(before?.tokens.as_ref()?)
             }
             Err(_) => {
                 // A late report must never be mistaken for the next assistant reply.
@@ -1427,13 +1426,15 @@ impl Link {
     async fn prompt(
         &mut self,
         mut blocks: Vec<Value>,
-        before: Option<super::usage::PiTokens>,
+        before: Option<pi::Report>,
         rx: &mut Receiver<Command>,
         state: &Shared,
-        token: &mut u64,
     ) -> Result<Option<String>> {
-        let manual_compaction = self.provider == Provider::Pi && blocks.len() == 1
-            && blocks[0]["text"].as_str().and_then(|text| text.split_whitespace().next()) == Some("/compact");
+        let command = (self.provider == Provider::Pi && blocks.len() == 1)
+            .then(|| blocks[0]["text"].as_str()?.split_whitespace().next()?.strip_prefix('/'))
+            .flatten();
+        let manual_compaction = command == Some("compact");
+        let advertised_command = command.is_some_and(|name| self.pending_commands.iter().any(|cmd| cmd.name == name));
         let cursor = pi::prepare_cursor(self.provider, &mut blocks);
         self.send(
             "session/prompt",
@@ -1557,8 +1558,11 @@ impl Link {
                         if turn.permissions.iter().any(|pending| pending.id == *id) {
                             return Err("重复的 ACP 审批请求 ID。".into());
                         }
-                        *token += 1;
-                        if let Some(mut p) = Permission::parse(id, params, *token) {
+                        // Tokens must not repeat after a connection or worker is replaced.
+                        use std::sync::atomic::{AtomicU64, Ordering};
+                        static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
+                        let token = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
+                        if let Some(mut p) = Permission::parse(id, params, token) {
                             if is_child
                                 && let Some(sub_label) = turn.subagent_label(incoming_sid)
                             {
@@ -1625,11 +1629,20 @@ impl Link {
                         && result["stopReason"] == "end_turn"
                         && turn.cancel_deadline.is_none()
                     {
-                        self.pi_after_turn(before).await
+                        self.pi_after_turn(before.as_ref()).await
                     } else {
                         None
                     };
                     update(state, |v| {
+                        if advertised_command && result["stopReason"] == "end_turn"
+                            && self.pi_baseline.as_ref().zip(before.as_ref()).is_some_and(|(after, before)| after.same_history(before))
+                            && v.blocks.iter().all(|block| matches!(block, Output::DecisionRecord { .. }))
+                        {
+                            v.turn_cursor.get_or_insert_default().pi_local_command = true;
+                            if v.blocks.is_empty() && v.pi_notices.is_empty() {
+                                v.pi_notices.push("扩展未返回可显示的内容。Pi ACP 无法显示终端专用界面，可尝试带参数的命令，例如 /review uncommitted。".into());
+                            }
+                        }
                         if manual_compaction && result["stopReason"] == "end_turn"
                             && matches!(v.blocks.first(), Some(Output::Text { text }) if text.starts_with("Compaction completed."))
                         {
@@ -2542,6 +2555,9 @@ fn classify_permission_scope(
 
 impl Permission {
     fn parse(id: &Value, params: &Value, token: u64) -> Option<Self> {
+        if !(id.is_string() || id.is_i64() || id.is_u64()) {
+            return None;
+        }
         let call_val = params.get("toolCall")?;
         let call = call_val.as_object()?;
         let category = detect_decision_category(call_val);
@@ -2581,7 +2597,7 @@ impl Permission {
             .and_then(|r| r.get("method"))
             .and_then(Value::as_str);
         let unsupported_free_input_hint = matches!(method, Some("input" | "editor"))
-            .then_some("当前适配器版本暂不支持自由文本输入，请从可用项中选择或取消。");
+            .then_some("当前适配器版本暂不支持自由文本输入，请从可用项中选择或取消。可改用带参数的命令，例如 /review uncommitted。");
 
         let mut detail = if let Some(parsed) = &parsed_content {
             if let Some(term) = &parsed.terminal_output {
@@ -2609,6 +2625,22 @@ impl Permission {
             fallback_raw_detail(call_val)
         };
 
+        if category == DecisionCategory::ExtensionQuestion {
+            let mut sections = Vec::new();
+            for key in ["description", "message", "hint", "placeholder"] {
+                if let Some(value) = call_val["rawInput"][key].as_str()
+                    && !value.trim().is_empty() && value != title && !sections.contains(&value)
+                {
+                    sections.push(value);
+                }
+            }
+            if let Some(text) = detail.as_deref()
+                && !text.trim().is_empty() && !sections.contains(&text)
+            {
+                sections.push(text);
+            }
+            detail = (!sections.is_empty()).then(|| sections.join("\n"));
+        }
         if detail.is_none() {
             detail = params
                 .get("reason")
@@ -3277,7 +3309,7 @@ impl Turn {
         });
     }
 
-    fn answer(&mut self, link: &Link, state: &Shared, token: u64, choice: &str) -> Result<()> {
+    fn answer(&mut self, link: &Link, state: &Shared, token: u64, option_id: &str) -> Result<()> {
         let Some(p) = self
             .permissions
             .front()
@@ -3285,12 +3317,12 @@ impl Turn {
         else {
             return Ok(());
         };
-        let Some(i) = p.decision.choices.iter().position(|label| label == choice) else {
+        let Some(i) = p.keys.iter().position(|key| key == option_id) else {
             return Ok(());
         };
         let category = p.decision.category;
         let title = p.decision.title.clone();
-        let selected = choice.to_owned();
+        let selected = p.decision.choices[i].clone();
         let send_res = link.io.send(
             json!({"id":p.id,"result":{"outcome":{"outcome":"selected","optionId":p.keys[i]}}}),
         );

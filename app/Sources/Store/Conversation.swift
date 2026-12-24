@@ -303,6 +303,11 @@ struct PlanSnapshot: Equatable, Sendable {
     }
 }
 
+struct DecisionReply: Equatable, Sendable {
+    let token: UInt64
+    let optionId: String
+}
+
 struct PendingDecision: Equatable, Sendable {
     var token: UInt64
     var category: DecisionCategory

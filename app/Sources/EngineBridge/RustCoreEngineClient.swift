@@ -297,7 +297,12 @@ import SololabCore
         clients[chat.agent]?.sendNextQueued(in: chat)
     }
     func stop(_ chat: Conversation) { clients[chat.agent]?.stop(chat) }
-    func answer(_ choice: String, in chat: Conversation) { clients[chat.agent]?.answer(choice, in: chat) }
+    func answer(_ reply: DecisionReply, in chat: Conversation) { clients[chat.agent]?.answer(reply, in: chat) }
+    func answer(_ choice: String, in chat: Conversation) {
+        guard case let .pendingDecision(pending) = chat.blocks.last,
+              let option = pending.options.first(where: { $0.label == choice }) else { return }
+        answer(DecisionReply(token: pending.token, optionId: option.optionId), in: chat)
+    }
     func sync(_ chat: Conversation, checkAccess: Bool = false) async {
         let agent = chat.agent
         await clients[agent]?.sync(chat, checkAccess: checkAccess)
@@ -1039,6 +1044,12 @@ import SololabCore
                             }
                         }
                         chat.blocks.replaceSubrange(start..., with: blocks)
+                        if !view.running && view.turnCursor?.piLocalCommand == true && !view.piNotices.isEmpty {
+                            // The extension produced no replayable messages. Keep
+                            // its local reply with the decision, outside Markdown.
+                            chat.blocks.append(.note(view.piNotices.joined(separator: "\n")))
+                            chat.piNotices = []
+                        }
                         if !view.running && view.piCompacted { chat.rememberPiCompaction() }
                         chat.running = view.running
                         chat.bumpRevision()
@@ -1188,11 +1199,12 @@ import SololabCore
         }
     }
 
-    func answer(_ choice: String, in chat: Conversation) {
-        guard let token = decisions[chat.id] else { return }
+    func answer(_ reply: DecisionReply, in chat: Conversation) {
+        guard !closed, chat.agent == agent, chat.running, decisions[chat.id] == reply.token,
+              core.answerOption(id: chat.id.uuidString, token: reply.token, optionId: reply.optionId) else { return }
+        decisions[chat.id] = nil
         store?.markChatRead(chat)
-        onDecisionResolved?(chat, token)
-        core.answer(id: chat.id.uuidString, token: token, choice: choice)
+        onDecisionResolved?(chat, reply.token)
     }
 
     func history() async throws -> [HistoryEntry] {
