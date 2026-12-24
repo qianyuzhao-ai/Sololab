@@ -647,6 +647,84 @@ pub(crate) fn pi_control(name: &str) -> bool {
     )
 }
 
+// Antigravity can replay an answered questionnaire as one completed call.
+// Locally the answer starts a new turn followed by that call's receipt.
+// Restore the boundary so subsequent assistant output stays on the answer turn.
+fn restore_agy_answers(local: &[Output], remote: &mut Vec<Output>) {
+    use crate::ToolStatus::{Completed, InProgress, Pending};
+    fn numbered_reply(text: &str, count: usize) -> bool {
+        let mut n = 0;
+        for line in text.lines() {
+            if n > 0 && line.starts_with("  ") {
+                continue;
+            }
+            n += 1;
+            if !line
+                .strip_prefix(&format!("A{n}: "))
+                .is_some_and(|v| !v.trim().is_empty())
+            {
+                return false;
+            }
+        }
+        n > 0 && n == count
+    }
+
+    let mut floor = 0;
+    for (i, pair) in local.windows(2).enumerate() {
+        let [
+            Output::Prompt {
+                text,
+                files,
+                local_paths,
+                ..
+            },
+            receipt @ Output::QuestionSummary {
+                id,
+                items,
+                status: Completed,
+                ..
+            },
+        ] = pair
+        else {
+            continue;
+        };
+        if id.is_empty()
+            || !files.is_empty()
+            || !local_paths.is_empty()
+            || !numbered_reply(text, items.len())
+        {
+            continue;
+        }
+        let previous = local[..i]
+            .iter()
+            .rev()
+            .find(|b| !matches!(b, Output::Text { .. }));
+        if !matches!(previous, Some(Output::QuestionSummary { id: pending_id, items: questions, status: Pending | InProgress, .. }) if pending_id == id && questions == items)
+        {
+            continue;
+        }
+        let Some(offset) = remote[floor..].iter().position(|b| b == receipt) else {
+            continue;
+        };
+        let pos = floor + offset;
+        floor = pos + 1;
+        // Leave explicit answer turns and ambiguous duplicate receipts alone.
+        if remote[..pos]
+            .last()
+            .is_some_and(|b| prompt_matches(b, text.trim()))
+            || remote[floor..]
+                .iter()
+                .find(|b| matches!(b, Output::Prompt { .. }))
+                .is_some_and(|b| prompt_matches(b, text.trim()))
+            || remote[floor..].contains(receipt)
+        {
+            continue;
+        }
+        remote.insert(pos, pair[0].clone());
+        floor += 1;
+    }
+}
+
 fn reconcile_inner(
     local: Vec<Output>,
     remote: Vec<Output>,
@@ -777,6 +855,10 @@ fn reconcile_inner(
             .collect()
     }
 
+    let mut remote = remote;
+    if agy {
+        restore_agy_answers(&local, &mut remote);
+    }
     let old = collect_turns(&local, pi);
     let new = collect_turns(&remote, pi);
     if old.is_empty() {
@@ -939,6 +1021,56 @@ mod tests {
     }
     fn reply(s: &str) -> Output {
         Output::Text { text: s.into() }
+    }
+
+    #[test]
+    fn agy_replay_restores_only_confirmed_questionnaire_turns() {
+        use crate::ToolStatus::{Completed, Pending};
+        let question = |id: &str, status| Output::QuestionSummary {
+            id: id.into(),
+            title: "Run ask_question".into(),
+            status,
+            items: vec![crate::QuestionPromptItem {
+                question: "Which?".into(),
+                options: vec![],
+                answer: None,
+                multi_select: false,
+            }],
+        };
+        let agy = crate::Provider::Antigravity;
+        let answer = prompt("A1: first\n  second");
+        let mut local = vec![prompt("start")];
+        let mut remote = local.clone();
+        for id in ["one", "two"] {
+            local.extend([
+                question(id, Pending),
+                reply("Which?"),
+                answer.clone(),
+                question(id, Completed),
+            ]);
+            remote.push(question(id, Completed));
+        }
+        let mut expected = local.clone();
+        expected.push(reply("done"));
+        remote.push(reply("done"));
+        let check = |saved, replay| reconcile_for_provider(agy, saved, replay);
+        assert_eq!(check(local.clone(), remote.clone()).unwrap(), expected);
+        assert_eq!(check(expected.clone(), remote.clone()).unwrap(), expected);
+        assert_eq!(check(expected.clone(), expected.clone()).unwrap(), expected);
+        assert!(reconcile_history(local.clone(), remote.clone()).is_err());
+        for incorrect in [question("other", Completed), question("two", Pending)] {
+            let mut changed = remote.clone();
+            changed[2] = incorrect;
+            assert!(check(local.clone(), changed).is_err());
+        }
+        let mut missing = remote.clone();
+        missing.remove(2);
+        assert!(check(local.clone(), missing).is_err());
+        let mut ordinary = local.clone();
+        ordinary[3] = prompt("unrelated");
+        assert!(check(ordinary, remote.clone()).is_err());
+        local.push(prompt("next"));
+        assert!(check(local, remote).is_err());
     }
 
     #[test]
