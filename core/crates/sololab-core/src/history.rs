@@ -608,6 +608,8 @@ fn prompt_matches(saved: &Output, replay: &str) -> bool {
     false
 }
 
+const REPLAY_MISMATCH: &str = "CLI 回放与本地记录不一致，已保留本地记录。";
+
 // Replay is a complete transcript. Preserve local-only details on matching turns
 // and append only new CLI turns. Never truncate the cache on an incomplete replay.
 // Local slash-command turns that CLIs execute transiently without persisting to
@@ -618,7 +620,7 @@ pub fn reconcile_history(
     local: Vec<Output>,
     remote: Vec<Output>,
 ) -> Result<Vec<Output>, HistoryError> {
-    reconcile_inner(local, remote, false)
+    reconcile_inner(local, remote, None)
 }
 
 #[uniffi::export]
@@ -627,7 +629,7 @@ pub fn reconcile_for_provider(
     local: Vec<Output>,
     remote: Vec<Output>,
 ) -> Result<Vec<Output>, HistoryError> {
-    reconcile_inner(local, remote, provider == crate::Provider::Pi)
+    reconcile_inner(local, remote, Some(provider))
 }
 
 pub(crate) fn pi_control(name: &str) -> bool {
@@ -648,8 +650,26 @@ pub(crate) fn pi_control(name: &str) -> bool {
 fn reconcile_inner(
     local: Vec<Output>,
     remote: Vec<Output>,
-    pi: bool,
+    provider: Option<crate::Provider>,
 ) -> Result<Vec<Output>, HistoryError> {
+    let pi = provider == Some(crate::Provider::Pi);
+    let agy = provider == Some(crate::Provider::Antigravity);
+
+    // Antigravity replays the slash command and its argument as separate
+    // chunks, collapsing extra spaces at that boundary. Keep the body exact.
+    fn agy_command_matches(saved: &str, replay: &str) -> bool {
+        let Some((command, args)) = saved.split_once("  ") else {
+            return false;
+        };
+        command.starts_with('/')
+            && command.len() > 1
+            && !command.contains(char::is_whitespace)
+            && replay
+                .strip_prefix(command)
+                .and_then(|s| s.strip_prefix(' '))
+                == Some(args.trim_start_matches(' '))
+    }
+
     struct TurnSpan<'a> {
         start: usize,
         end: usize,
@@ -805,7 +825,10 @@ fn reconcile_inner(
     let mut local_only = vec![Vec::<usize>::new(); new.len() + 1];
     let mut ni = 0;
     for (oi, old_turn) in old.iter().enumerate().skip(skip) {
-        if ni < new.len() && prompt_matches(&local[old_turn.start], new[ni].text) {
+        if ni < new.len()
+            && (prompt_matches(&local[old_turn.start], new[ni].text)
+                || (agy && agy_command_matches(old_turn.text, new[ni].text)))
+        {
             matched_old[ni] = Some(oi);
             ni += 1;
         } else if old_turn.local_command {
@@ -822,7 +845,7 @@ fn reconcile_inner(
             // Missing tails, partial text and altered file content do not.
             return Err(HistoryError::PiBranchChanged);
         } else {
-            return Err(failure("CLI 回放与本地记录不一致，已保留本地记录。"));
+            return Err(failure(REPLAY_MISMATCH));
         }
     }
 
@@ -896,6 +919,10 @@ fn reconcile_inner(
     for &oi in &local_only[new.len()] {
         result.extend_from_slice(&local[old[oi].start..old[oi].end]);
     }
+    // A failed continuation can leave the sync error in the saved transcript.
+    if agy && matches!(result.last(), Some(Output::Note { text }) if text == REPLAY_MISMATCH) {
+        result.pop();
+    }
     Ok(result)
 }
 
@@ -912,6 +939,39 @@ mod tests {
     }
     fn reply(s: &str) -> Output {
         Output::Text { text: s.into() }
+    }
+
+    #[test]
+    fn agy_replay_only_normalizes_spaces_after_slash_command() {
+        let saved = vec![
+            prompt("/grill-me  规划  右侧栏"),
+            Output::QuestionSummary {
+                id: "q".into(),
+                title: "Run ask_question".into(),
+                status: crate::ToolStatus::Pending,
+                items: vec![],
+            },
+            reply("问题"),
+        ];
+        let mut failed = saved.clone();
+        failed.push(Output::Note {
+            text: REPLAY_MISMATCH.into(),
+        });
+        let remote = vec![prompt("/grill-me 规划  右侧栏")];
+        let agy = crate::Provider::Antigravity;
+        assert_eq!(
+            reconcile_for_provider(agy, failed, remote.clone()).unwrap(),
+            saved
+        );
+        assert!(reconcile_history(saved.clone(), remote).is_err());
+        for changed in [
+            "/grill-me 规划 右侧栏",
+            "/other 规划  右侧栏",
+            "/grill-me 规划",
+        ] {
+            assert!(reconcile_for_provider(agy, saved.clone(), vec![prompt(changed)]).is_err());
+        }
+        assert!(reconcile_for_provider(agy, vec![prompt("a  b")], vec![prompt("a b")]).is_err());
     }
 
     #[test]
