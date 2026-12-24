@@ -138,6 +138,9 @@ import Testing
             chat.running = busyWithDraft
             chat.draft = busyWithDraft ? "分屏状态下边运行边输入插话与排队草稿" : ""
             window.setContentSize(size)
+            // Apply the resize in the off-screen host before waiting for
+            // the geometry-driven sidebar transition to finish.
+            host.layoutSubtreeIfNeeded()
             let settleMs = size.width < DS.Size.sidebarAutoCollapseWidth ? 420 : 150
             try await Task.sleep(for: .milliseconds(settleMs))
             host.layoutSubtreeIfNeeded()
