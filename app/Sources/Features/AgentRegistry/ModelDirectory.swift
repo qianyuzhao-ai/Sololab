@@ -3,8 +3,7 @@ import SololabCore
 
 /// Keeps ACP identifiers intact. Only the visible name is shortened.
 struct ModelEntry: Identifiable {
-    let option: ModelOption
-    var id: String { option.id }
+    let id: String
     let provider: String
     let title: String
     let family: String
@@ -12,7 +11,7 @@ struct ModelEntry: Identifiable {
     let keywords: String
 
     init(_ option: ModelOption) {
-        self.option = option
+        id = option.id
         var name = option.name.isEmpty ? option.id : option.name
         let namespace = [option.id, name].compactMap { value -> String? in
             guard let slash = value.firstIndex(of: "/"), slash != value.startIndex,

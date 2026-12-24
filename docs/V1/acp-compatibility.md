@@ -22,6 +22,8 @@
 | Grok Build | grok 2.0.21 unified，public 1.0.112 | `grok agent stdio` | 支持 / 不支持 |
 | Pi | pi 1.10.0，svkozak/pi-acp 0.0.36 | `pi-acp` | 不支持 / 不支持 |
 
+2026-12-24 补充。上表记录首次握手的结果。Sololab 现在为 Pi 受管入口启用 `PI_ACP_ENABLE_EMBEDDED_CONTEXT=true`，已在 0.0.36 验证代码和 Markdown 附件。自定义入口仍按实际握手决定是否需要转换预览。安装或升级时，脚本通过 Cargo 运行 Rust 内核的 ACP 能力校验。Pi 的浏览器 MCP 授权保持关闭。详见 [Pi 适配与验收记录](../V2/pi-adaptation.md)。
+
 探测时分别报告 CLI 与适配器的路径、版本、握手结果及认证状态。只看到可执行文件或握手成功时，不能标记为已登录。适配器缺失时提示安装对应包，禁止将普通交互 CLI 当作 ACP 进程启动。文件附件按实际能力发送，不支持时保留草稿并提示用户选择是否转为可预览的文本。
 
 ## 终端历史的发现与恢复

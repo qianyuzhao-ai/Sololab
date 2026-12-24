@@ -13,6 +13,18 @@ struct ModelPanel: View {
     let engine: any CoreEngineClient
     let settings: AppSettings
     let target: Target
+    private let directory: ModelDirectory
+
+    init(agent: Agent, catalog: SessionCatalog, engine: any CoreEngineClient, settings: AppSettings, target: Target) {
+        self.agent = agent
+        self.catalog = catalog
+        self.engine = engine
+        self.settings = settings
+        self.target = target
+        // Parse namespaces and variant suffixes with the incoming catalog.
+        // Typing and moving the highlight only filter the prepared entries.
+        directory = ModelDirectory(catalog.models)
+    }
 
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focused: Bool
@@ -47,7 +59,6 @@ struct ModelPanel: View {
     private var recent: [String] { settings.recentModelIds[agent] ?? [] }
 
     var body: some View {
-        let directory = ModelDirectory(catalog.models)
         let sections = directory.sections(query: query, filter: filter, favorites: favorites,
                                           recent: recent, selected: selected)
         let visible = sections.flatMap { $0.entries + (expanded.contains($0.id) ? $0.variants : []) }
@@ -55,7 +66,8 @@ struct ModelPanel: View {
         VStack(alignment: .leading, spacing: DS.Space.md) {
             VStack(alignment: .leading, spacing: DS.Space.md) {
                 SearchField("搜索模型或服务商…", text: $query, focus: $focused) {
-                    if let id = highlight ?? ids.first { choose(id) }
+                    if let id = highlight, ids.contains(id) { choose(id) }
+                    else if let first = ids.first { choose(first) }
                 }
                 if directory.providers.count > 1 || !favorites.isEmpty {
                     ScrollView(.horizontal) {
@@ -183,7 +195,10 @@ struct ModelPanel: View {
                 favorite: favorites.contains(entry.id), showProvider: filter == .favorites ||
                     (filter == .all && query.isEmpty && (favorites.contains(entry.id) || recent.contains(entry.id))),
                 choose: { choose(entry.id) },
-                toggle: { settings.toggleFavorite(entry.id, for: agent) }
+                toggle: {
+                    settings.toggleFavorite(entry.id, for: agent)
+                    focused = true
+                }
             )
             .id(entry.id)
         }
@@ -193,6 +208,7 @@ struct ModelPanel: View {
         let open = expanded.contains(section.id)
         return Button {
             if open { expanded.remove(section.id) } else { expanded.insert(section.id) }
+            focused = true
         } label: {
             Label("\(open ? "收起" : "展开") \(section.variants.count) 个快照与变体",
                   systemImage: open ? "chevron.down" : "chevron.right")
@@ -334,8 +350,12 @@ private struct ModelPanelRow: View {
             .opacity(hovered || highlighted || favorite ? 1 : 0)
         }
         .padding(.horizontal, DS.Space.md)
-        .background(highlighted ? DS.Color.surfaceSelected : hovered ? DS.Color.surfaceHover : Color.clear,
-                    in: .rect(cornerRadius: DS.Radius.sm))
+        .background {
+            if highlighted || hovered {
+                RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
+                    .fill(highlighted ? DS.Color.surfaceSelected : DS.Color.surfaceHover)
+            }
+        }
         .onHover { hovered = $0 }
     }
 }

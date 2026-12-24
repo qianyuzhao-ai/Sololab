@@ -44,6 +44,32 @@ import Testing
         #expect(ModelDirectory.move(nil, by: 1, in: []) == nil)
     }
 
+    @Test func largeDirectoryKeepsSelectedVariantVisibleAndSearchesAcrossProviders() {
+        var catalog: [ModelOption] = []
+        for provider in 0..<4 {
+            for family in 0..<30 {
+                for suffix in ["", "-20250415", " Preview"] {
+                    let name = "family-\(family)\(suffix)"
+                    catalog.append(ModelOption(id: "vendor\(provider)/\(name)", name: name))
+                }
+            }
+        }
+        let directory = ModelDirectory(catalog + catalog.prefix(3))
+        #expect(directory.entries.count == 360)
+        let current = "vendor2/family-27-20250415"
+        let groups = directory.sections(query: "", filter: .all, favorites: [], recent: [], selected: current)
+        #expect(groups.map { $0.entries.count } == [30, 30, 31, 30])
+        #expect(groups.flatMap(\.variants).count == 239)
+        #expect(groups[2].entries.contains { $0.id == current })
+        let result = directory.sections(query: "VeNdOr2 family-27 20250415", filter: .all,
+                                        favorites: [], recent: [])
+        #expect(result.flatMap(\.entries).map(\.id) == [current])
+        let narrowed = directory.sections(query: "family-27 preview", filter: .provider("vendor3"),
+                                          favorites: [], recent: [])
+        let visible = narrowed.flatMap(\.entries).map(\.id)
+        #expect(ModelDirectory.move(current, by: 1, in: visible) == "vendor3/family-27 Preview")
+    }
+
     @Test func preferencesArePersistentScopedAndPruned() throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))

@@ -5,7 +5,7 @@
 ## Codex 接入
 
 - Sololab 只启动 `codex-acp` 适配器。已安装适配器时，可在“设置 → Agent 与 ACP → Codex”指定其可执行文件。请勿填写普通 `codex` 路径。
-- 本机已有 Node.js、npm 和 Codex 时，可在仓库根目录执行 `./scripts/install-codex-acp.sh` 安装项目验证过的 `@agentclientprotocol/codex-acp@2.16.1`。脚本在 `~/.local/share/sololab/bin/codex-acp` 创建独立入口。安装或修改路径后重启应用。更换 Node.js 安装路径后可重新执行脚本。
+- 本机已有 Node.js、npm 和 Codex 时，可在仓库根目录执行 `./scripts/install-codex-acp.sh` 安装项目验证过的 `@agentclientprotocol/codex-acp@2.16.1`。脚本在 `~/.local/share/sololab/bin/codex-acp` 创建独立入口。更换 Node.js 安装路径后可重新执行脚本。
 - 在输入框中选择 Codex。已有上下文时切换会新建对话，原会话和草稿保留在原 CLI。侧栏可通过 Codex 标识或搜索区分来源。
 
 ## 在当前会话使用 Chrome
@@ -20,9 +20,17 @@
 ## Grok Build 和 Pi 接入
 
 - Grok Build 使用原生 `grok agent stdio`。在“设置 → Agent 与 ACP”选择路径时，只需选择 `grok` 可执行文件，应用会补上 ACP 参数。
-- Pi 使用 [svkozak/pi-acp](https://github.com/svkozak/pi-acp)。本机已有 Pi、Node.js 和 npm 时，在仓库根目录执行 `./scripts/install-pi-acp.sh`，然后重启应用。脚本将适配器 0.0.36 安装到 Sololab 的用户目录，入口为 `~/.local/share/sololab/bin/pi-acp`。请勿将路径指向普通 `pi`。
-- 在输入框切换 CLI，或在“设置 → 通用”设置默认 CLI。Pi 的思考强度在模型菜单里选择。工具执行前是否询问由 Pi 扩展决定。
+- Pi 使用 [svkozak/pi-acp](https://github.com/svkozak/pi-acp)。安装 Pi、Node.js、npm 和 Rust 工具链（含 Cargo）后，在仓库根目录执行 `./scripts/install-pi-acp.sh`。脚本会先通过 Rust 内核校验 0.0.36 的 ACP 握手与能力，再启用 `~/.local/share/sololab/bin/pi-acp`。请勿将路径指向普通 `pi`。
+- 在“设置 → Agent 与 ACP”检查连接状态。选择新入口时会自动重新握手并刷新模型列表。若该 Agent 正在回复，切换会推迟到回复结束。可在输入框切换 CLI，或在“设置 → 通用”设置默认 CLI。
 - “设置 → 用量统计”和菜单栏总览共用本机保存的 ACP 轮次。账户额度单独协商，未提供可识别周期额度时隐藏对应行。悬停总览的刷新按钮可查看原因。
+
+### 使用 Pi
+
+- 点击模型名可以搜索服务商、名称或完整 ID。按 ↑ ↓ 移动，回车选中，Esc 先清空搜索再关闭。面板支持收藏、最近 5 项和思考强度设置。输入框和设置页使用同一个模型面板。
+- 受管入口支持文本附件和图片。自定义入口缺少内嵌上下文能力时，发送前可预览转换后的文本，取消会保留草稿。运行中插话按 ACP 回执处理，无法确认是否送达时会暂停队列，避免重复发送。
+- 工具执行前是否询问由 Pi 扩展决定。支持确认和单选题，依赖终端界面的扩展可能需要回到终端操作。Pi 暂不提供 Chrome 授权。
+- 检测到扩展切换会话后，可点“刷新侧栏”查找新分支。选择“从原分支同步”会按原 ID 更新记录，并将切换前的只读快照保存在“设置 → 已归档聊天”。草稿和队列会保留。
+- `./scripts/check-pi-acp.sh` 只做握手校验。`./scripts/test-pi-acp.sh` 还会下载并校验示例扩展，在隔离目录使用测试模型运行真实 ACP 场景，不消耗模型额度。详见 [Pi 适配验收记录](../docs/V2/pi-adaptation.md)。
 
 ## 运行、测试与设计系统校验
 
