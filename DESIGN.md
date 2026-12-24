@@ -349,8 +349,8 @@ roles:
     usage-table-min-width: 496
     quota-width: 748
     quota-height: 392
-    quota-period-width: 48
-    quota-cell: 8
+    quota-meter-height: 25
+    quota-cell: 7.5
     quota-trend-height: 88
     quota-wide-trend-height: 48
     pendant-width: 204

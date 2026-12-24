@@ -5,11 +5,15 @@ import Testing
 @MainActor struct QuotaTests {
     @Test func resetTimesPreserveLocalACPTimeAndConvertUTC() {
         let zone = TimeZone(secondsFromGMT: 8 * 3600)!
-        #expect(QuotaReset("2026-12-22T16:48:00Z", timeZone: zone)?.short == "12/23 00:48")
-        #expect(QuotaReset("2026-12-22T16:48:00.123Z", timeZone: zone)?.short == "12/23 00:48")
-        let agy = QuotaReset("2026-12-27 15:24 CST", timeZone: zone)
+        let now = Date(timeIntervalSince1970: 0)
+        #expect(QuotaReset("2026-12-22T16:48:00Z", timeZone: zone, now: now)?.short == "12/23 00:48")
+        #expect(QuotaReset("2026-12-22T16:48:00.123Z", timeZone: zone, now: now)?.short == "12/23 00:48")
+        let agy = QuotaReset("2026-12-27 15:24 CST", timeZone: zone, now: now)
         #expect(agy?.short == "12/27 15:24")
         #expect(agy?.full == "2026-12-27 15:24 CST")
+        #expect(QuotaReset("1969-12-31T17:30:00Z", timeZone: zone, now: now)?.short == "今天 01:30")
+        #expect(QuotaReset("1970-01-01 19:30 CST", timeZone: zone, now: now)?.short == "今天 19:30")
+        #expect(QuotaReset("1971-01-01 19:30 CST", timeZone: zone, now: now)?.short == "01/01 19:30")
         #expect(QuotaReset(nil) == nil && QuotaReset(" ") == nil)
     }
 

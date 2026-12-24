@@ -224,7 +224,7 @@ struct QuotaPanel: View {
     var body: some View {
         VStack(spacing: DS.Space.md) {
             header
-            HStack(alignment: .top, spacing: DS.Space.xxl) {
+            HStack(alignment: .top, spacing: DS.Space.xl + DS.Space.xxs) {
                 if let activity = model.activity {
                     QuotaCharts(activity: activity, expanded: model.visibleAgents.isEmpty)
                 } else {
@@ -233,7 +233,7 @@ struct QuotaPanel: View {
                         .accessibilityLabel("正在汇总用量")
                 }
                 if !model.visibleAgents.isEmpty {
-                    separator.frame(width: DS.Size.guideLineWidth)
+                    separator.frame(width: DS.Size.guideLineWidth / 2)
                     allowances
                 }
             }
@@ -293,7 +293,7 @@ struct QuotaPanel: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             if let date = model.updated {
-                Text(String(format: "%02d:%02d", Calendar.current.component(.hour, from: date),
+                Text(String(format: "上次刷新 %02d:%02d", Calendar.current.component(.hour, from: date),
                             Calendar.current.component(.minute, from: date)))
                     .font(DS.Typography.caption.monospacedDigit())
                     .foregroundStyle(DS.Color.contentSecondary)
@@ -322,7 +322,13 @@ struct QuotaPanel: View {
 
     private var allowances: some View {
         VStack(alignment: .leading, spacing: DS.Space.xl) {
-            Text("剩余额度").fontWeight(.semibold)
+            HStack {
+                Text("剩余额度").fontWeight(.semibold)
+                Spacer()
+                Text("重置时间")
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Color.contentSecondary)
+            }
             ViewThatFits(in: .vertical) {
                 allowanceRows.fixedSize(horizontal: false, vertical: true)
                 ScrollView { allowanceRows }
@@ -332,7 +338,7 @@ struct QuotaPanel: View {
     }
 
     private var allowanceRows: some View {
-        VStack(alignment: .leading, spacing: DS.Space.xl) {
+        VStack(alignment: .leading, spacing: DS.Space.lg) {
             ForEach(model.visibleAgents.sorted { $0 == .agy && $1 != .agy }, id: \.self) { agent in
                 ForEach(model.pools[agent] ?? [], id: \.id) { pool in
                     VStack(alignment: .leading, spacing: DS.Space.xs) {
@@ -366,23 +372,34 @@ struct QuotaPanel: View {
     private func meter(_ label: String, _ window: QuotaWindow, _ tint: Color) -> some View {
         let reset = QuotaReset(window.resetsAt)
         let percent = UsageFormat.percent(window.remaining)
-        let summary = "\(label)剩余 \(percent)" + (reset.map { " · \($0.full) 重置" } ?? "")
-        return HStack(spacing: DS.Space.sm) {
+        let summary = "\(label)剩余 \(percent) · " + (reset.map { "\($0.full) 重置" } ?? "重置时间未上报")
+        return HStack(spacing: DS.Space.md) {
             Text(label)
-                .font(DS.Typography.caption)
+                .font(DS.Typography.caption.weight(.medium))
+                .foregroundStyle(tint)
+            Text(percent).fontWeight(.semibold)
+            Spacer(minLength: DS.Space.xs)
+            Text(reset?.short ?? "未上报")
+                .font(DS.Typography.caption.monospacedDigit())
                 .foregroundStyle(DS.Color.contentSecondary)
-                .frame(width: DS.Size.quotaPeriodWidth, alignment: .leading)
+                .lineLimit(1)
+                .layoutPriority(-1)
+        }
+        .padding(.horizontal, DS.Space.md)
+        .frame(height: DS.Size.quotaMeterHeight)
+        .background {
             GeometryReader { proxy in
-                Capsule().fill(DS.Color.notchTrack)
-                    .overlay(alignment: .leading) {
-                        Capsule().fill(tint)
-                            .frame(width: proxy.size.width * min(1, max(0, window.remaining)))
+                let width = proxy.size.width * min(1, max(0, window.remaining))
+                LinearGradient(colors: [tint.opacity(0.16), tint.opacity(0.33)],
+                               startPoint: .leading, endPoint: .trailing)
+                    .frame(width: width)
+                    .overlay(alignment: .trailing) {
+                        Rectangle().fill(tint).frame(width: min(width, DS.Size.guideLineWidth))
                     }
             }
-            .frame(height: DS.Space.md)
-            Text(percent).fontWeight(.semibold)
-                .frame(width: DS.Size.metricColumn, alignment: .trailing)
+            .background(DS.Color.notchCell)
         }
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.xs))
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(summary)
@@ -396,19 +413,22 @@ struct QuotaReset {
     let short: String
     let full: String
 
-    init?(_ value: String?, timeZone: TimeZone = .current) {
+    init?(_ value: String?, timeZone: TimeZone = .current, now: Date = .now) {
         guard let raw = value?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "yyyy-MM-dd"
+        let today = formatter.string(from: now)
         if let date = (try? Date(raw, strategy: .iso8601))
             ?? (try? Date(raw, strategy: .iso8601.time(includingFractionalSeconds: true))) {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = timeZone
-            formatter.dateFormat = "MM/dd HH:mm"
+            formatter.dateFormat = formatter.string(from: date) == today ? "'今天' HH:mm" : "MM/dd HH:mm"
             short = formatter.string(from: date)
             formatter.dateFormat = "yyyy-MM-dd HH:mm z"
             full = formatter.string(from: date)
         } else if let match = raw.wholeMatch(of: /\d{4}-(\d{2})-(\d{2}) (\d{2}:\d{2})(?: \S+)?/) {
-            short = "\(match.1)/\(match.2) \(match.3)"
+            let day = raw.hasPrefix(today) ? "今天" : "\(match.1)/\(match.2)"
+            short = "\(day) \(match.3)"
             full = raw
         } else {
             short = raw

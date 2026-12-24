@@ -211,8 +211,8 @@ enum DS {
         static let usageTableMinWidth: CGFloat = 496
         static let quotaWidth: CGFloat = 748
         static let quotaHeight: CGFloat = 392
-        static let quotaPeriodWidth: CGFloat = 48
-        static let quotaCell: CGFloat = 8
+        static let quotaMeterHeight: CGFloat = 25
+        static let quotaCell: CGFloat = 7.5
         static let quotaTrendHeight: CGFloat = 88
         static let quotaWideTrendHeight: CGFloat = 48
         static let pendantWidth: CGFloat = 204
