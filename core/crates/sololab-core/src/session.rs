@@ -4540,7 +4540,18 @@ fn summarize_capabilities(provider: Provider, init: &Value) -> Vec<String> {
     caps
 }
 
+const PROBE_INIT_TIMEOUT: Duration = Duration::from_secs(10);
+const PROBE_READY_TIMEOUT: Duration = Duration::from_secs(20);
+
 pub async fn probe_endpoint(program: &Program) -> EndpointProbe {
+    probe_endpoint_with_timeouts(program, PROBE_INIT_TIMEOUT, PROBE_READY_TIMEOUT).await
+}
+
+async fn probe_endpoint_with_timeouts(
+    program: &Program,
+    init_timeout: Duration,
+    ready_timeout: Duration,
+) -> EndpointProbe {
     let exe_path = program.path.to_string_lossy().into_owned();
     let probe_dir = match program.cwd(&std::env::temp_dir()) {
         Ok(dir) => dir,
@@ -4569,7 +4580,7 @@ pub async fn probe_endpoint(program: &Program) -> EndpointProbe {
         }
     };
 
-    let check = async {
+    let init_step = async {
         let client_capabilities = if program.provider == Provider::Codex {
             json!({
                 "plan": {},
@@ -4588,60 +4599,106 @@ pub async fn probe_endpoint(program: &Program) -> EndpointProbe {
         link.send(
             "initialize",
             json!({"protocolVersion": 1, "clientCapabilities": client_capabilities}),
-        )
-        .map_err(|e| (e, None))?;
-        let init = link.response().await.map_err(|e| (e, None))?;
+        )?;
+        let init = link.response().await?;
         if init["protocolVersion"] != 1 {
-            return Err(("需要支持 ACP v1 的入口。".to_owned(), None));
+            return Err("需要支持 ACP v1 的入口。".to_owned());
         }
-        let agent_name = init["agentInfo"]["name"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .map(ToOwned::to_owned);
-        let agent_version = init["agentInfo"]["version"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .map(ToOwned::to_owned);
-        let capabilities = summarize_capabilities(program.provider, &init);
-        link.can_close_session =
-            init["agentCapabilities"]["sessionCapabilities"]["close"].is_object();
-        let codex_auth_supported = program.provider == Provider::Codex
-            && (init["agentInfo"]["name"] == "@agentclientprotocol/codex-acp"
-                || init["_meta"]["sessionRead"]["supported"] == true);
+        Ok(init)
+    };
+
+    let init = match timeout(init_timeout, init_step).await {
+        Ok(Ok(init)) => init,
+        Ok(Err(err)) => {
+            let stderr_diag = link
+                .io
+                .stderr_tail()
+                .and_then(|raw| redact_diagnostic(&raw));
+            link.close().await;
+            if is_login_required_error(&err) {
+                return EndpointProbe {
+                    health: EndpointHealth::NeedsLogin,
+                    executable_path: Some(exe_path),
+                    agent_name: None,
+                    agent_version: None,
+                    capabilities: Vec::new(),
+                    detail: Some(login_guidance(program.provider)),
+                };
+            }
+            let detail = match stderr_diag {
+                Some(diag) if !err.contains(&diag) => format!("{err}（{diag}）"),
+                _ => err,
+            };
+            return EndpointProbe {
+                health: EndpointHealth::HandshakeFailed,
+                executable_path: Some(exe_path),
+                agent_name: None,
+                agent_version: None,
+                capabilities: Vec::new(),
+                detail: Some(detail),
+            };
+        }
+        Err(_) => {
+            let stderr_diag = link
+                .io
+                .stderr_tail()
+                .and_then(|raw| redact_diagnostic(&raw));
+            link.close().await;
+            let detail = match stderr_diag {
+                Some(diag) => format!("ACP 握手探测超时（{diag}）。"),
+                None => "ACP 握手探测超时。".into(),
+            };
+            return EndpointProbe {
+                health: EndpointHealth::HandshakeFailed,
+                executable_path: Some(exe_path),
+                agent_name: None,
+                agent_version: None,
+                capabilities: Vec::new(),
+                detail: Some(detail),
+            };
+        }
+    };
+
+    let agent_name = init["agentInfo"]["name"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    let agent_version = init["agentInfo"]["version"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    let capabilities = summarize_capabilities(program.provider, &init);
+    link.can_close_session = init["agentCapabilities"]["sessionCapabilities"]["close"].is_object();
+    let codex_auth_supported = program.provider == Provider::Codex
+        && (init["agentInfo"]["name"] == "@agentclientprotocol/codex-acp"
+            || init["_meta"]["sessionRead"]["supported"] == true);
+    let terminal_login = program.provider == Provider::Pi
+        && init["authMethods"].as_array().is_some_and(|methods| {
+            methods
+                .iter()
+                .any(|m| m["id"] == "pi_terminal_login" && m["type"] == "terminal")
+        });
+    let login_help = || {
+        if terminal_login {
+            "请在终端运行 pi-acp --terminal-login 配置模型服务商，然后重新检测。".to_owned()
+        } else {
+            login_guidance(program.provider)
+        }
+    };
+
+    let ready_step = async {
         if codex_auth_supported && let Some(auth) = link.codex_auth_status().await {
             if auth["type"] == "unauthenticated" {
                 return Ok((
                     EndpointHealth::NeedsLogin,
-                    agent_name,
-                    agent_version,
-                    capabilities,
                     Some(login_guidance(program.provider)),
                 ));
             }
             if let Some(auth_label) = format_codex_auth_detail(&auth) {
-                return Ok((
-                    EndpointHealth::Ready,
-                    agent_name,
-                    agent_version,
-                    capabilities,
-                    Some(auth_label),
-                ));
+                return Ok((EndpointHealth::Ready, Some(auth_label)));
             }
         }
 
-        let terminal_login = program.provider == Provider::Pi
-            && init["authMethods"].as_array().is_some_and(|methods| {
-                methods
-                    .iter()
-                    .any(|m| m["id"] == "pi_terminal_login" && m["type"] == "terminal")
-            });
-        let login_help = || {
-            if terminal_login {
-                "请在终端运行 pi-acp --terminal-login 配置模型服务商，然后重新检测。".to_owned()
-            } else {
-                login_guidance(program.provider)
-            }
-        };
         match link.new_probe(&probe_dir).await {
             Ok(payload)
                 if terminal_login
@@ -4649,38 +4706,20 @@ pub async fn probe_endpoint(program: &Program) -> EndpointProbe {
                         .models
                         .is_empty() =>
             {
-                Ok((
-                    EndpointHealth::NeedsLogin,
-                    agent_name,
-                    agent_version,
-                    capabilities,
-                    Some(login_help()),
-                ))
+                Ok((EndpointHealth::NeedsLogin, Some(login_help())))
             }
-            Ok(_) => Ok((
-                EndpointHealth::Ready,
-                agent_name,
-                agent_version,
-                capabilities,
-                None,
-            )),
+            Ok(_) => Ok((EndpointHealth::Ready, None)),
             Err(err)
                 if is_login_required_error(&err)
                     || (terminal_login && err.contains("Configure an API key")) =>
             {
-                Ok((
-                    EndpointHealth::NeedsLogin,
-                    agent_name,
-                    agent_version,
-                    capabilities,
-                    Some(login_help()),
-                ))
+                Ok((EndpointHealth::NeedsLogin, Some(login_help())))
             }
-            Err(err) => Err((err, Some((agent_name, agent_version, capabilities)))),
+            Err(err) => Err(err),
         }
     };
 
-    let outcome = timeout(Duration::from_secs(6), check).await;
+    let outcome = timeout(ready_timeout, ready_step).await;
     let stderr_diag = link
         .io
         .stderr_tail()
@@ -4688,7 +4727,7 @@ pub async fn probe_endpoint(program: &Program) -> EndpointProbe {
     link.close().await;
 
     match outcome {
-        Ok(Ok((health, agent_name, agent_version, capabilities, detail))) => EndpointProbe {
+        Ok(Ok((health, detail))) => EndpointProbe {
             health,
             executable_path: Some(exe_path),
             agent_name,
@@ -4696,9 +4735,7 @@ pub async fn probe_endpoint(program: &Program) -> EndpointProbe {
             capabilities,
             detail,
         },
-        Ok(Err((err, meta))) => {
-            let (agent_name, agent_version, capabilities) =
-                meta.unwrap_or((None, None, Vec::new()));
+        Ok(Err(err)) => {
             if is_login_required_error(&err) {
                 return EndpointProbe {
                     health: EndpointHealth::NeedsLogin,
@@ -4722,14 +4759,22 @@ pub async fn probe_endpoint(program: &Program) -> EndpointProbe {
                 detail: Some(detail),
             }
         }
-        Err(_) => EndpointProbe {
-            health: EndpointHealth::HandshakeFailed,
-            executable_path: Some(exe_path),
-            agent_name: None,
-            agent_version: None,
-            capabilities: Vec::new(),
-            detail: Some("ACP 握手探测超时。".into()),
-        },
+        Err(_) => {
+            let detail = match stderr_diag {
+                Some(diag) => {
+                    format!("ACP 握手已完成，但登录与会话就绪探测超时（{diag}）。")
+                }
+                None => "ACP 握手已完成，但登录与会话就绪探测超时。".into(),
+            };
+            EndpointProbe {
+                health: EndpointHealth::HandshakeFailed,
+                executable_path: Some(exe_path),
+                agent_name,
+                agent_version,
+                capabilities,
+                detail: Some(detail),
+            }
+        }
     }
 }
 
@@ -5757,6 +5802,97 @@ done
         std::fs::write(root.join("fail_init"), "").unwrap();
         let broken = engine.probe_endpoint();
         assert_eq!(broken.health, EndpointHealth::HandshakeFailed);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn probe_endpoint_separates_handshake_and_readiness_timeouts() {
+        use std::os::unix::fs::PermissionsExt;
+        assert!(PROBE_INIT_TIMEOUT >= Duration::from_secs(10));
+        assert!(PROBE_READY_TIMEOUT >= Duration::from_secs(20));
+
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&root).unwrap();
+        let agy = root.join("agy");
+        let script = r#"#!/bin/sh
+cd "$(dirname "$0")"
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+    case "$line" in
+    *initialize*)
+        if [ -f hang_init ]; then sleep 3; fi
+        echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocolVersion":1,"agentInfo":{"name":"Antigravity ACP Server","version":"1.6.2"},"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}}}}' ;;
+    *session/new*)
+        if [ -f slow_ready ]; then sleep 0.7; fi
+        if [ -f hang_ready ]; then sleep 3; fi
+        echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessionId":"probe-1"}}' ;;
+    esac
+done
+"#;
+        std::fs::write(&agy, script).unwrap();
+        std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let program = Program::from_path(Provider::Antigravity, agy).unwrap();
+
+        // Warm up the freshly created script once so macOS first-exec scanning
+        // does not skew the sub-second timeout assertions below.
+        let warmup =
+            probe_endpoint_with_timeouts(&program, Duration::from_secs(5), Duration::from_secs(5))
+                .await;
+        assert_eq!(warmup.health, EndpointHealth::Ready, "{warmup:?}");
+
+        // Slow readiness beyond init_timeout still succeeds within ready_timeout.
+        std::fs::write(root.join("slow_ready"), "").unwrap();
+        let ready = probe_endpoint_with_timeouts(
+            &program,
+            Duration::from_millis(500),
+            Duration::from_secs(3),
+        )
+        .await;
+        assert_eq!(ready.health, EndpointHealth::Ready, "{ready:?}");
+        assert_eq!(ready.agent_version.as_deref(), Some("1.6.2"));
+        let _ = std::fs::remove_file(root.join("slow_ready"));
+
+        // Readiness timeout preserves handshake metadata and reports a distinct message.
+        std::fs::write(root.join("hang_ready"), "").unwrap();
+        let ready_timeout = probe_endpoint_with_timeouts(
+            &program,
+            Duration::from_secs(2),
+            Duration::from_millis(250),
+        )
+        .await;
+        assert_eq!(
+            ready_timeout.health,
+            EndpointHealth::HandshakeFailed,
+            "{ready_timeout:?}"
+        );
+        assert_eq!(
+            ready_timeout.agent_name.as_deref(),
+            Some("Antigravity ACP Server")
+        );
+        assert_eq!(ready_timeout.agent_version.as_deref(), Some("1.6.2"));
+        assert!(ready_timeout.capabilities.contains(&"会话续接".to_owned()));
+        assert_eq!(
+            ready_timeout.detail.as_deref(),
+            Some("ACP 握手已完成，但登录与会话就绪探测超时。")
+        );
+        let _ = std::fs::remove_file(root.join("hang_ready"));
+
+        // Initialize timeout reports handshake timeout without metadata.
+        std::fs::write(root.join("hang_init"), "").unwrap();
+        let init_timeout = probe_endpoint_with_timeouts(
+            &program,
+            Duration::from_millis(250),
+            Duration::from_secs(2),
+        )
+        .await;
+        assert_eq!(
+            init_timeout.health,
+            EndpointHealth::HandshakeFailed,
+            "{init_timeout:?}"
+        );
+        assert_eq!(init_timeout.agent_name, None);
+        assert_eq!(init_timeout.detail.as_deref(), Some("ACP 握手探测超时。"));
 
         let _ = std::fs::remove_dir_all(&root);
     }

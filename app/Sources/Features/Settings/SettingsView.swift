@@ -776,6 +776,9 @@ struct SettingsView: View {
             case .needsLogin:
                 return "已握手 · 需在终端登录"
             case .handshakeFailed:
+                if (probe.agentName?.isEmpty == false) || (probe.agentVersion?.isEmpty == false) {
+                    return "ACP 就绪探测异常"
+                }
                 return "ACP 握手异常"
             case .missingBinary:
                 return "未找到可执行文件"
