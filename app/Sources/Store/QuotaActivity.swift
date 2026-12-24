@@ -2,7 +2,7 @@ import Foundation
 
 /// Each column is a local calendar week. Unmetered turns still count as activity.
 struct QuotaActivity {
-    static let weekCount = 20
+    static let weekCount = 40
 
     struct Day: Identifiable {
         let id: Date

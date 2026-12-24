@@ -25,7 +25,7 @@ struct UsageReportTests {
         let samples = [sample(.agy), sample(.codex, offset: 1), sample(.codex, reported: false),
                        sample(.codex, offset: first), sample(.codex, offset: first - 1)]
         let panel = QuotaActivity(samples, agents: [.codex], now: now, calendar: calendar)
-        #expect(panel.trend.count == 30 && panel.weeks.count == 20)
+        #expect(panel.trend.count == 30 && panel.weeks.count == 40)
         #expect(panel.month.calls == 2 && panel.month[.total] == 100)
         #expect(panel.month.partial(.total))
         #expect(panel.trend.first?.totals[.total] == 100)
@@ -40,7 +40,7 @@ struct UsageReportTests {
         let codex = Conversation("A", .codex, project: nil)
         let agy = Conversation("B", .agy, project: nil)
         let store = WorkbenchStore(chats: [codex, agy])
-        codex.usage = [sample(.codex).turn, sample(.codex, offset: -40 * 86400).turn]
+        codex.usage = [sample(.codex).turn, sample(.codex, offset: -250 * 86400).turn]
         agy.usage = [sample(.agy, offset: -86400, reported: false).turn]
         let samples = store.usageSamples
         let settings = UsageReport(samples, period: .month, agents: Set(UsageReport.agents), now: now)

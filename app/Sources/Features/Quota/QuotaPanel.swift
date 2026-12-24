@@ -20,6 +20,8 @@ import SwiftUI
     private var summarizedSnapshots: [UsageSample]?
     private var summarizedDay: Date?
 
+    var hasPi: Bool { agents.contains(.pi) }
+
     var visibleAgents: [Agent] {
         agents.filter { pools[$0]?.isEmpty == false }
     }
@@ -233,21 +235,39 @@ struct QuotaPanel: View {
     var body: some View {
         VStack(spacing: DS.Space.md) {
             header
-            HStack(spacing: DS.Space.xl) {
-                allowances
-                Rectangle().fill(DS.Color.notchTrack).frame(width: DS.Size.guideLineWidth / 2)
+            HStack(spacing: DS.Space.xxl) {
                 if let activity = model.activity {
-                    QuotaCharts(activity: activity)
+                    QuotaCharts(activity: activity, expanded: model.visibleAgents.isEmpty)
                 } else {
                     ProgressView()
-                        .frame(width: QuotaCharts.width)
+                        .frame(maxWidth: .infinity)
                         .accessibilityLabel("正在汇总用量")
                 }
+                if !model.visibleAgents.isEmpty {
+                    separator.frame(width: DS.Size.guideLineWidth)
+                    allowances
+                }
             }
-            .padding(.leading, DS.Space.xl)
-            .padding(.bottom, DS.Space.xl)
+            .frame(maxHeight: .infinity)
+            if model.hasPi {
+                separator.frame(height: DS.Size.guideLineWidth)
+                HStack(spacing: DS.Space.lg) {
+                    AgentBadge(agent: .pi)
+                    Text("Pi · API 余额")
+                    Spacer()
+                    Text("DeepSeek / ChatGPT")
+                    Text("ACP 未上报余额")
+                        .foregroundStyle(DS.Color.contentSecondary)
+                }
+                .padding(.top, DS.Space.md)
+                .help(model.messages[.pi] ?? "当前 Pi ACP 未提供上游账户余额")
+            } else if let notice = model.meteredNotice {
+                Text(notice).font(DS.Typography.caption)
+                    .foregroundStyle(DS.Color.contentSecondary)
+            }
         }
-        .padding(.horizontal, DS.Space.xl)
+        .padding(.horizontal, DS.Space.xxl)
+        .padding(.bottom, DS.Space.xxl)
         .frame(width: DS.Size.quotaWidth, height: DS.Size.quotaHeight)
         .font(DS.Typography.control.monospacedDigit())
         .foregroundStyle(DS.Color.contentPrimary)
@@ -295,7 +315,7 @@ struct QuotaPanel: View {
 
     private var header: some View {
         HStack(spacing: DS.Space.xs) {
-            Text("总览")
+            Text("用量统计")
                 .font(DS.Typography.title)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
@@ -323,60 +343,34 @@ struct QuotaPanel: View {
         .frame(height: DS.Size.barTop)
     }
 
+    private var separator: some View {
+        Rectangle().fill(DS.Color.notchTrack)
+    }
+
     private var allowances: some View {
-        let agents = model.visibleAgents
-        let pools = agents.flatMap { model.pools[$0] ?? [] }
-        let payAsYouGoNotice = model.meteredNotice
-        let meteredOnly = agents.isEmpty && payAsYouGoNotice != nil
-        return VStack(alignment: .leading, spacing: DS.Space.sm) {
-            HStack(spacing: DS.Space.lg) {
-                Text(meteredOnly ? "计费方式" : "剩余额度").frame(maxWidth: .infinity, alignment: .leading)
-                if !meteredOnly {
-                    Text("5 小时").frame(width: DS.Size.quotaMeterWidth, alignment: .trailing)
-                    Text("每周").frame(width: DS.Size.quotaMeterWidth, alignment: .trailing)
-                }
+        VStack(alignment: .leading, spacing: DS.Space.xl) {
+            Text("剩余额度").fontWeight(.semibold)
+            ViewThatFits(in: .vertical) {
+                allowanceRows.fixedSize(horizontal: false, vertical: true)
+                ScrollView { allowanceRows }
             }
-            .font(DS.Typography.caption)
-            .foregroundStyle(DS.Color.contentSecondary)
-            if agents.isEmpty {
-                Text(
-                    model.refreshing || model.updated == nil
-                        ? "正在查询额度…"
-                        : (payAsYouGoNotice ?? "暂无可用额度数据")
-                )
-                    .font(DS.Typography.control)
-                    .foregroundStyle(DS.Color.contentSecondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .help(model.refreshHelp)
-            } else {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(agents, id: \.self) { agent in
-                            ForEach(model.pools[agent] ?? [], id: \.id) { pool in
-                                let hasReset = pool.fiveHour?.resetsAt != nil || pool.weekly?.resetsAt != nil
-                                HStack(spacing: DS.Space.lg) {
-                                    identity(agent, pool: pool)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                    meter(pool.fiveHour, hasReset: hasReset)
-                                    meter(pool.weekly, hasReset: hasReset)
-                                }
-                                .frame(height: DS.Size.quotaRow)
-                            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var allowanceRows: some View {
+        VStack(alignment: .leading, spacing: DS.Space.xl) {
+            ForEach(model.visibleAgents.sorted { $0 == .agy && $1 != .agy }, id: \.self) { agent in
+                ForEach(model.pools[agent] ?? [], id: \.id) { pool in
+                    VStack(alignment: .leading, spacing: DS.Space.xs) {
+                        identity(agent, pool: pool)
+                        if let window = pool.fiveHour {
+                            meter("5 小时", window, DS.Color.quotaShort)
+                        }
+                        if let window = pool.weekly {
+                            meter("每周", window, DS.Color.quotaWeek)
                         }
                     }
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                if let payAsYouGoNotice {
-                    Text(payAsYouGoNotice)
-                        .font(DS.Typography.caption)
-                        .foregroundStyle(DS.Color.contentSecondary)
-                        .lineLimit(2)
-                        .help(payAsYouGoNotice)
-                } else if pools.contains(where: { $0.fiveHour == nil || $0.weekly == nil }) {
-                    Text("— 表示未上报该周期额度")
-                        .font(DS.Typography.caption)
-                        .foregroundStyle(DS.Color.contentSecondary)
                 }
             }
         }
@@ -385,8 +379,8 @@ struct QuotaPanel: View {
     private func identity(_ agent: Agent, pool: QuotaPool) -> some View {
         let label = pool.label ?? pool.id
         let name: String = switch (agent, label) {
-        case (.agy, "Gemini Models"): "Gemini 模型"
-        case (.agy, "Claude and GPT models"): "Claude 和 GPT"
+        case (.agy, "Gemini Models"): "Gemini"
+        case (.agy, "Claude and GPT models"): "Claude/GPT"
         case (_, _) where agent != .agy && model.pools[agent]?.count == 1: agent.rawValue
         default: label
         }
@@ -396,35 +390,30 @@ struct QuotaPanel: View {
         }
     }
 
-    private func meter(_ window: QuotaWindow?, hasReset: Bool) -> some View {
-        let reset = QuotaReset(window?.resetsAt)
-        let percent = UsageFormat.percent(window?.remaining)
-        let summary = window == nil ? "ACP 未上报该周期额度" : "剩余 " + percent
-        return VStack(alignment: .trailing, spacing: DS.Space.xs) {
-            HStack(spacing: DS.Space.xs) {
-                if let window {
-                    GeometryReader { proxy in
-                        Capsule().fill(DS.Color.notchTrack)
-                            .overlay(alignment: .leading) {
-                                Capsule().fill(DS.Color.contentPrimary)
-                                    .frame(width: proxy.size.width * window.remaining)
-                            }
+    private func meter(_ label: String, _ window: QuotaWindow, _ tint: Color) -> some View {
+        let reset = QuotaReset(window.resetsAt)
+        let percent = UsageFormat.percent(window.remaining)
+        let summary = "\(label)剩余 \(percent)" + (reset.map { " · \($0.full) 重置" } ?? "")
+        return HStack(spacing: DS.Space.sm) {
+            Text(label)
+                .font(DS.Typography.caption)
+                .foregroundStyle(DS.Color.contentSecondary)
+                .frame(width: DS.Size.quotaPeriodWidth, alignment: .leading)
+            GeometryReader { proxy in
+                Capsule().fill(DS.Color.notchTrack)
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(tint)
+                            .frame(width: proxy.size.width * min(1, max(0, window.remaining)))
                     }
-                    .frame(height: DS.Space.sm)
-                }
-                Text(percent)
-                    .frame(width: DS.Size.metricColumn, alignment: .trailing)
             }
-            if hasReset {
-                Text(reset.map { "\($0.short) 重置" } ?? " ")
-                    .font(DS.Typography.caption.monospacedDigit())
-                    .lineLimit(1)
-                    .accessibilityHidden(reset == nil)
-            }
+            .frame(height: DS.Space.md)
+            Text(percent).fontWeight(.semibold)
+                .frame(width: DS.Size.metricColumn, alignment: .trailing)
         }
-        .foregroundStyle(DS.Color.contentSecondary)
-        .frame(width: DS.Size.quotaMeterWidth, alignment: .trailing)
-        .help(summary + (reset.map { " · \($0.full) 重置" } ?? ""))
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(summary)
+        .help(summary)
     }
 }
 
