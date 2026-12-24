@@ -58,6 +58,7 @@ struct SettingsView: View {
     @State private var agentProbes: [Agent: EndpointProbe] = [:]
     @State private var probingAgents: Set<Agent> = []
     @State private var reloadNotices: [Agent: String] = [:]
+    @State private var copiedInstallAgent: Agent?
     @State private var showingDesignLab = false
 
     var body: some View {
@@ -415,12 +416,39 @@ struct SettingsView: View {
             }
 
             if let summaryLine = probeDetailSummary(for: agent, probe: liveProbe) {
-                Text(summaryLine)
-                    .font(DS.Typography.caption)
-                    .foregroundStyle(
-                        liveProbe?.health == .ready ? DS.Color.contentSecondary : DS.Color.contentPrimary
-                    )
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .top, spacing: DS.Space.md) {
+                    Text(summaryLine)
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(
+                            liveProbe?.health == .ready ? DS.Color.contentSecondary : DS.Color.contentPrimary
+                        )
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Spacer(minLength: 0)
+
+                    if let installCmd = managedAdapterInstallCommand(for: agent),
+                       liveProbe?.health == .missingBinary || (!localProbe.exists && liveProbe == nil) {
+                        let copied = copiedInstallAgent == agent
+                        ActionButton(
+                            copied ? "已复制命令" : "复制安装命令",
+                            systemImage: copied ? "checkmark" : "doc.on.doc",
+                            variant: .secondary,
+                            size: .compact
+                        ) {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(installCmd, forType: .string)
+                            copiedInstallAgent = agent
+                            Task {
+                                try? await Task.sleep(for: .seconds(2))
+                                if copiedInstallAgent == agent {
+                                    copiedInstallAgent = nil
+                                }
+                            }
+                        }
+                        .fixedSize()
+                        .help("复制受管适配器安装命令：\(installCmd)")
+                    }
+                }
             }
 
             if let notice = reloadNotices[agent], !notice.isEmpty {
@@ -669,6 +697,14 @@ struct SettingsView: View {
         return localExists ? "已检测到可执行文件" : "未找到可执行文件"
     }
 
+    private func managedAdapterInstallCommand(for agent: Agent) -> String? {
+        switch agent {
+        case .codex: "./scripts/install-codex-acp.sh"
+        case .pi: "./scripts/install-pi-acp.sh"
+        case .agy, .grok: nil
+        }
+    }
+
     private func probeDetailSummary(for agent: Agent, probe: EndpointProbe?) -> String? {
         guard let probe else { return nil }
         switch probe.health {
@@ -676,6 +712,9 @@ struct SettingsView: View {
             var parts: [String] = []
             if let name = probe.agentName, !name.isEmpty {
                 parts.append(name)
+            }
+            if let auth = probe.detail, !auth.isEmpty {
+                parts.append("认证：\(auth)")
             }
             if !probe.capabilities.isEmpty {
                 parts.append("支持：" + probe.capabilities.joined(separator: " · "))

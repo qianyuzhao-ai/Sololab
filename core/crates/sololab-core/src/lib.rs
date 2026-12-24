@@ -521,7 +521,10 @@ impl Engine {
         let program = executable
             .map(PathBuf::from)
             .or_else(|| prompt::find_binary(binary))
-            .ok_or_else(|| format!("未找到 {binary}，请在设置中指定 ACP 入口。"))
+            .ok_or_else(|| match provider {
+                Provider::Codex => "未找到 codex-acp 适配器，请在仓库根目录运行 ./scripts/install-codex-acp.sh 安装受管适配器，或在设置中指定路径。".into(),
+                _ => format!("未找到 {binary}，请在设置中指定 ACP 入口。"),
+            })
             .and_then(|path| {
                 if !path.is_absolute() {
                     return Err("请指定 ACP 入口的绝对路径。".into());
@@ -529,7 +532,7 @@ impl Engine {
                 if provider == Provider::Codex
                     && path.file_name().is_some_and(|name| name == "codex")
                 {
-                    return Err("Codex 需要 codex-acp 适配器，不能直接启动 codex。".into());
+                    return Err("Codex 需要 codex-acp 适配器，不能直接启动 codex；请在仓库根目录运行 ./scripts/install-codex-acp.sh 安装受管适配器。".into());
                 }
                 if provider == Provider::Pi && path.file_name().is_some_and(|name| name == "pi") {
                     return Err("Pi 需要 pi-acp 适配器，不能直接启动 pi。".into());

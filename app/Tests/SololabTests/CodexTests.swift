@@ -530,6 +530,138 @@ import Testing
         #expect(kill(warmPid, 0) != 0)
     }
 
+    @Test func fourLevelProbeHotReloadProviderMismatchAndApiKeyQuota() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // 1. Misconfigured raw `codex` binary reports MissingBinary with install-codex-acp.sh guidance.
+        let rawCodex = root.appendingPathComponent("codex")
+        let store = WorkbenchStore(chats: [])
+        store.addProject(root)
+        store.newChat(in: root.lastPathComponent, agent: .codex)
+        let engine = RustCoreEngineClient(store: store, endpoints: [.codex: rawCodex])
+        defer { engine.shutdown() }
+
+        let missingProbe = await engine.probeEndpoint(for: .codex)
+        #expect(missingProbe.health == .missingBinary)
+        #expect(missingProbe.detail?.contains("install-codex-acp.sh") == true)
+
+        // 2. Broken adapter reports HandshakeFailed with redacted stderr diagnostic.
+        let adapter = root.appendingPathComponent("codex-acp")
+        let script = #"""
+        #!/bin/sh
+        cd "$(dirname "$0")"
+        if test -f fail_handshake; then
+            echo "fatal: OPENAI_API_KEY=sk-secret-value-123456 failed handshake" >&2
+            exit 1
+        fi
+        while IFS= read -r line; do
+            id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+            case "$line" in
+            *initialize*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocolVersion":1,"agentInfo":{"name":"@agentclientprotocol/codex-acp","version":"2.16.1"},"agentCapabilities":{"loadSession":true,"quota":{},"promptCapabilities":{"image":true,"embeddedContext":true},"sessionCapabilities":{"list":{},"close":{},"rewind":{},"fork":{}}},"_meta":{"sessionRead":{"supported":true},"steering":{"supported":true},"jetbrains":{"air":{"version":1,"capabilities":["sessionIndex","sessionArchive"]}}}}}' ;;
+            *"authentication/status"*)
+                if test -f unauth; then
+                    echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"type":"unauthenticated"}}'
+                elif test -f apikey_mode; then
+                    echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"type":"api-key"}}'
+                else
+                    echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"type":"chat-gpt","email":"dev@example.com"}}'
+                fi ;;
+            *"quota/status"*)
+                if test -f apikey_mode; then
+                    echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"pools":[]}}'
+                else
+                    echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"pools":[{"poolId":"codex","meters":[{"window":"PT5H","usedPercent":15,"resetsAt":"2026-12-24T16:00:00Z"},{"window":"P7D","usedPercent":30,"resetsAt":"2026-12-29T00:00:00Z"}]}]}}'
+                fi ;;
+            *"session/list"*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessions":[{"sessionId":"cx-provider","cwd":"'"$PWD"'","updatedAt":"1"}]}}' ;;
+            *"_session/read"*)
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-provider","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"old"}}}}'
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-provider","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"answer"}}}}'
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{}}' ;;
+            *"session/load"*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"error":{"code":-32600,"message":"Invalid request","data":{"reason":"model_provider_mismatch","sessionId":"cx-provider","modelProvider":"azure","currentModelProvider":"openai"}}}' ;;
+            *"session/new"*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessionId":"cx-live","configOptions":[{"id":"model","category":"model","currentValue":"gpt-5","options":[{"value":"gpt-5","name":"GPT-5"}]}]}}' ;;
+            *"session/prompt"*)
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-live","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hot-reload-ok"}}}}'
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"stopReason":"end_turn"}}' ;;
+            *"session/close"*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{}}' ;;
+            *) exit 1 ;;
+            esac
+        done
+        """#
+        try script.write(to: adapter, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: adapter.path)
+
+        let failFlag = root.appendingPathComponent("fail_handshake")
+        try Data().write(to: failFlag)
+        let brokenReload = await engine.reloadEndpoint(adapter, for: .codex)
+        #expect(!brokenReload.deferred && brokenReload.probe.health == .handshakeFailed)
+        #expect(brokenReload.probe.detail?.contains("sk-secret-value-123456") == false)
+        try FileManager.default.removeItem(at: failFlag)
+
+        // 3. NeedsLogin via sessionless authentication/status distinguishes ChatGPT login & API Key.
+        let unauthFlag = root.appendingPathComponent("unauth")
+        try Data().write(to: unauthFlag)
+        let unauthProbe = await engine.probeEndpoint(for: .codex)
+        #expect(unauthProbe.health == .needsLogin)
+        #expect(unauthProbe.detail?.contains("codex login") == true)
+        #expect(unauthProbe.detail?.contains("OPENAI_API_KEY") == true)
+        try FileManager.default.removeItem(at: unauthFlag)
+
+        // 4. Hot-reload into Ready state populates capabilities, catalog, and works without app restart.
+        let readyReload = await engine.reloadEndpoint(adapter, for: .codex)
+        #expect(!readyReload.deferred && readyReload.probe.health == .ready)
+        #expect(readyReload.probe.agentVersion == "2.16.1")
+        #expect(readyReload.probe.detail?.contains("ChatGPT") == true)
+        for expectedCap in ["无锁历史读取", "原生归档", "运行中插话", "原地回退", "会话分叉", "配额查询", "Chrome 协同"] {
+            #expect(readyReload.probe.capabilities.contains(expectedCap))
+        }
+        #expect(store.agentCatalogs[.codex]?.models.first?.id == "gpt-5")
+
+        // Send a message right after hot-reload without restarting the app.
+        let liveChat = store.current
+        liveChat.draft = "verify hot reload"
+        engine.send(liveChat)
+        for _ in 0..<400 where liveChat.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(liveChat.blocks == [.prompt("verify hot reload", []), .prose("hot-reload-ok")])
+
+        // 5. Quota calibration: subscription dual windows vs API Key pay-as-you-go empty pools.
+        let quotaModel = QuotaModel(engine: engine)
+        await quotaModel.refresh()
+        #expect(quotaModel.pools[.codex]?.first?.fiveHour?.remaining == 0.85)
+        #expect(quotaModel.pools[.codex]?.first?.weekly?.remaining == 0.70)
+
+        let apiKeyFlag = root.appendingPathComponent("apikey_mode")
+        try Data().write(to: apiKeyFlag)
+        await quotaModel.refresh()
+        #expect(quotaModel.pools[.codex] == nil)
+        #expect(quotaModel.messages[.codex] == "当前账号采用 API 按量计费，无固定周期额度上限")
+
+        // 6. Cross-Model-Provider resume keeps _session/read history readable and preserves draft on send.
+        let mismatchChat = try #require(store.chats.first { $0.native?.sessionId == "cx-provider" })
+        await engine.sync(mismatchChat)
+        #expect(mismatchChat.blocks == [.prompt("old", []), .prose("answer")])
+        let draftFile = root.appendingPathComponent("spec.md")
+        try "spec".write(to: draftFile, atomically: true, encoding: .utf8)
+        mismatchChat.draft = "尝试跨服务商续接"
+        mismatchChat.files = [draftFile.path]
+        engine.send(mismatchChat)
+        for _ in 0..<400 where mismatchChat.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!mismatchChat.running)
+        #expect(mismatchChat.draft == "尝试跨服务商续接" && mismatchChat.files == [draftFile.path])
+        #expect(mismatchChat.blocks.contains {
+            if case let .note(text) = $0 {
+                return text.contains("另一模型服务商（azure）") && text.contains("只读查看")
+            }
+            return false
+        })
+    }
+
     // Use a disposable external ACP session. Only load the supplied ID.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SOLOLAB_CODEX_TEST_ID"] != nil))
     func liveCodexHistory() async throws {

@@ -317,6 +317,10 @@ struct QuotaPanel: View {
     private var allowances: some View {
         let agents = model.visibleAgents
         let pools = agents.flatMap { model.pools[$0] ?? [] }
+        let payAsYouGoNotice = Agent.allCases.compactMap { agent -> String? in
+            guard let msg = model.messages[agent], msg.contains("按量计费") else { return nil }
+            return agents.isEmpty ? msg : "\(agent.rawValue)：\(msg)"
+        }.first
         return VStack(alignment: .leading, spacing: DS.Space.sm) {
             HStack(spacing: DS.Space.lg) {
                 Text("剩余额度").frame(maxWidth: .infinity, alignment: .leading)
@@ -326,9 +330,14 @@ struct QuotaPanel: View {
             .font(DS.Typography.caption)
             .foregroundStyle(DS.Color.contentSecondary)
             if agents.isEmpty {
-                Text(model.refreshing || model.updated == nil ? "正在查询额度…" : "暂无可用额度数据")
+                Text(
+                    model.refreshing || model.updated == nil
+                        ? "正在查询额度…"
+                        : (payAsYouGoNotice ?? "暂无可用额度数据")
+                )
                     .font(DS.Typography.control)
                     .foregroundStyle(DS.Color.contentSecondary)
+                    .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .help(model.refreshHelp)
             } else {
@@ -349,7 +358,12 @@ struct QuotaPanel: View {
                     }
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                if pools.contains(where: { $0.fiveHour == nil || $0.weekly == nil }) {
+                if let payAsYouGoNotice {
+                    Text(payAsYouGoNotice)
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(DS.Color.contentSecondary)
+                        .lineLimit(1)
+                } else if pools.contains(where: { $0.fiveHour == nil || $0.weekly == nil }) {
                     Text("— 表示未上报该周期额度")
                         .font(DS.Typography.caption)
                         .foregroundStyle(DS.Color.contentSecondary)

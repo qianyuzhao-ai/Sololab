@@ -46,6 +46,7 @@ struct Link {
     can_load: bool,
     can_list: bool,
     can_query_quota: bool,
+    can_query_auth_status: bool,
     grok_shell: bool,
     pi_session_stats: bool,
     can_read_session: bool,
@@ -357,6 +358,7 @@ impl Link {
             can_load: false,
             can_list: false,
             can_query_quota: false,
+            can_query_auth_status: false,
             grok_shell: false,
             pi_session_stats: false,
             can_read_session: false,
@@ -497,6 +499,13 @@ impl Link {
         Ok(report)
     }
 
+    async fn codex_auth_status(&mut self) -> Option<Value> {
+        self.send("authentication/status", json!({})).ok()?;
+        let res = self.response().await.ok()?;
+        res.get("type").and_then(Value::as_str)?;
+        Some(res)
+    }
+
     async fn handshake(&mut self) -> Result<()> {
         self.handshake_inner(false).await
     }
@@ -541,6 +550,9 @@ impl Link {
             && init["agentInfo"]["name"] == "pi-acp"
             && init["agentInfo"]["version"] == "0.0.36";
         self.can_query_quota = init["agentCapabilities"]["quota"].is_object();
+        self.can_query_auth_status = self.provider == Provider::Codex
+            && (init["agentInfo"]["name"] == "@agentclientprotocol/codex-acp"
+                || init["_meta"]["sessionRead"]["supported"] == true);
         self.can_list = init["agentCapabilities"]["sessionCapabilities"]["list"].is_object();
         self.can_read_session = init["_meta"]["sessionRead"]["supported"] == true;
         self.can_close_session =
@@ -1112,8 +1124,52 @@ impl Link {
 }
 
 fn error_text(error: &Value) -> String {
+    let reason = error["data"]["reason"].as_str().unwrap_or("");
+    match reason {
+        "model_provider_mismatch" => {
+            let origin = error["data"]["modelProvider"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("另一模型服务商");
+            if let Some(current) = error["data"]["currentModelProvider"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+            {
+                return format!(
+                    "该会话由另一模型服务商（{origin}）创建，无法在当前认证配置（{current}）下续接；历史记录仍可只读查看。"
+                );
+            }
+            return format!(
+                "该会话由另一模型服务商（{origin}）创建，无法在当前认证配置下续接；历史记录仍可只读查看。"
+            );
+        }
+        "model_provider_not_configured" => {
+            let origin = error["data"]["modelProvider"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("另一模型服务商");
+            return format!(
+                "该会话由未配置的模型服务商（{origin}）创建，无法在当前认证配置下续接；历史记录仍可只读查看。"
+            );
+        }
+        "model_provider_policy_conflict" => {
+            let origin = error["data"]["modelProvider"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("另一模型服务商");
+            return format!(
+                "该会话所属模型服务商（{origin}）与当前认证策略冲突，无法续接；历史记录仍可只读查看。"
+            );
+        }
+        _ => {}
+    }
     let message = error["message"].as_str().unwrap_or("ACP 请求失败");
-    if error["code"] == -32000 {
+    if message.contains("Cannot change this thread's model provider")
+        || message.contains("This chat uses model provider")
+    {
+        return "该会话由另一模型服务商创建，无法在当前认证配置下续接；历史记录仍可只读查看。".into();
+    }
+    if error["code"] == -32000 || reason == "auth_required" {
         format!("{message}，请先通过对应 CLI 完成登录。")
     } else {
         message.into()
@@ -2847,7 +2903,26 @@ impl Catalog {
         self.read(program, async |client| {
             if client.can_query_quota {
                 client.send("quota/status", json!({}))?;
-                return Ok(super::usage::parse_quota(&client.response().await?));
+                let pools = match super::usage::parse_quota(&client.response().await?) {
+                    Ok(rows) => rows,
+                    Err(err) => return Ok(Err(err)),
+                };
+                if pools.is_empty() && client.can_query_auth_status {
+                    if let Some(auth) = client.codex_auth_status().await {
+                        match auth["type"].as_str() {
+                            Some("unauthenticated") => {
+                                return Ok(Err(login_guidance(Provider::Codex)));
+                            }
+                            Some("api-key" | "gateway") => {
+                                return Ok(Err(
+                                    "当前账号采用 API 按量计费，无固定周期额度上限".into(),
+                                ));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                return Ok(Ok(pools));
             }
             // Grok Shell exposes a read-only billing extension. Other Grok
             // ACP servers can return -32601 for this method.
@@ -3007,20 +3082,40 @@ fn is_login_required_error(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
     message.contains("请先通过对应 CLI 完成登录")
         || message.contains("未登录")
+        || message.contains("尚未完成认证")
         || lower.contains("not logged in")
         || lower.contains("unauthenticated")
         || lower.contains("unauthorized")
         || lower.contains("authentication required")
+        || lower.contains("auth_required")
         || lower.contains("sign in")
         || lower.contains("login required")
+        || lower.contains("codex login")
 }
 
 fn login_guidance(provider: Provider) -> String {
     match provider {
         Provider::Antigravity => "尚未完成登录，请在终端运行 agy 登录账号后点击「重新检测」。".into(),
-        Provider::Codex => "尚未完成登录，请在终端完成 Codex 认证后点击「重新检测」。".into(),
+        Provider::Codex => {
+            "尚未完成认证，请在终端运行 codex login 登录 ChatGPT 账号，或配置 CODEX_API_KEY / OPENAI_API_KEY 后点击「重新检测」。".into()
+        }
         Provider::Grok => "尚未完成登录，请在终端运行 grok 登录账号后点击「重新检测」。".into(),
         Provider::Pi => "尚未配置可用模型或登录，请在终端运行 pi 完成配置后点击「重新检测」。".into(),
+    }
+}
+
+fn format_codex_auth_detail(auth: &Value) -> Option<String> {
+    match auth["type"].as_str()? {
+        "chat-gpt" => match auth["email"].as_str().filter(|s| !s.is_empty()) {
+            Some(email) => Some(format!("ChatGPT 账号（{email}）")),
+            None => Some("ChatGPT 账号".into()),
+        },
+        "api-key" => Some("API Key 按量计费".into()),
+        "gateway" => match auth["name"].as_str().filter(|s| !s.is_empty()) {
+            Some(name) => Some(format!("自定义 Gateway（{name}）")),
+            None => Some("自定义 Gateway".into()),
+        },
+        _ => None,
     }
 }
 
@@ -3035,6 +3130,12 @@ fn summarize_capabilities(provider: Provider, init: &Value) -> Vec<String> {
     if session_caps["list"].is_object() {
         caps.push("历史同步".into());
     }
+    if init["_meta"]["sessionRead"]["supported"] == true {
+        caps.push("无锁历史读取".into());
+    }
+    if parse_archive_protocol(init) != ArchiveProtocol::None {
+        caps.push("原生归档".into());
+    }
     if prompts["image"] == true {
         caps.push("图片".into());
     }
@@ -3043,6 +3144,12 @@ fn summarize_capabilities(provider: Provider, init: &Value) -> Vec<String> {
     }
     if prompts["embeddedContext"] == true {
         caps.push("内嵌上下文".into());
+    }
+    if init["_meta"]["steering"]["supported"] == true {
+        caps.push("运行中插话".into());
+    }
+    if session_caps["rewind"].is_object() {
+        caps.push("原地回退".into());
     }
     if session_caps["fork"].is_object() {
         caps.push("会话分叉".into());
@@ -3087,9 +3194,24 @@ pub async fn probe_endpoint(program: &Program) -> EndpointProbe {
     };
 
     let check = async {
+        let client_capabilities = if program.provider == Provider::Codex {
+            json!({
+                "plan": {},
+                "_meta": {
+                    "jetbrains": {
+                        "air": {
+                            "version": 1,
+                            "capabilities": ["sessionIndex"]
+                        }
+                    }
+                }
+            })
+        } else {
+            json!({"plan": {}})
+        };
         link.send(
             "initialize",
-            json!({"protocolVersion": 1, "clientCapabilities": {"plan": {}}}),
+            json!({"protocolVersion": 1, "clientCapabilities": client_capabilities}),
         )
         .map_err(|e| (e, None))?;
         let init = link.response().await.map_err(|e| (e, None))?;
@@ -3107,6 +3229,29 @@ pub async fn probe_endpoint(program: &Program) -> EndpointProbe {
         let capabilities = summarize_capabilities(program.provider, &init);
         link.can_close_session =
             init["agentCapabilities"]["sessionCapabilities"]["close"].is_object();
+        let codex_auth_supported = program.provider == Provider::Codex
+            && (init["agentInfo"]["name"] == "@agentclientprotocol/codex-acp"
+                || init["_meta"]["sessionRead"]["supported"] == true);
+        if codex_auth_supported && let Some(auth) = link.codex_auth_status().await {
+            if auth["type"] == "unauthenticated" {
+                return Ok((
+                    EndpointHealth::NeedsLogin,
+                    agent_name,
+                    agent_version,
+                    capabilities,
+                    Some(login_guidance(program.provider)),
+                ));
+            }
+            if let Some(auth_label) = format_codex_auth_detail(&auth) {
+                return Ok((
+                    EndpointHealth::Ready,
+                    agent_name,
+                    agent_version,
+                    capabilities,
+                    Some(auth_label),
+                ));
+            }
+        }
 
         match link.new_probe(&probe_dir).await {
             Ok(_) => Ok((
