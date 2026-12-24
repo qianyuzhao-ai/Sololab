@@ -156,7 +156,7 @@ struct Composer: View {
             if slashPicker.isVisible {
                 SlashSkillPickerPanel(
                     picker: slashPicker,
-                    onSelect: { skill in applySkill(skill) }
+                    onSelect: { entry in applySkill(entry) }
                 )
                 .transition(.opacity)
             }
@@ -487,7 +487,7 @@ struct Composer: View {
             return slashPicker.moveDown()
         case .confirm:
             guard let selected = slashPicker.selectedItem() else { return false }
-            applySkill(selected.item)
+            applySkill(selected)
             return true
         case .dismiss:
             dismissedSlashDraft = chat.draft
@@ -496,10 +496,10 @@ struct Composer: View {
         }
     }
 
-    private func applySkill(_ skill: SlashCommandItem) {
+    private func applySkill(_ entry: SlashPickerItem) {
         dismissedSlashDraft = nil
         slashPicker.clear()
-        chat.draft = "/\(skill.name) "
+        chat.draft = SkillCatalog.insertionDraft(for: entry, agent: chat.agent)
     }
 }
 
@@ -785,7 +785,7 @@ private struct SlashSkillPickerPanel: View {
     private static let topAnchorID = "slash-picker-top"
 
     let picker: SlashPickerState
-    let onSelect: (SlashCommandItem) -> Void
+    let onSelect: (SlashPickerItem) -> Void
 
     private var listViewportHeight: CGFloat {
         let sections = picker.sections
@@ -948,7 +948,7 @@ private struct SlashPickerRow: View, Equatable {
     let entry: SlashPickerItem
     let isSelected: Bool
     let onHover: (Int) -> Void
-    let onSelect: (SlashCommandItem) -> Void
+    let onSelect: (SlashPickerItem) -> Void
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.index == rhs.index && lhs.entry == rhs.entry && lhs.isSelected == rhs.isSelected
@@ -956,7 +956,7 @@ private struct SlashPickerRow: View, Equatable {
 
     var body: some View {
         Button {
-            onSelect(entry.item)
+            onSelect(entry)
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: DS.Space.md) {
                 HStack(alignment: .firstTextBaseline, spacing: DS.Space.xs) {

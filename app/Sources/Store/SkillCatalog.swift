@@ -70,7 +70,7 @@ enum SkillCatalog {
     @MainActor private(set) static var localSkillsRevision: Int = 0
 
     private static let codexEphemeralCommands: Set<String> = [
-        "status", "mcp", "skills", "plan", "compact", "rename", "logout"
+        "status", "mcp", "skills", "compact", "rename", "logout"
     ]
     private static let agyEphemeralCommands: Set<String> = [
         "usage", "compact", "status", "help", "skills", "mcp", "model", "rename", "clear", "logout"
@@ -103,6 +103,19 @@ enum SkillCatalog {
         "schedule": ("设置一次性计时器或周期性执行指令", "<定时或周期指令>"),
         "usage": ("查询当前账号 5 小时与每周模型池剩余配额", "")
     ]
+    private static let codexCommandGuides: [String: (summary: String, hint: String)] = [
+        "status": ("查看当前会话模型配置、连接状态与 Token 用量", ""),
+        "mcp": ("查看 MCP 服务连接状态，或执行 reconnect 重连", "[reconnect]"),
+        "skills": ("列出当前工作区已加载的可用 Skills", ""),
+        "compact": ("压缩并摘要当前对话上下文以释放窗口空间", "[可选压缩重点]"),
+        "review": ("审查当前未提交代码改动，可附带自定义审查要求", "[可选审查要求]"),
+        "review-branch": ("对比指定基准分支执行代码审查", "<目标分支名>"),
+        "review-commit": ("针对指定 Git 提交执行代码审查", "<commit SHA>"),
+        "goal": ("设定、暂停、恢复或清除持续推进的会话目标", "[<目标描述>|clear|pause|resume]"),
+        "plan": ("切换审慎规划模式，或附带目标直接制定实施计划", "[可选规划目标]"),
+        "rename": ("重命名当前 Codex 会话标题", "<新会话标题>"),
+        "logout": ("退出当前 Codex 登录账号", "")
+    ]
     private static let grokBuiltinCommands: Set<String> = [
         "compact", "always-approve", "memory", "flush", "dream",
         "context", "session-info", "feedback", "deep-research", "workflow",
@@ -131,13 +144,38 @@ enum SkillCatalog {
         return token.isEmpty ? nil : String(token).lowercased()
     }
 
+    /// Extracts trailing argument text after `/command` (trimmed).
+    private static func trailingSlashArguments(in text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("/") else { return "" }
+        let afterSlash = trimmed.dropFirst()
+        let afterCommand = afterSlash.drop { !$0.isWhitespace && !$0.isNewline }
+        return afterCommand.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// Returns true for built-in CLI inspection/control slash commands that CLIs execute
     /// transiently without persisting a turn in session history replay.
     static func isEphemeralSlashCommand(_ text: String, for agent: Agent) -> Bool {
         guard let command = leadingSlashCommandName(in: text) else { return false }
         switch agent {
         case .codex:
-            return codexEphemeralCommands.contains(command)
+            if command.hasPrefix("$") { return false }
+            if codexEphemeralCommands.contains(command) { return true }
+            let args = trailingSlashArguments(in: text)
+            switch command {
+            case "plan":
+                // Bare `/plan` toggles collaborationMode locally in codex-acp without starting a turn;
+                // `/plan <objective>` enters the transcript (with outputRequiresTranscript / reconcile_history safety).
+                return args.isEmpty
+            case "goal":
+                let lower = args.lowercased()
+                return lower.isEmpty || lower == "pause" || lower == "clear"
+            case "review-branch", "review-commit":
+                // Missing required target prints local usage help without starting a Codex turn.
+                return args.isEmpty
+            default:
+                return false
+            }
         case .agy:
             return agyEphemeralCommands.contains(command)
         case .grok:
@@ -210,7 +248,14 @@ enum SkillCatalog {
                 let key = item.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                 guard !key.isEmpty, seenExact.insert(key).inserted else { continue }
                 let kind = classifyACPItem(item, lowercasedName: key, for: agent)
-                let guide = (agent == .agy && kind == .command) ? agyCommandGuides[key] : nil
+                let guide: (summary: String, hint: String)? = {
+                    guard kind == .command else { return nil }
+                    switch agent {
+                    case .agy: return agyCommandGuides[key]
+                    case .codex: return codexCommandGuides[key]
+                    case .grok, .pi: return nil
+                    }
+                }()
                 let resolvedDescription = guide?.summary ?? item.description
                 let resolvedHint = !item.inputHint.isEmpty ? item.inputHint : (guide?.hint ?? "")
                 let entry = SlashPickerItem(
@@ -268,7 +313,13 @@ enum SkillCatalog {
         } ?? catalogCommands.first {
             $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == command
         }
-        let fallbackHint = (agent == .agy) ? (agyCommandGuides[command]?.hint ?? "") : ""
+        let fallbackHint: String = {
+            switch agent {
+            case .agy: return agyCommandGuides[command]?.hint ?? ""
+            case .codex: return codexCommandGuides[command]?.hint ?? ""
+            case .grok, .pi: return ""
+            }
+        }()
         let rawHint = !(acpMatch?.inputHint.isEmpty ?? true) ? (acpMatch?.inputHint ?? "") : fallbackHint
         let argumentHint = (hasTrailingSpace && !hasTypedArguments && !rawHint.isEmpty) ? rawHint : nil
         let showBrowserHint = (agent == .agy && command == "browser")
@@ -276,6 +327,18 @@ enum SkillCatalog {
             return nil
         }
         return (command, argumentHint, showBrowserHint)
+    }
+
+    /// Builds the exact composer text inserted when selecting an item from `SlashSkillPickerPanel`.
+    /// Codex skills use the `/$<skill>` trigger syntax so both ACP-advertised `$skill` items and
+    /// locally discovered `.agents/skills` items activate Codex skills reliably.
+    static func insertionDraft(for entry: SlashPickerItem, agent: Agent) -> String {
+        let trimmed = entry.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if agent == .codex && entry.kind == .skill {
+            let bare = trimmed.hasPrefix("$") ? String(trimmed.dropFirst()) : trimmed
+            return "/$\(bare) "
+        }
+        return "/\(trimmed) "
     }
 
     static func filter(

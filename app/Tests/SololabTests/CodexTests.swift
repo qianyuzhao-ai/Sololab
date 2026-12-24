@@ -796,6 +796,132 @@ import Testing
         #expect(chat.speed == "off")
     }
 
+    @Test func slashCommandsInputHintsExplicitClearSkillTriggerAndReviewPersistence() async throws {
+        // 1. Verify Codex command classification, ACP input.hint preservation, fallback hints, and `/$<skill>` insertion.
+        let acpCommands = [
+            SlashCommandItem(name: "status", description: "Display status"),
+            SlashCommandItem(name: "mcp", description: "MCP servers", inputHint: "[reconnect]"),
+            SlashCommandItem(name: "compact", description: "Summarize conversation"),
+            SlashCommandItem(name: "review", description: "Review changes", inputHint: "optional review instructions"),
+            SlashCommandItem(name: "review-branch", description: "Review branch", inputHint: "branch name"),
+            SlashCommandItem(name: "review-commit", description: "Review commit", inputHint: "commit sha"),
+            SlashCommandItem(name: "goal", description: "Set goal", inputHint: "[<objective>|clear|pause|resume]"),
+            SlashCommandItem(name: "$taste-design", description: "ACP reported skill")
+        ]
+        let localSkills = [
+            SlashCommandItem(name: "taste-design", description: "Duplicate local copy"),
+            SlashCommandItem(name: "local-only-skill", description: "Project .agents/skills item")
+        ]
+        let sections = SkillCatalog.groupedSections(
+            agent: .codex,
+            chatCommands: acpCommands,
+            catalogCommands: [],
+            localSkills: localSkills
+        )
+        #expect(sections.commands.map(\.name) == ["status", "mcp", "compact", "review", "review-branch", "review-commit", "goal"])
+        // Deduplicates `$taste-design` against `taste-design` and preserves `local-only-skill`.
+        #expect(sections.skills.map(\.name) == ["$taste-design", "local-only-skill"])
+        // Both ACP and local skills insert `/$<skill> ` trigger syntax for codex-acp.
+        #expect(SkillCatalog.insertionDraft(for: sections.skills[0], agent: .codex) == "/$taste-design ")
+        #expect(SkillCatalog.insertionDraft(for: sections.skills[1], agent: .codex) == "/$local-only-skill ")
+        #expect(SkillCatalog.insertionDraft(for: sections.commands[4], agent: .codex) == "/review-branch ")
+
+        // Parameter hint context works for both ACP `input.hint` and fallback `/compact` hint.
+        let branchHint = SkillCatalog.activeCommandContext(
+            in: "/review-branch ",
+            agent: .codex,
+            chatCommands: acpCommands,
+            catalogCommands: []
+        )
+        #expect(branchHint?.argumentHint == "branch name")
+        let compactHint = SkillCatalog.activeCommandContext(
+            in: "/compact ",
+            agent: .codex,
+            chatCommands: acpCommands,
+            catalogCommands: []
+        )
+        #expect(compactHint?.argumentHint == "[可选压缩重点]")
+
+        // Ephemeral vs persistent routing boundaries.
+        for ephemeral in ["/status", "/mcp", "/mcp reconnect", "/skills", "/compact", "/rename foo", "/logout", "/plan", "/goal", "/goal pause", "/goal clear", "/review-branch", "/review-commit"] {
+            #expect(SkillCatalog.isEphemeralSlashCommand(ephemeral, for: .codex))
+        }
+        for persistent in ["/review", "/review focus on concurrency", "/review-branch main", "/review-commit a1b2c3d", "/goal ship V2", "/goal resume", "/plan refactor module", "/$taste-design polish UI"] {
+            #expect(!SkillCatalog.isEphemeralSlashCommand(persistent, for: .codex))
+        }
+
+        // 2. End-to-end ACP verification: `/mcp reconnect` stays ephemeral, `/review-branch main` & `/goal` persist
+        // in transcript and reconcile cleanly, and explicit empty `availableCommands: []` clears chat.availableCommands.
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = root.appendingPathComponent("codex-acp")
+        let script = #"""
+        #!/bin/sh
+        cd "$(dirname "$0")"
+        while IFS= read -r line; do
+            id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+            case "$line" in
+            *initialize*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}},"_meta":{"sessionRead":{"supported":true}}}}' ;;
+            *"session/list"*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessions":[{"sessionId":"cx-cmd","cwd":"'"$PWD"'","updatedAt":"2"}]}}' ;;
+            *"session/new"*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessionId":"cx-cmd"}}'
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-cmd","update":{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"mcp","description":"MCP","input":{"hint":"[reconnect]"}},{"name":"review-branch","description":"Review","input":{"hint":"branch name"}}]}}}' ;;
+            *"/mcp reconnect"*)
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-cmd","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Reconnected 1 MCP server."}}}}'
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"stopReason":"end_turn"}}' ;;
+            *"/review-branch main"*)
+                printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-cmd","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"### Review Report\nNo regressions against main."}}}}'
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-cmd","update":{"sessionUpdate":"available_commands_update","availableCommands":[]}}}'
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"stopReason":"end_turn"}}' ;;
+            *"_session/read"*)
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-cmd","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"/review-branch main"}}}}'
+                printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-cmd","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"### Review Report\nNo regressions against main."}}}}'
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{}}' ;;
+            *) exit 1 ;;
+            esac
+        done
+        """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+
+        let store = WorkbenchStore(chats: [])
+        store.addProject(root)
+        store.newChat(in: root.lastPathComponent, agent: .codex)
+        let engine = RustCoreEngineClient(store: store, endpoints: [.codex: executable])
+        defer { engine.shutdown() }
+
+        let chat = store.current
+        chat.draft = "/mcp reconnect"
+        engine.send(chat)
+        for _ in 0..<400 where chat.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(chat.blocks.isEmpty)
+        #expect(chat.commandOutput?.text.contains("Reconnected 1 MCP server.") == true)
+        #expect(chat.availableCommands.map(\.name) == ["mcp", "review-branch"])
+        #expect(chat.availableCommands[1].inputHint == "branch name")
+
+        chat.draft = "/review-branch main"
+        engine.send(chat)
+        for _ in 0..<400 where chat.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(chat.commandOutput == nil)
+        #expect(chat.blocks == [
+            .prompt("/review-branch main", []),
+            .prose("### Review Report\nNo regressions against main.")
+        ])
+        // Explicit empty available_commands_update cleared chat.availableCommands!
+        #expect(chat.availableCommands.isEmpty)
+
+        await engine.refreshSidebar(for: .codex)
+        await engine.sync(chat)
+        #expect(chat.syncError == nil)
+        #expect(chat.blocks == [
+            .prompt("/review-branch main", []),
+            .prose("### Review Report\nNo regressions against main.")
+        ])
+    }
+
     // Use a disposable external ACP session. Only load the supplied ID.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SOLOLAB_CODEX_TEST_ID"] != nil))
     func liveCodexHistory() async throws {
