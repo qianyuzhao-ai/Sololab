@@ -348,7 +348,7 @@ roles:
     metric-column: 56
     usage-table-min-width: 496
     quota-width: 748
-    quota-height: 464
+    quota-height: 432
     quota-period-width: 48
     quota-cell: 8
     quota-trend-height: 88
@@ -539,7 +539,7 @@ Follow Apple's macOS 27 Liquid Glass layering hierarchy strictly — never stack
 
 ## Quota & Voice Notch Panels
 
-The menu bar and camera housing share a dark surface from **notch-top** to **notch-bottom**. Use **type-quota-total** for the two Token totals, **type-quota** for balances, **quota-short** and **quota-week** for the 5-hour and weekly bars, **quota-cell** for square daily marks with **radius-cell** corners, and **motion-pendant** for the hanging ghost. The panel and pendant sizes exclude the curved shoulders. Keep header controls clear of the camera housing. Voice input reuses the same notch silhouette with **notch-primary-surface** / **notch-primary-ink** for primary dark-panel CTAs, **notch-keycap** / **notch-keycap-on-primary** for shortcut badges, and **voice-notch-width**, **voice-notch-min-height**, **voice-notch-max-height**, **voice-ghost**, **voice-rec-dot**, and **voice-transcript-max-height** for layout sizing.
+The menu bar and camera housing share a dark surface from **notch-top** to **notch-bottom**. Use **type-quota-total** for the two Token totals, **quota-short** and **quota-week** for the 5-hour and weekly bars, **quota-cell** for square daily marks with **radius-cell** corners, and **motion-pendant** for the hanging ghost. The panel and pendant sizes exclude the curved shoulders. Keep header controls clear of the camera housing. Voice input reuses the same notch silhouette with **notch-primary-surface** / **notch-primary-ink** for primary dark-panel CTAs, **notch-keycap** / **notch-keycap-on-primary** for shortcut badges, and **voice-notch-width**, **voice-notch-min-height**, **voice-notch-max-height**, **voice-ghost**, **voice-rec-dot**, and **voice-transcript-max-height** for layout sizing.
 
 ## Screenshot Overlay & Translation Panels
 

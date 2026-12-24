@@ -20,8 +20,6 @@ import SwiftUI
     private var summarizedSnapshots: [UsageSample]?
     private var summarizedDay: Date?
 
-    var hasPi: Bool { agents.contains(.pi) }
-
     var visibleAgents: [Agent] {
         agents.filter { pools[$0]?.isEmpty == false }
     }
@@ -249,19 +247,7 @@ struct QuotaPanel: View {
                 }
             }
             .frame(maxHeight: .infinity)
-            if model.hasPi {
-                separator.frame(height: DS.Size.guideLineWidth)
-                HStack(spacing: DS.Space.lg) {
-                    AgentBadge(agent: .pi)
-                    Text("Pi · API 余额")
-                    Spacer()
-                    Text("DeepSeek / ChatGPT")
-                    Text("ACP 未上报余额")
-                        .foregroundStyle(DS.Color.contentSecondary)
-                }
-                .padding(.top, DS.Space.md)
-                .help(model.messages[.pi] ?? "当前 Pi ACP 未提供上游账户余额")
-            } else if let notice = model.meteredNotice {
+            if let notice = model.meteredNotice {
                 Text(notice).font(DS.Typography.caption)
                     .foregroundStyle(DS.Color.contentSecondary)
             }

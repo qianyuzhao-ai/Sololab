@@ -210,7 +210,7 @@ enum DS {
         static let metricColumn: CGFloat = 56
         static let usageTableMinWidth: CGFloat = 496
         static let quotaWidth: CGFloat = 748
-        static let quotaHeight: CGFloat = 464
+        static let quotaHeight: CGFloat = 432
         static let quotaPeriodWidth: CGFloat = 48
         static let quotaCell: CGFloat = 8
         static let quotaTrendHeight: CGFloat = 88
