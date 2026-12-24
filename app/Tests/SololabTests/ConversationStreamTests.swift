@@ -158,7 +158,9 @@ import Testing
 
     @Test func unifiedDiffBuilderDistinguishesMissingEmptyAndModifiedSnapshots() {
         let noSnapshot = UnifiedDiffBuilder.buildLines(oldText: nil, newText: "a\nb")
-        #expect(noSnapshot.count == 2 && noSnapshot.allSatisfy { $0.kind == .added })
+        #expect(noSnapshot.count == 2 && noSnapshot.allSatisfy { $0.kind == .context })
+        let unknown = UnifiedDiffBuilder.lineStats(oldText: nil, newText: "a\nb")
+        #expect(unknown.added == 0 && unknown.removed == 0)
 
         let newFile = UnifiedDiffBuilder.lineStats(oldText: "", newText: "line1\nline2\n")
         #expect(newFile.added == 2 && newFile.removed == 0)
@@ -692,5 +694,36 @@ import Testing
             .tool(browserTool)
         ])
         #expect(chat.currentTurnBrowserCallCount == 1)
+    }
+}
+
+struct WorkspaceLocationTests {
+    @Test func onlyValidLocationsCanOpenAnEditorAndLinksAreRevalidated() throws {
+        let manager = FileManager.default
+        let temp = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? manager.removeItem(at: temp) }
+        let root = temp.appendingPathComponent("project")
+        try manager.createDirectory(at: root, withIntermediateDirectories: true)
+        let outside = temp.appendingPathComponent("external.swift")
+        let source = root.appendingPathComponent("示例 #1 ?.swift")
+        for file in [source, outside] { try "one\ntwo\n".write(to: file, atomically: true, encoding: .utf8) }
+        let link = try #require(WorkspaceFileLink.resolveLocation(source.path + ":2", workspaceRoot: root.path))
+        #expect(link.startLine == 2 && link.isStillInWorkspace)
+        let destination = try #require(link.lineURL(for: .code))
+        #expect(destination.scheme == "vscode" && destination.host == "file")
+        #expect(destination.query == nil && destination.fragment == nil)
+        #expect(destination.path == source.resolvingSymlinksInPath().path + ":2:1")
+        let remote = try #require(URL(string: "file://remote.example" + source.absoluteString.dropFirst(7)))
+        #expect(WorkspaceFileLink.resolve(url: remote, workspaceRoot: root.path) == nil)
+        #expect(WorkspaceFileLink.resolveLocation("../external.swift:1", workspaceRoot: root.path) == nil)
+        for invalid in ["0", "-1", "-", "1junk", "4-2", "2147483648", "1C0", "L10C", "3-"] {
+            #expect(WorkspaceFileLink.parseLineFragment(invalid).start == nil)
+        }
+        let range = WorkspaceFileLink.parseLineFragment("L2C8-L10C3")
+        #expect(range.start == 2 && range.end == 10)
+        try manager.removeItem(at: source)
+        try manager.createSymbolicLink(at: source, withDestinationURL: outside)
+        #expect(!link.isStillInWorkspace && link.lineURL(for: .code) == nil)
+        #expect(WorkspaceFileLink.resolveLocation(source.path + ":1", workspaceRoot: root.path) == nil)
     }
 }

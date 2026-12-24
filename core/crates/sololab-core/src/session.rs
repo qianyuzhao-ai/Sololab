@@ -1873,10 +1873,10 @@ fn parse_locations(call: &Value) -> Vec<String> {
             .filter(|s| !s.is_empty())
         {
             let formatted = if let Some(line) = item.get("line").and_then(Value::as_u64)
-                && line > 0
+                && (1..=i32::MAX as u64).contains(&line)
             {
                 if let Some(end_line) = item.get("endLine").and_then(Value::as_u64)
-                    && end_line > line
+                    && end_line > line && end_line <= i32::MAX as u64
                 {
                     format!("{path}:{line}-{end_line}")
                 } else {
@@ -2209,11 +2209,10 @@ fn parse_tool_content_array(parts: &[Value]) -> ParsedToolContent {
                     .or_else(|| {
                         (part["_meta"]["kind"] == "add").then(String::new)
                     });
-                let new_text = part
-                    .get("newText")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned();
+                let Some(new_text) = part.get("newText").and_then(Value::as_str).map(str::to_owned) else {
+                    // Missing content is not a deletion. An explicit empty string is.
+                    continue;
+                };
                 diffs.push(FileDiff {
                     path,
                     old_text,
@@ -5251,6 +5250,24 @@ mod tests {
         assert_eq!(decision.title, "选择输出格式");
         assert_eq!(decision.options.len(), 2);
         assert_eq!(decision.options[0].kind, "allow_once");
+    }
+
+    #[test]
+    fn malformed_snapshots_are_not_deletions_and_locations_are_one_based() {
+        let content = parse_tool_content_array(&[
+            json!({"type":"diff","oldText":"keep"}),
+            json!({"type":"diff","oldText":"keep","newText":null}),
+            json!({"type":"diff","oldText":"was","newText":""}),
+        ]);
+        assert_eq!(content.diffs.len(), 1);
+        assert_eq!(content.diffs[0].old_text.as_deref(), Some("was"));
+        let locations = parse_locations(&json!({"locations":[
+            {"path":"first.swift","line":1},
+            {"path":"second.swift","line":2,"endLine":3},
+            {"path":"zero.swift","line":0},
+            {"path":"big.swift","line":4294967296_u64}
+        ]}));
+        assert_eq!(locations, ["first.swift:1", "second.swift:2-3", "zero.swift", "big.swift"]);
     }
 
     #[test]

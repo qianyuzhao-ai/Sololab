@@ -755,6 +755,15 @@ struct ToolLocationsBar: View {
                             Button("在默认编辑器中打开 \(safeLink.pillLabel)") {
                                 safeLink.openInDefaultEditor()
                             }
+                            if let line = safeLink.startLine {
+                                ForEach(WorkspaceFileLink.LineEditor.allCases, id: \.self) { editor in
+                                    if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: editor.rawValue) {
+                                        Button("用 \(app.deletingPathExtension().lastPathComponent) 打开第 \(line) 行") {
+                                            safeLink.openAtLine(in: editor, application: app)
+                                        }
+                                    }
+                                }
+                            }
                             Button("在访达中显示 \(safeLink.fileName)") {
                                 safeLink.revealInFinder()
                             }

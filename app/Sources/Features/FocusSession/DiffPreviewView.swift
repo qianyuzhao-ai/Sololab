@@ -113,7 +113,9 @@ private struct SingleFileDiffCard: View {
 
                 Spacer(minLength: DS.Space.sm)
 
-                DiffStatLabel(added: stats.added, removed: stats.removed)
+                if diff.oldText != nil {
+                    DiffStatLabel(added: stats.added, removed: stats.removed)
+                }
 
                 IconButton(copied ? "checkmark" : "doc.on.doc", label: "复制变更后内容") {
                     NSPasteboard.general.clearContents()
@@ -134,7 +136,7 @@ private struct SingleFileDiffCard: View {
                 .opacity(0.45)
 
             if lines.isEmpty {
-                Text("文件内容无行级差异")
+                Text(diff.oldText == nil ? "当前文件为空，无法对比" : "文件内容无行级差异")
                     .font(DS.Typography.caption)
                     .foregroundStyle(DS.Color.contentTertiary)
                     .padding(DS.Space.md)

@@ -275,7 +275,7 @@ struct ToolItem: Equatable, Sendable {
     }
 
     var diffStats: (added: Int, removed: Int)? {
-        guard !diffs.isEmpty else { return nil }
+        guard !diffs.isEmpty, diffs.allSatisfy({ $0.oldText != nil }) else { return nil }
         var totalAdded = 0
         var totalRemoved = 0
         for diff in diffs {
@@ -463,8 +463,9 @@ enum UnifiedDiffBuilder {
     ) -> [DiffLine] {
         let newLines = splitLines(newText)
         guard let oldText else {
+            // A missing snapshot is a preview, not an empty original file.
             return newLines.enumerated().map { idx, text in
-                DiffLine(id: idx, kind: .added, oldLineNumber: nil, newLineNumber: idx + 1, text: text)
+                DiffLine(id: idx, kind: .context, oldLineNumber: nil, newLineNumber: idx + 1, text: text)
             }
         }
         let oldLines = splitLines(oldText)

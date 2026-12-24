@@ -20,6 +20,7 @@ struct WorkspaceFileLink: Equatable, Sendable, Identifiable {
     let startLine: Int?
     let endLine: Int?
     let sourceURL: URL
+    private let canonicalRoot: String
 
     var id: String {
         "\(canonicalPath)#\(startLine ?? 0)-\(endLine ?? 0)"
@@ -70,14 +71,13 @@ struct WorkspaceFileLink: Equatable, Sendable, Identifiable {
             return (nil, nil)
         }
         // Supports `L10`, `L10-L20`, `L10-20`, `L10C2-L20C8`, `10-20`
-        let parts = raw.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: true)
-        guard let first = parseSingleLineToken(parts[0]) else {
+        let parts = raw.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+        guard let token = parts.first, let first = parseSingleLineToken(token) else {
             return (nil, nil)
         }
-        if parts.count == 2, let second = parseSingleLineToken(parts[1]), second >= first {
-            return (first, second)
-        }
-        return (first, nil)
+        if parts.count == 1 { return (first, nil) }
+        guard let second = parseSingleLineToken(parts[1]), second >= first else { return (nil, nil) }
+        return (first, second)
     }
 
     private static func parseSingleLineToken(_ token: Substring) -> Int? {
@@ -85,16 +85,18 @@ struct WorkspaceFileLink: Equatable, Sendable, Identifiable {
         if slice.first == "L" || slice.first == "l" {
             slice = slice.dropFirst()
         }
-        let digits = slice.prefix { $0.isNumber }
-        guard !digits.isEmpty, let value = Int(digits), value > 0 else {
-            return nil
-        }
-        return value
+        let position = slice.split(omittingEmptySubsequences: false) { $0 == "C" || $0 == "c" }
+        guard (1...2).contains(position.count),
+              position.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) && (Int32($0) ?? 0) > 0 })
+        else { return nil }
+        return Int(position[0])
     }
 
     /// Validates that `url` is a `file://` URL strictly inside `workspaceRoot` pointing to an existing regular source/document file.
     static func resolve(url: URL, workspaceRoot: String?) -> WorkspaceFileLink? {
         guard url.scheme?.lowercased() == "file",
+              ["", "localhost"].contains(url.host?.lowercased() ?? ""),
+              url.user == nil, url.password == nil, url.port == nil, url.query == nil,
               let workspaceRoot,
               !workspaceRoot.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return nil
@@ -142,15 +144,13 @@ struct WorkspaceFileLink: Equatable, Sendable, Identifiable {
             return nil
         }
 
-        if let values = try? targetURL.resourceValues(forKeys: [.isRegularFileKey, .isApplicationKey, .isPackageKey]) {
-            if values.isRegularFile != true || values.isApplication == true || values.isPackage == true {
-                return nil
-            }
-        }
+        guard let values = try? targetURL.resourceValues(forKeys: [.isRegularFileKey, .isApplicationKey, .isPackageKey]),
+              values.isRegularFile == true, values.isApplication != true, values.isPackage != true else { return nil }
 
         let fileName = targetURL.lastPathComponent
         guard !fileName.isEmpty else { return nil }
         let lines = parseLineFragment(url.fragment)
+        if url.fragment != nil && lines.start == nil { return nil }
 
         return WorkspaceFileLink(
             canonicalPath: canonicalTarget,
@@ -158,7 +158,8 @@ struct WorkspaceFileLink: Equatable, Sendable, Identifiable {
             fileName: fileName,
             startLine: lines.start,
             endLine: lines.end,
-            sourceURL: url
+            sourceURL: url,
+            canonicalRoot: canonicalRoot
         )
     }
 
@@ -194,7 +195,7 @@ struct WorkspaceFileLink: Equatable, Sendable, Identifiable {
             let beforeColon = String(rawPathPart[..<colonIdx])
             if let prevColon = beforeColon.lastIndex(of: ":") {
                 let mid = String(beforeColon[beforeColon.index(after: prevColon)...])
-                if Int(mid) != nil && Int(suffix) != nil {
+                if parseSingleLineToken(mid[...]) != nil && (Int32(suffix) ?? 0) > 0 {
                     candidateLine = mid
                     rawPathPart = String(beforeColon[..<prevColon])
                 } else if parseLineFragment(candidateLine).start != nil {
@@ -226,7 +227,45 @@ struct WorkspaceFileLink: Equatable, Sendable, Identifiable {
         return resolve(url: builtURL, workspaceRoot: workspaceRoot)
     }
 
+    var isStillInWorkspace: Bool {
+        Self.resolve(url: sourceURL, workspaceRoot: canonicalRoot) == self
+    }
+
+    /// The requesting agent supplies only the path and a 1-based line. Choose
+    /// a known GUI editor scheme ourselves and target the application explicitly.
+    enum LineEditor: String, CaseIterable {
+        case code = "com.microsoft.VSCode"
+        case insiders = "com.microsoft.VSCodeInsiders"
+        case cursor = "com.todesktop.230313mzl4w4u92"
+        case zed = "dev.zed.Zed"
+
+        var scheme: String {
+            switch self {
+            case .code: "vscode"
+            case .insiders: "vscode-insiders"
+            case .cursor: "cursor"
+            case .zed: "zed"
+            }
+        }
+    }
+
+    func lineURL(for editor: LineEditor) -> URL? {
+        guard let startLine, startLine > 0, isStillInWorkspace else { return nil }
+        var components = URLComponents()
+        components.scheme = editor.scheme
+        components.host = "file"
+        components.path = canonicalPath + ":\(startLine):1"
+        return components.url
+    }
+
+    @MainActor func openAtLine(in editor: LineEditor, application: URL) {
+        guard Bundle(url: application)?.bundleIdentifier == editor.rawValue,
+              let url = lineURL(for: editor) else { return }
+        NSWorkspace.shared.open([url], withApplicationAt: application, configuration: NSWorkspace.OpenConfiguration())
+    }
+
     @MainActor func revealInFinder() {
+        guard isStillInWorkspace else { return }
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: canonicalPath)])
     }
 
@@ -236,6 +275,7 @@ struct WorkspaceFileLink: Equatable, Sendable, Identifiable {
     }
 
     @MainActor func openInDefaultEditor() {
+        guard isStillInWorkspace else { return }
         let fileURL = URL(fileURLWithPath: canonicalPath)
         let isOptionPressed = NSApp.currentEvent?.modifierFlags.contains(.option) == true
         if isOptionPressed {
@@ -254,6 +294,11 @@ struct WorkspaceFileLink: Equatable, Sendable, Identifiable {
         if !isExecutableOnDisk,
            let directApp = NSWorkspace.shared.urlForApplication(toOpen: fileURL),
            isSafeEditorApp(directApp) {
+            if startLine != nil, let bundleID = Bundle(url: directApp)?.bundleIdentifier,
+               let editor = LineEditor(rawValue: bundleID) {
+                openAtLine(in: editor, application: directApp)
+                return
+            }
             NSWorkspace.shared.open([fileURL], withApplicationAt: directApp, configuration: NSWorkspace.OpenConfiguration())
             return
         }

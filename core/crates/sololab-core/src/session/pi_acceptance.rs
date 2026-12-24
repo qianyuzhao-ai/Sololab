@@ -325,6 +325,16 @@ fn isolated_pi_extensions() {
         fs::read_to_string(pi.cwd.join(".env.example")).unwrap(),
         "unchanged"
     );
+    let source = pi.cwd.join("example.swift");
+    let before = "// demo\nlet n = 1\n";
+    let after = "// demo\nlet n = 2\n";
+    fs::write(&source, before).unwrap();
+    let edit = pi.turn("tool:edit");
+    assert!(edit.blocks.iter().any(|b| matches!(b, Output::Tool { status: ToolStatus::Completed, diffs, locations, .. }
+        if diffs.len() == 1 && diffs[0].old_text.as_deref() == Some(before)
+            && diffs[0].new_text == after && locations.contains(&format!("{}:2", source.display()))
+    )), "{:?}", edit.blocks);
+    assert_eq!(fs::read_to_string(source).unwrap(), after);
     let mut saved = pi.reload();
     for (arg, id, expected) in [
         ("select", Some("choice-2"), "beta 2"),
