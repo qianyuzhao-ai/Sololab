@@ -922,6 +922,133 @@ import Testing
         ])
     }
 
+    @Test func permissionScopesRejectVsCancelAndLosslessMidTurnSteering() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let gate = root.appendingPathComponent("continue-steer")
+        let executable = root.appendingPathComponent("codex-acp")
+        let script = #"""
+        #!/bin/sh
+        cd "$(dirname "$0")"
+        while IFS= read -r line; do
+            printf '%s\n' "$line" >> frames.log
+            id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+            case "$line" in
+            *initialize*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{},"close":{}}},"_meta":{"sessionRead":{"supported":true},"steering":{"supported":true}}}}' ;;
+            *"session/list"*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessions":[{"sessionId":"cx-steer","cwd":"'"$PWD"'","updatedAt":"2"}]}}' ;;
+            *"session/new"*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessionId":"cx-steer"}}' ;;
+            *"session/prompt"*'"perm-test"'*)
+                echo '{"jsonrpc":"2.0","id":91,"method":"session/request_permission","params":{"sessionId":"cx-steer","toolCall":{"toolCallId":"cmd-1","kind":"execute","title":"Run cargo test and fetch api.github.com","rawInput":{"host":"api.github.com"}},"options":[{"optionId":"allow_once","name":"Yes, proceed","kind":"allow_once"},{"optionId":"allow_for_session","name":"Yes, and don'\''t ask again for this session","kind":"allow_always"},{"optionId":"accept_execpolicy_amendment","name":"Yes, and don'\''t ask again for commands that start with `cargo test`","kind":"allow_always"},{"optionId":"apply_network_policy_amendment:0","name":"Yes, and allow this host in the future","kind":"allow_always"},{"optionId":"cancel","name":"No, and tell Codex what to do differently","kind":"reject_once"}]}}'
+                IFS= read -r perm_reply
+                printf '%s\n' "$perm_reply" >> perm_replies.log
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-steer","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Respecting decline without aborting turn."}}}}'
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"stopReason":"end_turn"}}' ;;
+            *"session/prompt"*'"steer-test"'*)
+                echo "$$" >> steer_pids.log
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-steer","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"working-part-1"}}}}'
+                while [ ! -f continue-steer ]; do
+                    if IFS= read -r mid; then
+                        printf '%s\n' "$mid" >> frames.log
+                        mid_id=$(printf '%s' "$mid" | sed -E 's/.*"id":([0-9]+).*/\1/')
+                        case "$mid" in
+                        *"_session/steering"*)
+                            echo "$$" >> steer_pids.log
+                            touch continue-steer
+                            echo '{"jsonrpc":"2.0","id":'"$mid_id"',"result":{"outcome":"injected"}}' ;;
+                        esac
+                    fi
+                done
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-steer","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"absorbed-steer-part-2"}}}}'
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"stopReason":"end_turn"}}' ;;
+            *"_session/read"*)
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-steer","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"perm-test"}}}}'
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-steer","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Respecting decline without aborting turn."}}}}'
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-steer","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"steer-test"}}}}'
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-steer","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"working-part-1"}}}}'
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-steer","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"请顺便加上单元测试"}}}}'
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-steer","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"absorbed-steer-part-2"}}}}'
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{}}' ;;
+            *"session/close"*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{}}' ;;
+            *) exit 1 ;;
+            esac
+        done
+        """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+
+        let store = WorkbenchStore(chats: [])
+        store.addProject(root)
+        store.newChat(in: root.lastPathComponent, agent: .codex)
+        let engine = RustCoreEngineClient(store: store, endpoints: [.codex: executable])
+        defer { engine.shutdown() }
+
+        let chat = store.current
+
+        // 1. Structured permission scopes + selecting `Cancel` (reject_once) sends `selected` without cancelling turn.
+        chat.draft = "perm-test"
+        engine.send(chat)
+        for _ in 0..<400 where !chat.waiting { try await Task.sleep(for: .milliseconds(10)) }
+        let pending: PendingDecision = try #require(chat.blocks.compactMap {
+            if case let .pendingDecision(d) = $0 { return d }
+            return nil
+        }.first)
+        try #require(pending.options.count == 5)
+        #expect(pending.options[0].scopeLabel == "仅本次有效" && !pending.options[0].modifiesPersistentRules)
+        #expect(pending.options[1].scopeLabel == "仅本会话有效" && !pending.options[1].modifiesPersistentRules)
+        #expect(pending.options[2].scopeLabel == "写入持久命令前缀规则"
+                && pending.options[2].scopeTarget == "cargo test"
+                && pending.options[2].modifiesPersistentRules)
+        #expect(pending.options[3].scopeLabel == "写入持久网络域名规则"
+                && pending.options[3].scopeTarget == "api.github.com"
+                && pending.options[3].modifiesPersistentRules)
+        #expect(pending.options[4].optionId == "cancel" && !pending.options[4].modifiesPersistentRules)
+
+        // Choose the `Cancel` reject option: must reply `{"outcome":"selected","optionId":"cancel"}` and let turn complete!
+        engine.answer(pending.options[4].label, in: chat)
+        for _ in 0..<400 where chat.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!chat.running)
+        #expect(chat.blocks.contains(.prose("Respecting decline without aborting turn.")))
+        let permReply = try String(contentsOf: root.appendingPathComponent("perm_replies.log"), encoding: .utf8)
+        #expect(permReply.contains("\"outcome\":\"selected\"") && permReply.contains("\"optionId\":\"cancel\""))
+
+        // 2. Mid-turn `_session/steering` injects without `session/cancel` or killing the PID, and reconciles cleanly.
+        chat.draft = "steer-test"
+        engine.send(chat)
+        for _ in 0..<400 where !chat.blocks.contains(.prose("working-part-1")) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(engine.canSteer(for: chat))
+
+        chat.draft = "请顺便加上单元测试"
+        engine.interject(chat)
+        #expect(chat.draft.isEmpty && chat.pendingInterjection == nil)
+
+        for _ in 0..<400 where chat.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!chat.running)
+        #expect(FileManager.default.fileExists(atPath: gate.path))
+        #expect(chat.blocks.contains(.prompt("请顺便加上单元测试", [])))
+        #expect(chat.blocks.contains(.prose("absorbed-steer-part-2")))
+
+        let frames = try String(contentsOf: root.appendingPathComponent("frames.log"), encoding: .utf8)
+        #expect(frames.contains("\"_session/steering\""))
+        #expect(!frames.contains("\"session/cancel\""))
+        let steerPids = try String(contentsOf: root.appendingPathComponent("steer_pids.log"), encoding: .utf8)
+            .split(whereSeparator: \.isNewline)
+            .map(String.init)
+        #expect(steerPids.count == 2 && Set(steerPids).count == 1)
+
+        // Sync via `_session/read` reconciles the steered mid-turn user prompt 1:1 with zero mismatch.
+        await engine.refreshSidebar(for: .codex)
+        await engine.sync(chat)
+        #expect(chat.syncError == nil)
+    }
+
     // Use a disposable external ACP session. Only load the supplied ID.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SOLOLAB_CODEX_TEST_ID"] != nil))
     func liveCodexHistory() async throws {

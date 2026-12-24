@@ -339,7 +339,11 @@ struct Composer: View {
                     }
                     .fixedSize()
                     .disabled(chat.syncing)
-                    .help("停止当前回复并立即发送  \(interjectShortcutHint)")
+                    .help(
+                        engine.canSteer(for: chat)
+                            ? "无损插话：在当前工具完成后注入补充指令  \(interjectShortcutHint)"
+                            : "停止当前回复并立即发送  \(interjectShortcutHint)"
+                    )
 
                     ActionButton("排队", systemImage: "text.append", variant: .primary, size: .compact) {
                         ComposerInsertionCenter.shared.notifyUserSent()

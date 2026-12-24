@@ -167,6 +167,23 @@ pub struct DecisionChoice {
     pub label: String,
     #[serde(default)]
     pub kind: String,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub scope_label: Option<String>,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub scope_target: Option<String>,
+    #[serde(default)]
+    #[uniffi(default = false)]
+    pub modifies_persistent_rules: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+pub struct UninjectedSteer {
+    pub text: String,
+    #[serde(default)]
+    #[uniffi(default = [])]
+    pub files: Vec<String>,
 }
 
 #[derive(
@@ -427,6 +444,10 @@ pub struct TurnView {
     pub session_title: Option<String>,
     pub available_commands: Vec<SlashCommandItem>,
     pub has_available_commands: bool,
+    #[uniffi(default = false)]
+    pub can_steer: bool,
+    #[uniffi(default = [])]
+    pub uninjected_steers: Vec<UninjectedSteer>,
     pub diagnostic: Option<String>,
     pub blocks: Vec<Output>,
     pub decision: Option<Decision>,
@@ -444,6 +465,7 @@ struct State {
     dirty: bool,
     cancel_requested: bool,
     warm_link: bool,
+    can_steer: bool,
     bound: Option<NativeSession>,
 }
 
@@ -466,6 +488,7 @@ enum Command {
         Option<Box<TurnConfig>>,
     ),
     Answer(u64, String),
+    Steer(String, Vec<String>),
     Cancel,
     Release,
 }
@@ -634,9 +657,11 @@ impl Engine {
         } else {
             None
         };
+        let can_steer = state.can_steer;
         state.view = TurnView {
             running: true,
             catalog,
+            can_steer,
             ..Default::default()
         };
         state.dirty = true;
@@ -651,10 +676,35 @@ impl Engine {
             return None;
         }
         let replay = state.view.replay.take();
+        let uninjected_steers = std::mem::take(&mut state.view.uninjected_steers);
         Some(TurnView {
             replay,
+            uninjected_steers,
             ..state.view.clone()
         })
+    }
+
+    pub fn can_steer(&self, id: String) -> bool {
+        self.sessions.lock().unwrap().get(&id).is_some_and(|s| {
+            let state = s.state.lock().unwrap();
+            state.view.running && !state.cancel_requested && state.can_steer
+        })
+    }
+
+    pub fn steer(&self, id: String, text: String, files: Vec<String>) -> bool {
+        if text.trim().is_empty() && files.is_empty() {
+            return false;
+        }
+        let sessions = self.sessions.lock().unwrap();
+        let Some(s) = sessions.get(&id) else {
+            return false;
+        };
+        let state = s.state.lock().unwrap();
+        if !state.view.running || state.cancel_requested || !state.can_steer {
+            return false;
+        }
+        drop(state);
+        s.commands.try_send(Command::Steer(text, files)).is_ok()
     }
 
     pub fn cancel(&self, id: String) {

@@ -12,4 +12,9 @@ import Foundation
     func sendNextQueued(in chat: Conversation)
     func stop(_ chat: Conversation)
     func answer(_ choice: String, in chat: Conversation)
+    func canSteer(for chat: Conversation) -> Bool
+}
+
+extension CoreEngineClient {
+    func canSteer(for chat: Conversation) -> Bool { false }
 }

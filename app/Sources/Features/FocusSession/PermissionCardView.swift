@@ -37,16 +37,21 @@ struct PermissionCardView: View {
     }
 
     private var useVerticalOptions: Bool {
-        decision.options.count > 3 || decision.options.contains { $0.label.count > 18 }
+        decision.options.count > 3
+            || decision.options.contains {
+                $0.label.count > 18
+                    || $0.modifiesPersistentRules
+                    || (!isExtensionQuestion && ($0.kind == "allow_always" || $0.kind == "reject_always"))
+            }
     }
 
-    /// Persistent (`allow_always`) rules never receive primary highlight per acp-compatibility.md.
+    /// Persistent (`allow_always` / `modifiesPersistentRules`) rules never receive primary highlight per acp-compatibility.md.
     private var primaryOptionIndex: Int? {
         if isExtensionQuestion && decision.options.count > 2 {
             return nil
         }
         return decision.options.firstIndex { opt in
-            if opt.kind == "allow_always" || opt.kind.hasPrefix("reject") {
+            if opt.modifiesPersistentRules || opt.kind == "allow_always" || opt.kind.hasPrefix("reject") {
                 return false
             }
             return opt.kind == "allow_once" || opt.kind.isEmpty
@@ -219,7 +224,10 @@ private struct VerticalOptionRow: View {
     let action: () -> Void
     @State private var hovered = false
 
-    private var scopeHint: String? {
+    private var scopeText: String? {
+        if let explicit = option.scopeLabel, !explicit.isEmpty {
+            return explicit
+        }
         if option.kind == "allow_always" {
             return "持续规则"
         }
@@ -228,21 +236,58 @@ private struct VerticalOptionRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .firstTextBaseline, spacing: DS.Space.md) {
-                Circle()
-                    .fill(isSuggestedOnce ? DS.Color.accent : DS.Color.contentTertiary)
-                    .frame(width: DS.Size.agentDot, height: DS.Size.agentDot)
+            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                HStack(alignment: .firstTextBaseline, spacing: DS.Space.md) {
+                    Circle()
+                        .fill(
+                            option.modifiesPersistentRules
+                                ? DS.Color.statusWarning
+                                : (isSuggestedOnce ? DS.Color.accent : DS.Color.contentTertiary)
+                        )
+                        .frame(width: DS.Size.agentDot, height: DS.Size.agentDot)
 
-                Text(option.label)
-                    .font(isSuggestedOnce ? DS.Typography.controlMedium : DS.Typography.control)
-                    .foregroundStyle(isSubmitting ? DS.Color.contentTertiary : DS.Color.contentPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(option.label)
+                        .font(isSuggestedOnce ? DS.Typography.controlMedium : DS.Typography.control)
+                        .foregroundStyle(isSubmitting ? DS.Color.contentTertiary : DS.Color.contentPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
-                if let scopeHint {
-                    Text(scopeHint)
-                        .font(DS.Typography.caption)
-                        .foregroundStyle(DS.Color.contentSecondary)
+                    if let scopeText {
+                        if option.modifiesPersistentRules {
+                            HStack(spacing: DS.Space.xs) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(DS.Typography.caption)
+                                    .foregroundStyle(DS.Color.statusWarning)
+                                    .accessibilityHidden(true)
+                                Text(scopeText)
+                                    .font(DS.Typography.captionMedium)
+                                    .foregroundStyle(DS.Color.contentPrimary)
+                            }
+                            .padding(.horizontal, DS.Space.sm)
+                            .padding(.vertical, DS.Space.xxs)
+                            .background(DS.Color.surfaceSelected, in: .rect(cornerRadius: DS.Radius.xs, style: .continuous))
+                            .fixedSize()
+                        } else {
+                            Text(scopeText)
+                                .font(DS.Typography.caption)
+                                .foregroundStyle(DS.Color.contentSecondary)
+                                .fixedSize()
+                        }
+                    }
+                }
+
+                if let target = option.scopeTarget, !target.isEmpty {
+                    HStack(spacing: DS.Space.xs) {
+                        Text("作用对象：")
+                            .font(DS.Typography.caption)
+                            .foregroundStyle(DS.Color.contentSecondary)
+                        Text(target)
+                            .font(DS.Typography.code)
+                            .foregroundStyle(DS.Color.contentPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .padding(.leading, DS.Size.agentDot + DS.Space.md)
                 }
             }
             .padding(.horizontal, DS.Space.lg)

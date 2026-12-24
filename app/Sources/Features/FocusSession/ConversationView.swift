@@ -244,8 +244,8 @@ private struct TranscriptTurn: View, Equatable {
     let engine: any CoreEngineClient
 
     private var canSubmitAnswers: Bool {
-        raw.followingPrompt == nil && !chat.running && !chat.waiting && !chat.syncing &&
-            !chat.isComposerLocked && chat.pendingInterjection == nil
+        raw.followingPrompt == nil && (!chat.running || engine.canSteer(for: chat)) &&
+            !chat.waiting && !chat.syncing && !chat.isComposerLocked && chat.pendingInterjection == nil
     }
 
     private var questionnaireExternallySuperseded: Bool {

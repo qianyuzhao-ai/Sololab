@@ -96,6 +96,10 @@ import SololabCore
         clients.values.forEach { $0.releaseIdleSessions() }
     }
 
+    func canSteer(for chat: Conversation) -> Bool {
+        clients[chat.agent]?.canSteer(id: chat.id) ?? false
+    }
+
     func probeEndpoint(for agent: Agent) async -> EndpointProbe {
         guard let client = clients[agent] else {
             return EndpointProbe(
@@ -322,6 +326,10 @@ import SololabCore
         core.releaseIdleSessions()
     }
 
+    func canSteer(id: UUID) -> Bool {
+        core.canSteer(id: id.uuidString)
+    }
+
     func probeEndpoint() async -> EndpointProbe {
         await Task.detached(priority: .userInitiated) { [core] in
             core.probeEndpoint()
@@ -336,6 +344,11 @@ import SololabCore
     }
 
     func submitAnswers(_ text: String, in chat: Conversation) {
+        if chat.running, !chat.waiting, core.steer(id: chat.id.uuidString, text: text, files: []) {
+            stoppedByUser.remove(chat.id)
+            store?.markChatRead(chat)
+            return
+        }
         if submit(text: text, rawDraft: text, files: [], in: chat, clearsDraft: false) {
             stoppedByUser.remove(chat.id)
         }
@@ -418,6 +431,14 @@ import SololabCore
     }
 
     private func scheduleInterjection(_ item: QueuedPrompt, in chat: Conversation) {
+        if chat.running, !chat.waiting,
+           core.steer(id: chat.id.uuidString, text: item.text, files: item.files) {
+            stoppedByUser.remove(chat.id)
+            store?.markChatRead(chat)
+            chat.bumpRevision()
+            store?.persist(chat)
+            return
+        }
         if let existing = chat.pendingInterjection {
             chat.queuedPrompts.insert(existing, at: 0)
         }
@@ -612,6 +633,15 @@ import SololabCore
                     }
                     if let diag = view.diagnostic, !diag.isEmpty {
                         chat.lastDiagnostic = diag
+                    }
+                    if !view.uninjectedSteers.isEmpty {
+                        for uninjected in view.uninjectedSteers.reversed() {
+                            let fallbackItem = QueuedPrompt(text: uninjected.text, files: uninjected.files)
+                            if let existing = chat.pendingInterjection {
+                                chat.queuedPrompts.insert(existing, at: 0)
+                            }
+                            chat.pendingInterjection = fallbackItem
+                        }
                     }
                     if let remoteTitle = view.sessionTitle, !remoteTitle.isEmpty {
                         let followsRemote = chat.title == "新聊天"

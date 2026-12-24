@@ -24,7 +24,18 @@ const AGY_FULL_ACCESS_MODE_ID: &str = "dangerously-skip-permissions";
 const WARM_LINK_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 
 fn set_warm_link(state: &Shared, warm: bool) {
-    state.lock().unwrap().warm_link = warm;
+    let mut guard = state.lock().unwrap();
+    guard.warm_link = warm;
+    if !warm {
+        guard.can_steer = false;
+    }
+}
+
+fn set_can_steer(state: &Shared, can_steer: bool) {
+    let mut guard = state.lock().unwrap();
+    guard.can_steer = can_steer;
+    guard.view.can_steer = can_steer;
+    guard.dirty = true;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +62,7 @@ struct Link {
     pi_session_stats: bool,
     can_read_session: bool,
     can_close_session: bool,
+    can_steer: bool,
     archive_protocol: ArchiveProtocol,
     skip_permissions: bool,
     new_session: bool,
@@ -177,6 +189,8 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
                     apply_catalog_to_state(&state, cat);
                 }
                 let bound = state.lock().unwrap().bound.clone();
+                let steer_supported = client.can_steer;
+                set_can_steer(&state, steer_supported);
                 if let Some(target) = bound {
                     update(&state, |view| view.native = Some(target));
                 }
@@ -209,7 +223,9 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
                     session_id: client.session.clone(),
                     cwd: cwd.to_string_lossy().into_owned(),
                 };
+                let steer_supported = client.can_steer;
                 state.lock().unwrap().bound = Some(target.clone());
+                set_can_steer(&state, steer_supported);
                 let merged = if native.is_some() {
                     Some(history::reconcile_history(cached, replay)?)
                 } else {
@@ -363,6 +379,7 @@ impl Link {
             pi_session_stats: false,
             can_read_session: false,
             can_close_session: false,
+            can_steer: false,
             archive_protocol: ArchiveProtocol::None,
             new_session: false,
             previous_cost: None,
@@ -557,6 +574,7 @@ impl Link {
         self.can_read_session = init["_meta"]["sessionRead"]["supported"] == true;
         self.can_close_session =
             init["agentCapabilities"]["sessionCapabilities"]["close"].is_object();
+        self.can_steer = init["_meta"]["steering"]["supported"] == true;
         self.archive_protocol = parse_archive_protocol(&init);
         Ok(())
     }
@@ -1022,6 +1040,8 @@ impl Link {
             "session/prompt",
             json!({"sessionId":self.session,"prompt":blocks}),
         )?;
+        let prompt_req_id = self.request;
+        let mut pending_steers: HashMap<u64, (String, Vec<String>)> = HashMap::new();
         state.lock().unwrap().session_cost = None;
         update(state, |v| v.submitted = true);
         let start_idx = state.lock().unwrap().view.blocks.len();
@@ -1035,6 +1055,53 @@ impl Link {
                     closing = cmd.is_none();
                     match cmd {
                         Some(Command::Answer(key, choice)) => turn.answer(self, state, key, &choice)?,
+                        Some(Command::Steer(steer_text, steer_files)) => {
+                            if !self.can_steer || turn.cancel_deadline.is_some() {
+                                update(state, |v| {
+                                    v.uninjected_steers.push(super::UninjectedSteer {
+                                        text: steer_text,
+                                        files: steer_files,
+                                    });
+                                });
+                            } else {
+                                match prompt::prepare(steer_text.clone(), steer_files.clone()).await {
+                                    Ok(steer_blocks) => {
+                                        if let Err(err) = self.validate_prompt(&steer_blocks) {
+                                            update(state, |v| {
+                                                v.blocks.push(Output::Note { text: err });
+                                                v.uninjected_steers.push(super::UninjectedSteer {
+                                                    text: steer_text,
+                                                    files: steer_files,
+                                                });
+                                            });
+                                        } else {
+                                            self.send(
+                                                "_session/steering",
+                                                json!({
+                                                    "sessionId": self.session,
+                                                    "prompt": steer_blocks,
+                                                    "_meta": {
+                                                        "steering": {
+                                                            "idleBehavior": "promptRequired"
+                                                        }
+                                                    }
+                                                }),
+                                            )?;
+                                            pending_steers.insert(self.request, (steer_text, steer_files));
+                                        }
+                                    }
+                                    Err(err) => {
+                                        update(state, |v| {
+                                            v.blocks.push(Output::Note { text: err });
+                                            v.uninjected_steers.push(super::UninjectedSteer {
+                                                text: steer_text,
+                                                files: steer_files,
+                                            });
+                                        });
+                                    }
+                                }
+                            }
+                        }
                         Some(Command::Cancel) | None if turn.cancel_deadline.is_none() => {
                             turn.cancel_deadline = Some(Instant::now() + Duration::from_secs(2));
                             let cancelled: Vec<_> = turn.permissions.drain(..).collect();
@@ -1102,7 +1169,71 @@ impl Link {
                         turn.apply(state, event);
                     }
                 }
-            } else if frame["id"] == self.request {
+            } else if let Some(req_id) = frame["id"].as_u64()
+                && let Some((steer_text, steer_files)) = pending_steers.remove(&req_id)
+            {
+                if frame["error"].is_null() && frame["result"]["outcome"] == "injected" {
+                    let trimmed = steer_text.trim().to_owned();
+                    let names: Vec<String> = steer_files
+                        .iter()
+                        .map(|p| {
+                            Path::new(p)
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| p.clone())
+                        })
+                        .collect();
+                    let mut next_turn_floor = None;
+                    update(state, |v| {
+                        let already_echoed = matches!(
+                            v.blocks.last(),
+                            Some(Output::Prompt { text, local_paths, .. })
+                                if text.trim() == trimmed && local_paths.is_empty()
+                        );
+                        if already_echoed {
+                            if let Some(Output::Prompt {
+                                files,
+                                local_paths,
+                                ..
+                            }) = v.blocks.last_mut()
+                            {
+                                *files = names;
+                                *local_paths = steer_files;
+                            }
+                        } else {
+                            v.blocks.push(Output::Prompt {
+                                text: trimmed,
+                                files: names,
+                                local_paths: steer_files,
+                            });
+                        }
+                        next_turn_floor = Some(v.blocks.len());
+                    });
+                    if let Some(floor) = next_turn_floor {
+                        turn.turn_start = floor;
+                        turn.last_user_msg_id = None;
+                        turn.last_agent_msg_id = None;
+                    }
+                } else {
+                    update(state, |v| {
+                        v.uninjected_steers.push(super::UninjectedSteer {
+                            text: steer_text,
+                            files: steer_files,
+                        });
+                    });
+                }
+            } else if frame["id"] == prompt_req_id {
+                if !pending_steers.is_empty() {
+                    let leftover: Vec<_> = pending_steers.drain().map(|(_, v)| v).collect();
+                    update(state, |v| {
+                        for (steer_text, steer_files) in leftover {
+                            v.uninjected_steers.push(super::UninjectedSteer {
+                                text: steer_text,
+                                files: steer_files,
+                            });
+                        }
+                    });
+                }
                 let current = state.lock().unwrap().session_cost.take();
                 let cost = current
                     .as_ref()
@@ -1922,6 +2053,103 @@ fn can_merge_chunk(prev_id: Option<&str>, next_id: Option<&str>) -> bool {
     }
 }
 
+fn extract_backticked_segment(text: &str) -> Option<String> {
+    let start = text.find('`')?;
+    let rest = &text[start + 1..];
+    let end = rest.find('`')?;
+    let inner = rest[..end].trim();
+    (!inner.is_empty()).then(|| inner.to_owned())
+}
+
+fn extract_network_host_target(option: &Value, label: &str, call: &Value) -> Option<String> {
+    option["_meta"]["host"]
+        .as_str()
+        .or_else(|| call["rawInput"]["host"].as_str())
+        .or_else(|| call["rawInput"]["networkApprovalContext"]["host"].as_str())
+        .or_else(|| call["rawInput"]["hostname"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .or_else(|| extract_backticked_segment(label))
+        .or_else(|| {
+            call["title"]
+                .as_str()
+                .and_then(extract_backticked_segment)
+        })
+}
+
+fn classify_permission_scope(
+    option: &Value,
+    option_id: &str,
+    label: &str,
+    kind: &str,
+    category: DecisionCategory,
+    call: &Value,
+) -> (Option<String>, Option<String>, bool) {
+    if category == DecisionCategory::ExtensionQuestion {
+        return (None, None, false);
+    }
+    let lower_id = option_id.to_ascii_lowercase();
+    let lower_label = label.to_ascii_lowercase();
+
+    // 1. Persistent command-prefix rule (Codex execpolicy amendment)
+    if lower_id.contains("execpolicy")
+        || lower_label.contains("commands that start with")
+        || label.contains("命令前缀")
+    {
+        let prefix = option["_meta"]["commandPrefix"]
+            .as_str()
+            .or_else(|| option["_meta"]["prefix"].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .or_else(|| extract_backticked_segment(label));
+        return (Some("写入持久命令前缀规则".into()), prefix, true);
+    }
+
+    // 2. Persistent network domain / host policy rule
+    if lower_id.contains("network_policy")
+        || lower_label.contains("this host in the future")
+        || lower_label.contains("allow host")
+        || lower_label.contains("block host")
+        || label.contains("网络域名")
+        || label.contains("网络主机")
+    {
+        let host = extract_network_host_target(option, label, call);
+        let rule_label = if kind.starts_with("reject") || lower_label.contains("block") {
+            "写入持久网络拦截规则"
+        } else {
+            "写入持久网络域名规则"
+        };
+        return (Some(rule_label.into()), host, true);
+    }
+
+    // 3. Session-only allow (`acceptForSession`, `allow_for_session`, `allow_permissions_session`)
+    if matches!(
+        option_id,
+        "allow_for_session" | "allow_session" | "allow_permissions_session" | "acceptForSession"
+    ) || (kind == "allow_always"
+        && (lower_label.contains("for this session")
+            || lower_label.contains("for these files")
+            || label.contains("本会话")))
+    {
+        return (Some("仅本会话有效".into()), None, false);
+    }
+
+    // 4. Other persistent `allow_always` / `reject_always` rules (e.g. MCP tool or external path)
+    if kind == "allow_always" || kind == "reject_always" {
+        let target = extract_backticked_segment(label);
+        return (Some("修改本地持久规则".into()), target, true);
+    }
+
+    // 5. Single-use / single-turn allow
+    if kind == "allow_once" {
+        return (Some("仅本次有效".into()), None, false);
+    }
+
+    (None, None, false)
+}
+
 impl Permission {
     fn parse(id: &Value, params: &Value, token: u64) -> Option<Self> {
         let call_val = params.get("toolCall")?;
@@ -2032,19 +2260,26 @@ impl Permission {
             tool_kind = ToolKind::Edit;
         }
 
+        let raw_options = params["options"].as_array()?;
         let mut keys = Vec::new();
         let mut choices = Vec::new();
         let mut kinds = Vec::new();
-        for option in params["options"].as_array()? {
-            keys.push(option["optionId"].as_str()?.to_string());
-            choices.push(option["name"].as_str()?.to_string());
-            kinds.push(
-                option
-                    .get("kind")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
+        let mut scopes = Vec::new();
+        for option in raw_options {
+            let opt_id = option["optionId"].as_str()?.to_string();
+            let opt_name = option["name"].as_str()?.to_string();
+            let opt_kind = option
+                .get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let scope = classify_permission_scope(
+                option, &opt_id, &opt_name, &opt_kind, category, call_val,
             );
+            keys.push(opt_id);
+            choices.push(opt_name);
+            kinds.push(opt_kind);
+            scopes.push(scope);
         }
         if keys.is_empty() || keys.iter().collect::<HashSet<_>>().len() != keys.len() {
             return None;
@@ -2058,11 +2293,19 @@ impl Permission {
             .iter()
             .zip(choices.iter())
             .zip(kinds)
-            .map(|((option_id, label), kind)| DecisionChoice {
-                option_id: option_id.clone(),
-                label: label.clone(),
-                kind,
-            })
+            .zip(scopes)
+            .map(
+                |(((option_id, label), kind), (scope_label, scope_target, modifies_persistent_rules))| {
+                    DecisionChoice {
+                        option_id: option_id.clone(),
+                        label: label.clone(),
+                        kind,
+                        scope_label,
+                        scope_target,
+                        modifies_persistent_rules,
+                    }
+                },
+            )
             .collect();
         Some(Self {
             id: id.clone(),
