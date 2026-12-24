@@ -119,7 +119,14 @@ img{width:22px;height:22px;background:white;border-radius:50%;padding:3px}
 h3{font-size:13px;margin:16px 0 12px}
 .card{background:#ffffff0d;box-shadow:inset 0 0 0 1px #ffffff16;border-radius:16px;padding:16px}
 .four,.two,.base,.meters{display:grid;gap:12px;align-items:center}
-.four{grid-template-columns:repeat(4,1fr)}
+.four{grid-template-columns:repeat(var(--columns),minmax(0,1fr))}
+.stacked:only-child{display:grid;grid-template-columns:155px repeat(var(--periods),1fr);align-items:center;gap:24px}
+.stacked:only-child b{font-size:16px}
+.stacked:only-child .track{margin-top:5px}
+.tile:only-child:has(.orbit){flex-direction:row;align-items:center}
+.tile:only-child .orbit{grid-template-columns:74px auto}
+.missing{font-size:12px;color:#c4c7d1}
+details{max-height:calc(100vh - 100px);overflow:auto}
 .two{grid-template-columns:1fr 1fr}
 .track{height:7px;background:#ffffff22;border-radius:10px;overflow:hidden;flex:1}
 .track i{display:block;background:var(--c);height:100%;border-radius:inherit}
@@ -146,7 +153,7 @@ output{min-width:48px;text-align:right}
 .closed button{width:100%;height:100%}
 @media(max-width:990px){details{top:auto;bottom:75px}}
 @media(max-width:730px){
- .two{grid-template-columns:1fr}.four{grid-template-columns:1fr 1fr}
+ .two{grid-template-columns:1fr}.four{grid-template-columns:repeat(min(2,var(--columns)),1fr)}.four[data-count="3"] .tile:last-child{grid-column:1/-1}
  .heat{gap:2px}.hero .totals strong{font-size:26px}.keys{display:none}
  .months{font-size:9px}main{padding-inline:14px}.label{font-size:12px}
 }
@@ -182,6 +189,7 @@ output{min-width:48px;text-align:right}
 .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px}
 @container(max-width:680px){.orbit{grid-template-columns:60px 1fr}.tile{padding:11px}.matrix{column-gap:10px}}
 @container(max-width:600px){.compare{grid-template-columns:1fr}.matrix{gap:12px 6px}.matrix .track{display:none}.matrix{grid-template-columns:1fr auto auto}.cash{flex-wrap:wrap}}
+@container(max-width:480px){.stacked:only-child{display:flex;align-items:stretch;gap:10px}}
 @container(max-width:310px){.four{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){.track i,.orbit circle[value]{animation:none}}
 </style>
@@ -201,6 +209,16 @@ output{min-width:48px;text-align:right}
 </g></svg>
 <div id="stage"></div><div id="tip" hidden></div>
 <details><summary>调节</summary>
+<label>模型组合<select id="models">
+<option>4 项 · 全部</option>
+<option selected>3 项 · 无 Grok</option>
+<option>2 项 · Antigravity</option>
+<option>2 项 · Codex 和 Grok</option>
+<option>1 项 · Codex</option>
+<option>1 项 · Gemini</option>
+<option>0 项 · 仅 Pi</option>
+<option>4 项 · Grok 未上报</option>
+</select></label>
 <label>数据<select id="mode"><option>常规</option><option>低额度</option><option>未上报</option><option>大数值</option></select></label>
 <label>Codex / Grok<select id="period"><option>5 小时</option><option>每周</option></select></label>
 <label>动效速度<select id="speed"><option>1</option><option>0.5</option><option>0.25</option></select></label>
@@ -266,9 +284,13 @@ function render(k){
  const mode=$('mode').selectedIndex,empty=mode===2,low=mode===1,big=mode===3
  const period=$('period').selectedIndex
  const names=['Gemini','Claude/GPT','Codex','Grok']
+ const scenario=$('models').selectedIndex
+ const active=[[0,1,2,3],[0,1,2],[0,1],[2,3],[2],[0],[],[0,1,2,3]][scenario]
+ const unavailable=i=>empty||(scenario===7&&i===3)
+ const grid=`<div class="four" data-count="${active.length}" style="--columns:${active.length}">`
  const ids=[0,0,1,2],labels=['5 小时','每周']
  const values=[[61,33,84,45],[75,51,89,29]].map((a,j)=>a.map((v,i)=>
-   empty?null:low?[[8,0,14,5],[45,9,27,11]][j][i]:big?100:v-(tick%4)))
+   unavailable(i)?null:low?[[8,0,14,5],[45,9,27,11]][j][i]:big?100:v-(tick%4)))
  const count=Number(weeks.value)
  const now=new Date();now.setHours(12,0,0,0)
  const len=count*7-(7-now.getDay())%7
@@ -286,9 +308,9 @@ function render(k){
  <div class="heat" tabindex="0" role="group" aria-label="每日用量，方向键查看" style="grid-template-columns:repeat(${count},1fr)">${data.map(x=>cell(Math.round(x.val/max*5)*20,x.tip)).join('')}</div>
  <div class="months" style="grid-template-columns:repeat(${count},1fr)">${data.map(({date},i)=>date.getDate()===1&&i<(count-1)*7?`<span style="grid-column:${1+Math.floor(i/7)};white-space:nowrap">${date.getMonth()+1}月</span>`:'').join('')}</div>`
  const cash=`<div class="two">${['DeepSeek','ChatGPT'].map((n,i)=>`<div class="cash ${k===1?'':'card'}">${icon(i+3,n+' API')}<strong>${empty?'—':(i?'$':'¥')+(big?'12,830.45':low?'0.00':i?'24.80':'68.40')}</strong></div>`).join('')}</div>`
- const heading=`<h3 class="pair">剩余额度 <small>${empty?'ACP 未上报':'Antigravity · 5 小时及每周'}</small></h3>`
+ const heading=`<h3 class="pair">剩余额度 <small>${empty?'ACP 未上报':active.some(i=>i<2)?'Antigravity · 5 小时及每周':''}</small></h3>`
  const balances='<h3>Pi · API 余额</h3>'+cash
- const all=fn=>names.map((n,i)=>fn(icon(ids[i],n),i)).join('')
+ const all=fn=>active.map(i=>fn(icon(ids[i],names[i]),i)).join('')
  const periods=i=>i<2?[0,1]:[period]
  const tint=(i,j)=>values[j][i]!=null&&values[j][i]<=15?'#ff997c':['#a4c3ff','#68d9c7'][j]
  const reading=(i,j,ring=false)=>{
@@ -297,11 +319,12 @@ function render(k){
    return `<div class="reading"><div class="${ring?'':'pair'}"><small>${dot}${labels[j]}</small><b>${pct(v)}</b></div>${ring?'':track(v,c)}</div>`
  }
  function stacked(){
-   return `<div class="four">${all((name,i)=>`<div class="tile ${i<2?'':'single'}">${name}${periods(i).map(j=>reading(i,j)).join('')}</div>`)}</div>${balances}`
+   return `${grid}${all((name,i)=>`<div style="--periods:${periods(i).length}" class="tile stacked ${i<2?'':'single'}">${name}${unavailable(i)?'<span class="missing">额度未上报</span>':periods(i).map(j=>reading(i,j)).join('')}</div>`)}</div>${balances}`
  }
  function matrix(){
    const rows=all((name,i)=>name+labels.map((_,j)=>{
      if(!periods(i).includes(j))return '<span class="na" aria-label="未展示此周期">—</span>'
+     if(unavailable(i))return '<span class="na">未上报</span>'
      const v=values[j][i]
      return `<div class="row">${track(v,tint(i,j))}<b>${pct(v)}</b></div>`
    }).join(''))
@@ -309,6 +332,7 @@ function render(k){
  }
  function orbits(){
    const cards=all((name,i)=>{
+     if(unavailable(i))return `<div class="tile">${name}<span class="missing">额度未上报</span></div>`
      const arcs=periods(i).map((j,n)=>{
        const r=n?20:30,v=values[j][i]
        return `<circle cx="36" cy="36" r="${r}" stroke="#ffffff18"/>
@@ -316,9 +340,9 @@ function render(k){
      }).join('')
      return `<div class="tile">${name}<div class="orbit"><svg viewBox="0 0 72 72" fill="none" stroke-width="6" aria-hidden="true">${arcs}</svg><div>${periods(i).map(j=>reading(i,j,true)).join('')}</div></div></div>`
    })
-   return `<div class="four">${cards}</div>${balances}`
+   return `${grid}${cards}</div>${balances}`
  }
- const hero=`<div class="card">${totals+bars+heat}</div>${heading}${[stacked,matrix,orbits][k]()}`
+ const hero=`<div class="card">${totals+bars+heat}</div>${active.length?heading+[stacked,matrix,orbits][k]():balances}`
  return `<main class="hero" style="--accent:#91baff"><header>用量统计<div class="row"><small>${stamp}</small>${action('refresh','刷新模拟数据','M20 10a8 8 0 1 0 0 5 M20 4v6h-6')}${action('settings','调节原型','M3 8h4m4 0h10M3 16h10m4 0h4M11 8a2 2 0 1 1-4 0 2 2 0 0 1 4 0M17 16a2 2 0 1 1-4 0 2 2 0 0 1 4 0')}${action('close','收起','M6 15l6-6 6 6')}</div></header>${hero}</main>`
 }
 const variants=[0,1,2].map(i=>()=>{ $('tip').hidden=true;return render(i) })
