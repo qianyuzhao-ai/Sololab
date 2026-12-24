@@ -281,7 +281,18 @@ import Testing
     }
 
     @Test func codexOverflowSeparatesSelectionFromDefault() throws {
-        let models = (1...6).map { ModelOption(id: "m\($0)", name: "Model \($0)") }
+        // <= 6 models stay directly visible without artificial truncation at 4.
+        let sixModels = (1...6).map { ModelOption(id: "m\($0)", name: "Model \($0)") }
+        let sixCatalog = SessionCatalog(
+            modelConfigId: "model", currentModelId: "m1", models: sixModels,
+            thoughtConfigId: "reasoning_effort", currentThoughtLevel: "medium",
+            thoughtLevels: ["medium", "high"].map { ConfigOptionChoice(value: $0, name: $0) }
+        )
+        let sixMenu = ModelMenu(chat: Conversation("新聊天", .codex), catalog: sixCatalog)
+        #expect(sixMenu.main.count == 6 && sixMenu.more.isEmpty)
+
+        // > 6 models fold secondary models into `more` ("更多模型").
+        let models = (1...8).map { ModelOption(id: "m\($0)", name: "Model \($0)") }
         let catalog = SessionCatalog(
             modelConfigId: "model", currentModelId: "m1", models: models,
             thoughtConfigId: "reasoning_effort", currentThoughtLevel: "medium",
@@ -289,15 +300,15 @@ import Testing
         )
         let chat = Conversation("新聊天", .codex)
         let menu = ModelMenu(chat: chat, catalog: catalog)
-        #expect(menu.main.map(\.name) == models.prefix(4).map(\.name))
-        #expect(menu.more.map(\.name) == ["Model 5", "Model 6"])
+        #expect(menu.main.map(\.name) == models.prefix(6).map(\.name))
+        #expect(menu.more.map(\.name) == ["Model 7", "Model 8"])
         let high = try #require(menu.more.first?.choices.last)
         high.apply(to: chat)
         let updated = ModelMenu(chat: chat, catalog: catalog)
         #expect(updated.main.first?.choices.first?.isDefault == true)
         #expect(updated.main.allSatisfy { $0.selected == nil })
         #expect(updated.more.first?.selected?.title == "high")
-        #expect(chat.modelId == "m5")
+        #expect(chat.modelId == "m7")
         #expect(chat.thoughtLevel == "high")
     }
 

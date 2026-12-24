@@ -518,6 +518,10 @@ struct SessionSummaryPopoverView: View {
         if let effort = chat.thoughtLevelName, !effort.isEmpty {
             parts.append(effort)
         }
+        if SessionCatalog.isNonDefaultSpeed(chat.speed),
+           let speedLabel = (chat.speedName ?? chat.speed), !speedLabel.isEmpty {
+            parts.append(speedLabel)
+        }
         if let modeId = chat.modeId, !modeId.isEmpty {
             parts.append(ModeOption.localizedTitle(id: modeId, fallback: chat.modeName))
         } else if let mode = chat.modeName, !mode.isEmpty {

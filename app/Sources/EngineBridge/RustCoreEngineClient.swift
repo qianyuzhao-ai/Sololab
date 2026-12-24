@@ -499,12 +499,25 @@ import SololabCore
             }
             return value
         }
-        let turnConfig: TurnConfig? = (chat.modelId != nil || chat.thoughtLevel != nil || chat.modeId != nil)
+        let speedVal = chat.speed.flatMap { value -> String? in
+            guard let activeCatalog else { return value }
+            let spec = activeCatalog.speedOptions(for: chat.modelId)
+            if !spec.levels.isEmpty {
+                return spec.levels.contains { $0.value == value } ? value : nil
+            }
+            if activeCatalog.models.first(where: { $0.id == chat.modelId })?.speed != nil {
+                return nil
+            }
+            return value
+        }
+        let turnConfig: TurnConfig? = (chat.modelId != nil || chat.thoughtLevel != nil || speedVal != nil || chat.modeId != nil)
             ? TurnConfig(
                 modelConfigId: activeCatalog?.modelConfigId,
                 modelId: chat.modelId,
                 thoughtConfigId: activeCatalog?.thoughtConfigId,
                 thoughtLevel: level,
+                speedConfigId: activeCatalog?.speedConfigId,
+                speed: speedVal,
                 modeConfigId: activeCatalog?.modeConfigId,
                 modeId: chat.modeId
             )
@@ -572,6 +585,18 @@ import SololabCore
                                 : (store?.agentCatalogs[agent]?.effort(for: chat.modelId, agent: agent).levels ?? [])
                             chat.thoughtLevel = view.thoughtLevel
                             chat.thoughtLevelName = levels.first { $0.value == view.thoughtLevel }?.name ?? view.thoughtLevel
+                        }
+                        if view.speed != nil || view.catalog != nil {
+                            let speedLevels = (view.catalog?.speeds.isEmpty == false)
+                                ? (view.catalog?.speeds ?? [])
+                                : (store?.agentCatalogs[agent]?.speedOptions(for: chat.modelId).levels ?? [])
+                            if let updatedSpeed = view.speed {
+                                chat.speed = updatedSpeed
+                                chat.speedName = speedLevels.first { $0.value == updatedSpeed }?.name ?? updatedSpeed
+                            } else if speedLevels.isEmpty, view.catalog?.currentModelId != nil {
+                                chat.speed = nil
+                                chat.speedName = nil
+                            }
                         }
                     }
                     if let modeId = view.modeId {
@@ -876,14 +901,14 @@ import SololabCore
         _ native: NativeSession,
         local: [SololabCore.Output],
         verifyWritable: Bool = false
-    ) async throws -> (blocks: [Block], model: String?, modelId: String?, thoughtLevel: String?, modeId: String?, catalog: SessionCatalog?) {
+    ) async throws -> (blocks: [Block], model: String?, modelId: String?, thoughtLevel: String?, speed: String?, modeId: String?, catalog: SessionCatalog?) {
         let replay = try await Task.detached { [core] in
             let remote = try core.readHistoryChecked(native: native, verifyWritable: verifyWritable)
             let blocks = try reconcileHistory(local: local, remote: remote.blocks)
-            return (blocks, remote.model, remote.modelId, remote.thoughtLevel, remote.modeId, remote.catalog)
+            return (blocks, remote.model, remote.modelId, remote.thoughtLevel, remote.speed, remote.modeId, remote.catalog)
         }.value
         try Task.checkCancellation()
-        return (replay.0.map(Block.init), replay.1, replay.2, replay.3, replay.4, replay.5)
+        return (replay.0.map(Block.init), replay.1, replay.2, replay.3, replay.4, replay.5, replay.6)
     }
 
     func sync(_ chat: Conversation, checkAccess: Bool = false) async {
@@ -925,7 +950,13 @@ import SololabCore
                 chat.thoughtLevel = result.thoughtLevel
                 chat.thoughtLevelName = levels.first { $0.value == result.thoughtLevel }?.name ?? result.thoughtLevel
             }
-            // History runs in a separate ACP process without the full-access flag.
+            if adoptModel, let remoteSpeed = result.speed {
+                let speedLevels = (result.catalog?.speeds.isEmpty == false)
+                    ? (result.catalog?.speeds ?? [])
+                    : (store?.agentCatalogs[agent]?.speedOptions(for: chat.modelId).levels ?? [])
+                chat.speed = remoteSpeed
+                chat.speedName = speedLevels.first { $0.value == remoteSpeed }?.name ?? remoteSpeed
+            }
             // Adopt remote mode on initial discovery (`chat.modeId == nil`) or when the
             // remote session explicitly reports a non-default mode (such as `plan`).
             if let modeId = result.modeId, !(agent == .agy && chat.modeId == Agent.agyFullAccess) {

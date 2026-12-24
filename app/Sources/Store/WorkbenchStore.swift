@@ -33,6 +33,7 @@ import SololabCore
     var preferredDefaultAgent: (() -> Agent)?
     var preferredDefaultModelId: ((Agent) -> String?)?
     var preferredDefaultThoughtLevel: ((Agent) -> String?)?
+    var preferredDefaultSpeed: ((Agent) -> String?)?
     var preferredDefaultModeId: ((Agent) -> String?)?
     var historyError: String? {
         let errors = Agent.allCases.flatMap { agent in
@@ -226,6 +227,7 @@ import SololabCore
             model: chat.model,
             modelId: chat.modelId,
             thoughtLevel: chat.thoughtLevel,
+            speed: chat.speed,
             modeId: chat.modeId,
             native: chat.native,
             draft: chat.draft.isEmpty ? pending?.text ?? "" : chat.draft,
@@ -257,6 +259,7 @@ import SololabCore
         let agent = Agent(provider: record.provider)
         let chat = Conversation(record.title, agent, record.blocks.map(Block.init),
             project: record.project, model: record.model, modelId: record.modelId, thoughtLevel: record.thoughtLevel,
+            speed: record.speed, speedName: nil,
             modeId: record.modeId, modeName: nil,
             origin: record.interrupted ? .interrupted : (metadataOnly ? .cliHistory : .active), id: id)
         chat.native = record.native
@@ -843,6 +846,7 @@ import SololabCore
     func updateCatalog(_ catalog: SessionCatalog, for agent: Agent, isAuthoritative: Bool = true) {
         guard !catalog.models.isEmpty
             || !catalog.thoughtLevels.isEmpty
+            || !catalog.speeds.isEmpty
             || !catalog.modes.isEmpty
             || !catalog.availableCommands.isEmpty else { return }
         catalogErrors[agent] = nil
@@ -859,6 +863,16 @@ import SololabCore
                     levels: next.thoughtLevels
                 )
             }
+            if !isAuthoritative,
+               let activeId = next.currentModelId,
+               let idx = next.models.firstIndex(where: { $0.id == activeId }),
+               next.models[idx].speed == nil,
+               (!next.speeds.isEmpty || next.currentSpeed != nil) {
+                next.models[idx].speed = ModelEffort(
+                    current: next.currentSpeed,
+                    levels: next.speeds
+                )
+            }
             resolved = next
         } else {
             resolved = Self.mergeSessionCatalog(existing: agentCatalogs[agent]!, incoming: catalog)
@@ -866,6 +880,7 @@ import SololabCore
         agentCatalogs[agent] = resolved
         let preferredModel = preferredDefaultModelId?(agent)
         let preferredThought = preferredDefaultThoughtLevel?(agent)
+        let preferredSpeed = preferredDefaultSpeed?(agent)
         let preferredMode = preferredDefaultModeId?(agent)
         for chat in chats where chat.agent == agent {
             if chat.native == nil && chat.blocks.isEmpty {
@@ -873,6 +888,7 @@ import SololabCore
                     resolved,
                     preferredModelId: preferredModel,
                     preferredThoughtLevel: preferredThought,
+                    preferredSpeed: preferredSpeed,
                     preferredModeId: preferredMode,
                     onlyIfUnset: true
                 )
@@ -888,6 +904,12 @@ import SololabCore
                 chat.model = migrated.modelName
                 chat.thoughtLevel = migrated.thoughtLevel
                 chat.thoughtLevelName = migrated.thoughtLevelName
+            }
+            if let speedVal = chat.speed {
+                let speedLevels = resolved.speedOptions(for: chat.modelId).levels
+                if let speedLabel = speedLevels.first(where: { $0.value == speedVal })?.name {
+                    chat.speedName = speedLabel
+                }
             }
             if let modeId = chat.modeId, let rawName = resolved.modes.first(where: { $0.id == modeId })?.name {
                 chat.modeName = rawName
@@ -907,6 +929,11 @@ import SololabCore
             merged.currentThoughtLevel = incoming.currentThoughtLevel
             merged.thoughtLevels = incoming.thoughtLevels
         }
+        if merged.speedConfigId == nil { merged.speedConfigId = incoming.speedConfigId }
+        if merged.currentSpeed == nil && merged.speeds.isEmpty {
+            merged.currentSpeed = incoming.currentSpeed
+            merged.speeds = incoming.speeds
+        }
         if merged.modeConfigId == nil { merged.modeConfigId = incoming.modeConfigId }
         if merged.currentModeId == nil { merged.currentModeId = incoming.currentModeId }
         if merged.modes.isEmpty && !incoming.modes.isEmpty {
@@ -924,6 +951,9 @@ import SololabCore
                     if merged.models[idx].effort == nil, let effort = model.effort {
                         merged.models[idx].effort = effort
                     }
+                    if merged.models[idx].speed == nil, let speed = model.speed {
+                        merged.models[idx].speed = speed
+                    }
                 } else {
                     merged.models.append(model)
                 }
@@ -938,6 +968,15 @@ import SololabCore
                 levels: incoming.thoughtLevels
             )
         }
+        if let activeId = incoming.currentModelId,
+           let idx = merged.models.firstIndex(where: { $0.id == activeId }),
+           merged.models[idx].speed == nil,
+           (!incoming.speeds.isEmpty || incoming.currentSpeed != nil) {
+            merged.models[idx].speed = ModelEffort(
+                current: incoming.currentSpeed,
+                levels: incoming.speeds
+            )
+        }
         return merged
     }
 
@@ -945,12 +984,14 @@ import SololabCore
         guard let catalog = agentCatalogs[agent] else { return }
         let preferredModel = preferredDefaultModelId?(agent)
         let preferredThought = preferredDefaultThoughtLevel?(agent)
+        let preferredSpeed = preferredDefaultSpeed?(agent)
         let preferredMode = preferredDefaultModeId?(agent)
         for chat in chats where chat.agent == agent && chat.native == nil && chat.blocks.isEmpty {
             chat.applyCatalogDefaults(
                 catalog,
                 preferredModelId: preferredModel,
                 preferredThoughtLevel: preferredThought,
+                preferredSpeed: preferredSpeed,
                 preferredModeId: preferredMode,
                 onlyIfUnset: false,
                 resetMode: updateModes
@@ -967,6 +1008,8 @@ import SololabCore
             current.modelId = nil
             current.thoughtLevel = nil
             current.thoughtLevelName = nil
+            current.speed = nil
+            current.speedName = nil
             current.modeId = nil
             current.modeName = nil
             current.modelFallbackPrompt = nil
@@ -976,6 +1019,7 @@ import SololabCore
                     catalog,
                     preferredModelId: preferredDefaultModelId?(agent),
                     preferredThoughtLevel: preferredDefaultThoughtLevel?(agent),
+                    preferredSpeed: preferredDefaultSpeed?(agent),
                     preferredModeId: preferredDefaultModeId?(agent),
                     onlyIfUnset: false
                 )
@@ -1016,6 +1060,7 @@ import SololabCore
                 catalog,
                 preferredModelId: preferredDefaultModelId?(chosenAgent),
                 preferredThoughtLevel: preferredDefaultThoughtLevel?(chosenAgent),
+                preferredSpeed: preferredDefaultSpeed?(chosenAgent),
                 preferredModeId: preferredDefaultModeId?(chosenAgent),
                 onlyIfUnset: false
             )

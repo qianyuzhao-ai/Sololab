@@ -662,6 +662,140 @@ import Testing
         })
     }
 
+    @Test func speedTiersAndCustomPermissionProfilesPersistAndSyncViaACP() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let executable = root.appendingPathComponent("codex-acp")
+        let script = #"""
+        #!/bin/sh
+        cd "$(dirname "$0")"
+        model="gpt-5"
+        effort="high"
+        speed="off"
+        mode="workspace-write"
+        config_json() {
+            if [ "$model" = "gpt-5-mini" ]; then
+                speed_opts='[{"value":"off","name":"Standard","description":"Default speed"},{"value":"fast","name":"Fast","description":"1.5x speed, increased usage"}]'
+            else
+                speed_opts='[{"value":"off","name":"Standard","description":"Default speed"},{"value":"fast","name":"Fast","description":"1.5x speed, increased usage"},{"value":"ultrafast","name":"Ultrafast","description":"Fastest responses"}]'
+            fi
+            printf '[{"id":"model","category":"model","currentValue":"%s","options":[{"value":"gpt-5","name":"GPT-5"},{"value":"gpt-5-mini","name":"GPT-5 Mini"}]},{"id":"reasoning_effort","category":"thought_level","currentValue":"%s","options":[{"value":"medium","name":"Medium"},{"value":"high","name":"High"}]},{"id":"fast-mode","category":"speed","currentValue":"%s","options":%s},{"id":"mode","category":"mode","currentValue":"%s","options":[{"value":"read-only","name":"Read-only","description":"Ask before edits"},{"value":"workspace-write","name":"Workspace access","description":"Edit workspace files"},{"value":"permission-profile:ci-safe","name":"CI Safe Sandbox","description":"Allow read/test commands inside workspace only"},{"value":"permission-profile:raw-only","name":"permission-profile:raw-only"}]}]' "$model" "$effort" "$speed" "$speed_opts" "$mode"
+        }
+        while IFS= read -r line; do
+            printf '%s\n' "$line" >> frames.log
+            id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+            case "$line" in
+            *initialize*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{},"close":{}}}}}' ;;
+            *"session/list"*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessions":[]}}' ;;
+            *"session/new"*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessionId":"cx-cfg","configOptions":'"$(config_json)"'}}' ;;
+            *"session/set_config_option"*)
+                cfg=$(printf '%s' "$line" | sed -E 's/.*"configId":"([^"]+)".*/\1/')
+                val=$(printf '%s' "$line" | sed -E 's/.*"value":"([^"]+)".*/\1/')
+                if [ "$cfg" = "model" ]; then
+                    model="$val"
+                    if [ "$model" = "gpt-5-mini" ] && [ "$speed" = "ultrafast" ]; then speed="off"; fi
+                fi
+                if [ "$cfg" = "reasoning_effort" ]; then effort="$val"; fi
+                if [ "$cfg" = "fast-mode" ]; then
+                    if [ "$model" = "gpt-5-mini" ] && [ "$val" = "ultrafast" ]; then
+                        echo '{"jsonrpc":"2.0","id":'"$id"',"error":{"code":-32602,"message":"Unsupported speed"}}'
+                        continue
+                    fi
+                    speed="$val"
+                fi
+                if [ "$cfg" = "mode" ]; then mode="$val"; fi
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"configOptions":'"$(config_json)"'}}' ;;
+            *"session/prompt"*)
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-cfg","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"configured"}}}}'
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"stopReason":"end_turn"}}' ;;
+            *"session/close"*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{}}' ;;
+            *) exit 1 ;;
+            esac
+        done
+        """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+
+        let dbURL = root.appendingPathComponent("cfg.db")
+        let store = WorkbenchStore.openWorkspace(at: dbURL, legacy: nil)
+        store.addProject(root)
+        store.newChat(in: root.lastPathComponent, agent: .codex)
+        let engine = RustCoreEngineClient(store: store, endpoints: [.codex: executable])
+        defer { engine.shutdown() }
+
+        await engine.start(autoSync: false)
+        let catalog = try #require(store.agentCatalogs[.codex])
+        #expect(catalog.speedConfigId == "fast-mode")
+        #expect(catalog.speedOptions(for: "gpt-5").levels.map(\.value) == ["off", "fast", "ultrafast"])
+        #expect(catalog.speedOptions(for: "gpt-5-mini").levels.map(\.value) == ["off", "fast"])
+
+        // 1. ModelEffortPicker builds Speed submenu and selects Ultrafast.
+        let chat = store.current
+        let modelTarget = ModelConfigActionTarget(chat: chat)
+        let modelMenu = ModelEffortPicker.buildMenu(
+            chat: chat,
+            catalog: catalog,
+            summaryTitle: "GPT-5",
+            target: modelTarget
+        )
+        let speedMenuItem = try #require(modelMenu.items.last)
+        #expect(speedMenuItem.title.hasPrefix("响应速度"))
+        let speedSubmenu = try #require(speedMenuItem.submenu)
+        #expect(speedSubmenu.items.map(\.title) == ["Standard  默认", "Fast", "Ultrafast"])
+        #expect(speedSubmenu.items[1].toolTip == "1.5x speed, increased usage")
+        if let ultrafastChoice = speedSubmenu.items[2].representedObject as? ModelMenu.SpeedChoice {
+            ultrafastChoice.apply(to: chat)
+        }
+        #expect(chat.speed == "ultrafast" && chat.speedName == "Ultrafast")
+
+        // 2. AccessModePicker groups `permission-profile:*` under "自定义权限配置" without raw prefix leak.
+        let modeTarget = AccessModeActionTarget(chat: chat)
+        let modeMenu = AccessModePicker.buildMenu(
+            chat: chat,
+            catalog: catalog,
+            summaryTitle: "工作区读写",
+            target: modeTarget
+        )
+        #expect(modeMenu.items.contains { $0.isSectionHeader && $0.title == "自定义权限配置" })
+        let ciSafeItem = try #require(modeMenu.items.first { $0.title == "CI Safe Sandbox" })
+        #expect(ciSafeItem.toolTip == "Allow read/test commands inside workspace only")
+        // Even if adapter sends raw id as name, localizedTitle strips `permission-profile:` prefix.
+        #expect(modeMenu.items.contains { $0.title == "raw-only" })
+        #expect(!modeMenu.items.contains { $0.title.contains("permission-profile:") })
+        modeTarget.selectMode(ciSafeItem)
+        #expect(chat.modeId == "permission-profile:ci-safe")
+
+        // 3. Send applies both `fast-mode=ultrafast` and `mode=permission-profile:ci-safe` over ACP and persists to SQLite.
+        chat.draft = "run with ultrafast and profile"
+        engine.send(chat)
+        for _ in 0..<400 where chat.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!chat.running && chat.blocks.contains(.prose("configured")))
+        #expect(chat.speed == "ultrafast" && chat.modeId == "permission-profile:ci-safe")
+
+        let frames = try String(contentsOf: root.appendingPathComponent("frames.log"), encoding: .utf8)
+        #expect(frames.contains("\"configId\":\"fast-mode\"") && frames.contains("\"value\":\"ultrafast\""))
+        #expect(frames.contains("\"configId\":\"mode\"") && frames.contains("\"value\":\"permission-profile:ci-safe\""))
+
+        // Reopen SQLite workspace and verify speed & permission-profile survived restart.
+        let reopened = WorkbenchStore.openWorkspace(at: dbURL, legacy: nil)
+        let restoredChat = try #require(reopened.chats.first { $0.id == chat.id })
+        #expect(restoredChat.speed == "ultrafast")
+        #expect(restoredChat.modeId == "permission-profile:ci-safe")
+
+        // 4. Switching to GPT-5 Mini (which doesn't support Ultrafast) automatically falls back to supported speed.
+        let miniMenu = ModelMenu(chat: chat, catalog: catalog)
+        let miniChoice = try #require(miniMenu.main.last?.choices.first)
+        miniChoice.apply(to: chat)
+        #expect(chat.modelId == "gpt-5-mini")
+        #expect(chat.speed == "off")
+    }
+
     // Use a disposable external ACP session. Only load the supplied ID.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SOLOLAB_CODEX_TEST_ID"] != nil))
     func liveCodexHistory() async throws {

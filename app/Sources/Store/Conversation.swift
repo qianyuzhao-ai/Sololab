@@ -539,6 +539,8 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
     var modelId: String?
     var thoughtLevel: String?
     var thoughtLevelName: String?
+    var speed: String?
+    var speedName: String?
     var modeId: String?
     var modeName: String?
     var origin: SessionOrigin
@@ -685,6 +687,8 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
         modelId: String? = nil,
         thoughtLevel: String? = nil,
         thoughtLevelName: String? = nil,
+        speed: String? = nil,
+        speedName: String? = nil,
         modeId: String? = nil,
         modeName: String? = nil,
         origin: SessionOrigin = .active,
@@ -699,6 +703,8 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
         self.modelId = modelId
         self.thoughtLevel = thoughtLevel
         self.thoughtLevelName = thoughtLevelName
+        self.speed = speed
+        self.speedName = speedName
         self.modeId = modeId
         self.modeName = modeName
         self.origin = origin
@@ -710,6 +716,7 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
         _ catalog: SessionCatalog,
         preferredModelId: String? = nil,
         preferredThoughtLevel: String? = nil,
+        preferredSpeed: String? = nil,
         preferredModeId: String? = nil,
         onlyIfUnset: Bool,
         resetMode: Bool = false
@@ -734,6 +741,23 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
         if !onlyIfUnset || thoughtLevel == nil || !effort.levels.contains(where: { $0.value == thoughtLevel }) {
             thoughtLevel = resolvedThoughtLevel
             thoughtLevelName = effort.levels.first { $0.value == resolvedThoughtLevel }?.name ?? resolvedThoughtLevel
+        }
+        let speedSpec = catalog.speedOptions(for: modelId)
+        let resolvedSpeed: String? = {
+            if let preferredSpeed,
+               speedSpec.levels.contains(where: { $0.value == preferredSpeed }) {
+                return preferredSpeed
+            }
+            return speedSpec.current
+        }()
+        if !speedSpec.levels.isEmpty {
+            if !onlyIfUnset || speed == nil || !speedSpec.levels.contains(where: { $0.value == speed }) {
+                speed = resolvedSpeed
+                speedName = speedSpec.levels.first { $0.value == resolvedSpeed }?.name ?? resolvedSpeed
+            }
+        } else if !onlyIfUnset {
+            speed = nil
+            speedName = nil
         }
         if agent == .agy {
             // A model preference refresh must not override a manual permission choice unless explicitly resetting mode.
@@ -775,6 +799,9 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
             let effort = catalog.effort(for: fallbackId, agent: agent)
             thoughtLevel = effort.current
             thoughtLevelName = effort.levels.first { $0.value == effort.current }?.name ?? effort.current
+            let speedSpec = catalog.speedOptions(for: fallbackId)
+            speed = speedSpec.current
+            speedName = speedSpec.levels.first { $0.value == speedSpec.current }?.name ?? speedSpec.current
         }
         modelFallbackPrompt = nil
     }
@@ -882,6 +909,26 @@ extension SessionCatalog {
     func supportsAnyThoughtLevel(agent: Agent) -> Bool {
         if !thoughtLevels.isEmpty { return true }
         return models.contains { !effort(for: $0.id, agent: agent).levels.isEmpty }
+    }
+
+    func supportsAnySpeed() -> Bool {
+        if speeds.count > 1 { return true }
+        return models.contains { ($0.speed?.levels.count ?? 0) > 1 }
+    }
+
+    func speedOptions(for id: String?) -> ModelEffort {
+        if let model = models.first(where: { $0.id == id }), let perModel = model.speed {
+            return perModel
+        }
+        return ModelEffort(current: currentSpeed, levels: speeds)
+    }
+
+    static func isNonDefaultSpeed(_ value: String?) -> Bool {
+        guard let raw = value?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !raw.isEmpty else {
+            return false
+        }
+        return raw != "off" && raw != "standard"
     }
 
     func effort(for id: String?, agent: Agent) -> ModelEffort {

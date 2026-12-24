@@ -468,6 +468,11 @@ struct SettingsView: View {
                     defaultThoughtLevelRow(for: agent)
                 }
 
+                if shouldShowDefaultSpeedRow(for: agent) {
+                    rowDivider
+                    defaultSpeedRow(for: agent)
+                }
+
                 if shouldShowDefaultModeRow(for: agent) {
                     rowDivider
                     defaultModeRow(for: agent)
@@ -522,6 +527,14 @@ struct SettingsView: View {
                     let supportedLevels = catalog.effort(for: resolvedId, agent: agent).levels
                     if !supportedLevels.contains(where: { $0.value == savedLevel }) {
                         settings.setDefaultThoughtLevel(nil, for: agent)
+                    }
+                }
+                if let catalog,
+                   let savedSpeed = settings.defaultSpeed(for: agent) {
+                    let resolvedId = catalog.resolvedDefaultModelId(preferred: nextModelId)
+                    let supportedSpeeds = catalog.speedOptions(for: resolvedId).levels
+                    if !supportedSpeeds.contains(where: { $0.value == savedSpeed }) {
+                        settings.setDefaultSpeed(nil, for: agent)
                     }
                 }
                 store.applyPreferredDefaultModel(for: agent)
@@ -605,6 +618,62 @@ struct SettingsView: View {
                 Picker("默认思考强度", selection: selectionBinding) {
                     Text("跟随模型默认").tag("")
                     ForEach(levels, id: \.value) { option in
+                        Text(option.name).tag(option.value)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+        }
+    }
+
+    private func shouldShowDefaultSpeedRow(for agent: Agent) -> Bool {
+        guard let catalog = store.agentCatalogs[agent], !catalog.models.isEmpty || !catalog.speeds.isEmpty else {
+            return false
+        }
+        return catalog.supportsAnySpeed()
+    }
+
+    private func defaultSpeedRow(for agent: Agent) -> some View {
+        let catalog = store.agentCatalogs[agent]
+        let effectiveModelId = catalog?.resolvedDefaultModelId(preferred: settings.defaultModelId(for: agent))
+        let speedSpec = catalog?.speedOptions(for: effectiveModelId)
+        let options = speedSpec?.levels ?? []
+        let selectionBinding = Binding<String>(
+            get: {
+                guard let saved = settings.defaultSpeed(for: agent),
+                      options.contains(where: { $0.value == saved }) else {
+                    return ""
+                }
+                return saved
+            },
+            set: { newValue in
+                settings.setDefaultSpeed(newValue.isEmpty ? nil : newValue, for: agent)
+                store.applyPreferredDefaultModel(for: agent)
+            }
+        )
+        let defaultName = speedSpec?.current.flatMap { value in
+            options.first { $0.value == value }?.name ?? value
+        }
+        let subtitle: String = {
+            if options.isEmpty {
+                return "当前默认模型不支持调整响应速度"
+            }
+            if let defaultName {
+                return "新建 \(agent.rawValue) 会话时默认选用（预设默认：\(defaultName)）"
+            }
+            return "新建 \(agent.rawValue) 会话时默认选用的响应速度档位"
+        }()
+
+        return SettingRow("默认响应速度", subtitle: subtitle) {
+            if options.isEmpty {
+                Text("无")
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Color.contentTertiary)
+            } else {
+                Picker("默认响应速度", selection: selectionBinding) {
+                    Text("跟随模型默认").tag("")
+                    ForEach(options, id: \.value) { option in
                         Text(option.name).tag(option.value)
                     }
                 }

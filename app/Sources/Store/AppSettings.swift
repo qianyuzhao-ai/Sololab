@@ -155,6 +155,7 @@ extension Agent {
         static func executable(_ agent: Agent) -> String { "settings.executable.\(agent.rawValue).v1" }
         static func defaultModel(_ agent: Agent) -> String { "settings.defaultModel.\(agent.rawValue).v1" }
         static func defaultThoughtLevel(_ agent: Agent) -> String { "settings.defaultThoughtLevel.\(agent.rawValue).v1" }
+        static func defaultSpeed(_ agent: Agent) -> String { "settings.defaultSpeed.\(agent.rawValue).v1" }
         static func defaultMode(_ agent: Agent) -> String { "settings.defaultMode.\(agent.rawValue).v1" }
     }
 
@@ -316,6 +317,7 @@ extension Agent {
     private(set) var customExecutablePaths: [Agent: String]
     private(set) var preferredModelIds: [Agent: String]
     private(set) var preferredThoughtLevels: [Agent: String]
+    private(set) var preferredSpeeds: [Agent: String]
     private(set) var preferredModeIds: [Agent: String]
 
     var hasCustomAvatar: Bool {
@@ -398,6 +400,7 @@ extension Agent {
         var paths: [Agent: String] = [:]
         var models: [Agent: String] = [:]
         var thoughtLevels: [Agent: String] = [:]
+        var speeds: [Agent: String] = [:]
         var modes: [Agent: String] = [:]
         for agent in Agent.allCases {
             if let saved = defaults.string(forKey: Key.executable(agent)), !saved.isEmpty {
@@ -409,6 +412,9 @@ extension Agent {
             if let level = defaults.string(forKey: Key.defaultThoughtLevel(agent)), !level.isEmpty {
                 thoughtLevels[agent] = level
             }
+            if let speed = defaults.string(forKey: Key.defaultSpeed(agent)), !speed.isEmpty {
+                speeds[agent] = speed
+            }
             if let modeId = defaults.string(forKey: Key.defaultMode(agent)), !modeId.isEmpty {
                 modes[agent] = modeId
             }
@@ -416,6 +422,7 @@ extension Agent {
         self.customExecutablePaths = paths
         self.preferredModelIds = models
         self.preferredThoughtLevels = thoughtLevels
+        self.preferredSpeeds = speeds
         self.preferredModeIds = modes
     }
 
@@ -589,6 +596,25 @@ extension Agent {
         } else {
             preferredThoughtLevels[agent] = trimmed
             defaults.set(trimmed, forKey: Key.defaultThoughtLevel(agent))
+        }
+    }
+
+    func defaultSpeed(for agent: Agent) -> String? {
+        guard let raw = preferredSpeeds[agent]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return nil
+        }
+        return raw
+    }
+
+    func setDefaultSpeed(_ speed: String?, for agent: Agent) {
+        let trimmed = speed?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmed.isEmpty {
+            preferredSpeeds.removeValue(forKey: agent)
+            defaults.removeObject(forKey: Key.defaultSpeed(agent))
+        } else {
+            preferredSpeeds[agent] = trimmed
+            defaults.set(trimmed, forKey: Key.defaultSpeed(agent))
         }
     }
 

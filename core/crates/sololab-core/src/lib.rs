@@ -335,12 +335,18 @@ pub struct ModelOption {
     #[serde(default)]
     #[uniffi(default = None)]
     pub effort: Option<ModelEffort>,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub speed: Option<ModelEffort>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct ConfigOptionChoice {
     pub value: String,
     pub name: String,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub description: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
@@ -364,6 +370,15 @@ pub struct SessionCatalog {
     pub thought_levels: Vec<ConfigOptionChoice>,
     #[serde(default)]
     #[uniffi(default = None)]
+    pub speed_config_id: Option<String>,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub current_speed: Option<String>,
+    #[serde(default)]
+    #[uniffi(default = [])]
+    pub speeds: Vec<ConfigOptionChoice>,
+    #[serde(default)]
+    #[uniffi(default = None)]
     pub mode_config_id: Option<String>,
     #[serde(default)]
     #[uniffi(default = None)]
@@ -383,6 +398,10 @@ pub struct TurnConfig {
     pub thought_config_id: Option<String>,
     pub thought_level: Option<String>,
     #[uniffi(default = None)]
+    pub speed_config_id: Option<String>,
+    #[uniffi(default = None)]
+    pub speed: Option<String>,
+    #[uniffi(default = None)]
     pub mode_config_id: Option<String>,
     #[uniffi(default = None)]
     pub mode_id: Option<String>,
@@ -399,6 +418,8 @@ pub struct TurnView {
     pub model: Option<String>,
     pub model_id: Option<String>,
     pub thought_level: Option<String>,
+    #[uniffi(default = None)]
+    pub speed: Option<String>,
     pub mode_id: Option<String>,
     pub catalog: Option<SessionCatalog>,
     pub context_usage: Option<ContextUsage>,

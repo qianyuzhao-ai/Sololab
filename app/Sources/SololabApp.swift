@@ -25,6 +25,7 @@ import SwiftUI
         workspace.preferredDefaultAgent = { appSettings.defaultAgent }
         workspace.preferredDefaultModelId = { appSettings.defaultModelId(for: $0) }
         workspace.preferredDefaultThoughtLevel = { appSettings.defaultThoughtLevel(for: $0) }
+        workspace.preferredDefaultSpeed = { appSettings.defaultSpeed(for: $0) }
         workspace.preferredDefaultModeId = { appSettings.defaultModeId(for: $0) }
         if workspace.current.native == nil && workspace.current.blocks.isEmpty && workspace.current.agent != appSettings.defaultAgent {
             workspace.selectAgent(appSettings.defaultAgent)

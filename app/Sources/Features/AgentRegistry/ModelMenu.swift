@@ -5,6 +5,7 @@ struct ModelMenu {
     struct Choice {
         let model: ModelOption?
         let level: ConfigOptionChoice?
+        let speedFallback: ModelEffort?
         let title: String
         let selected: Bool
         let isDefault: Bool
@@ -16,7 +17,30 @@ struct ModelMenu {
             }
             chat.thoughtLevel = level?.value
             chat.thoughtLevelName = level?.name
+            if let speedFallback, !speedFallback.levels.isEmpty {
+                if let current = chat.speed,
+                   !speedFallback.levels.contains(where: { $0.value == current }) {
+                    chat.speed = speedFallback.current
+                    chat.speedName = speedFallback.levels.first { $0.value == speedFallback.current }?.name ?? speedFallback.current
+                } else if chat.speed == nil, let defaultSpeed = speedFallback.current {
+                    chat.speed = defaultSpeed
+                    chat.speedName = speedFallback.levels.first { $0.value == defaultSpeed }?.name ?? defaultSpeed
+                }
+            }
             chat.modelFallbackPrompt = nil
+            chat.bumpRevision()
+        }
+    }
+
+    struct SpeedChoice {
+        let option: ConfigOptionChoice
+        let selected: Bool
+        let isDefault: Bool
+
+        @MainActor func apply(to chat: Conversation) {
+            chat.speed = option.value
+            chat.speedName = option.name
+            chat.bumpRevision()
         }
     }
 
@@ -32,6 +56,7 @@ struct ModelMenu {
 
     let main: [Group]
     let more: [Group]
+    let speeds: [SpeedChoice]
 
     @MainActor init(chat: Conversation, catalog: SessionCatalog) {
         let activeID = chat.modelId ?? catalog.models.first(where: { $0.name == chat.model })?.id
@@ -40,17 +65,24 @@ struct ModelMenu {
         let models: [ModelOption?] = catalog.models.isEmpty ? [nil] : catalog.models.map { $0 }
         for model in models {
             let effort = catalog.effort(for: model?.id, agent: chat.agent)
+            let speedSpec = catalog.speedOptions(for: model?.id)
             if !effort.levels.isEmpty {
                 let active = model == nil || model?.id == activeID
-                let activeLevel = chat.thoughtLevel ?? effort.current
+                let activeLevel: String? = {
+                    if let saved = chat.thoughtLevel,
+                       effort.levels.contains(where: { $0.value == saved }) {
+                        return saved
+                    }
+                    return effort.current
+                }()
                 groups.append(Group(name: model?.name ?? chat.model, choices: effort.levels.map { level in
-                    Choice(model: model, level: level, title: level.name,
+                    Choice(model: model, level: level, speedFallback: speedSpec, title: level.name,
                            selected: active && level.value == activeLevel,
                            isDefault: model?.id == catalog.currentModelId && level.value == catalog.currentThoughtLevel)
                 }))
             } else if let model {
                 let (name, variant) = chat.agent == .agy ? Self.splitVariant(model.name) : (model.name, nil)
-                let choice = Choice(model: model, level: nil, title: variant ?? model.name,
+                let choice = Choice(model: model, level: nil, speedFallback: speedSpec, title: variant ?? model.name,
                                     selected: model.id == activeID, isDefault: model.id == catalog.currentModelId)
                 if let index = groups.firstIndex(where: { $0.name == name }) {
                     groups[index].choices.append(choice)
@@ -59,9 +91,30 @@ struct ModelMenu {
                 }
             }
         }
-        let limit = chat.agent == .codex ? 4 : groups.count
+        let limit = (chat.agent == .codex && groups.count > 6) ? 6 : groups.count
         main = Array(groups.prefix(limit))
         more = Array(groups.dropFirst(limit))
+
+        let activeSpeedSpec = catalog.speedOptions(for: activeID)
+        if activeSpeedSpec.levels.count > 1 {
+            let defaultSpeed = activeSpeedSpec.current ?? "off"
+            let currentSpeed: String? = {
+                if let saved = chat.speed,
+                   activeSpeedSpec.levels.contains(where: { $0.value == saved }) {
+                    return saved
+                }
+                return activeSpeedSpec.current ?? activeSpeedSpec.levels.first?.value
+            }()
+            speeds = activeSpeedSpec.levels.map { opt in
+                SpeedChoice(
+                    option: opt,
+                    selected: opt.value == currentSpeed,
+                    isDefault: opt.value == defaultSpeed
+                )
+            }
+        } else {
+            speeds = []
+        }
     }
 
     static func splitVariant(_ name: String) -> (String, String?) {

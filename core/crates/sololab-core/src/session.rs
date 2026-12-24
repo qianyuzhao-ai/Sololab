@@ -925,6 +925,41 @@ impl Link {
                 }
             }
         }
+        let active_for_speed = latest.as_ref().unwrap_or(current);
+        let speed_available =
+            !active_for_speed.speeds.is_empty() || active_for_speed.speed_config_id.is_some();
+        if speed_available
+            && let (Some(config_id), Some(speed_val)) = (
+                active_for_speed
+                    .speed_config_id
+                    .as_deref()
+                    .or(cfg.speed_config_id.as_deref()),
+                cfg.speed.as_deref().filter(|s| !s.is_empty()),
+            )
+        {
+            let speed_supported = active_for_speed.speeds.is_empty()
+                || active_for_speed
+                    .speeds
+                    .iter()
+                    .any(|item| item.value == speed_val);
+            let active_speed = active_for_speed.current_speed.as_deref();
+            if speed_supported && active_speed != Some(speed_val) {
+                self.send(
+                    "session/set_config_option",
+                    json!({"sessionId": self.session, "configId": config_id, "value": speed_val}),
+                )?;
+                let res = self.response().await?;
+                let full_options = res.get("configOptions").and_then(Value::as_array).is_some();
+                let parsed = merge_catalog(
+                    latest.as_ref().unwrap_or(current),
+                    parse_session_catalog_for(Some(self.provider), &res),
+                    full_options,
+                );
+                if !parsed.models.is_empty() || parsed.current_speed.is_some() {
+                    latest = Some(parsed);
+                }
+            }
+        }
         if let Some(mode_id) = cfg.mode_id.as_deref().filter(|s| !s.is_empty())
             && !(self.skip_permissions && mode_id == AGY_FULL_ACCESS_MODE_ID)
         {
@@ -3025,6 +3060,12 @@ impl Catalog {
                             current: catalog.current_thought_level.clone(),
                             levels: catalog.thought_levels.clone(),
                         });
+                        if !catalog.speeds.is_empty() || catalog.current_speed.is_some() {
+                            model.speed = Some(super::ModelEffort {
+                                current: catalog.current_speed.clone(),
+                                levels: catalog.speeds.clone(),
+                            });
+                        }
                         continue;
                     }
                     client.send(
@@ -3043,10 +3084,27 @@ impl Catalog {
                     if catalog.thought_config_id.is_none() {
                         catalog.thought_config_id = selected.thought_config_id;
                     }
+                    if catalog.speed_config_id.is_none() {
+                        catalog.speed_config_id = selected.speed_config_id;
+                    }
                     model.effort = Some(super::ModelEffort {
                         current: selected.current_thought_level,
                         levels: selected.thought_levels,
                     });
+                    model.speed = Some(super::ModelEffort {
+                        current: selected.current_speed,
+                        levels: selected.speeds,
+                    });
+                }
+                if program.provider != Provider::Antigravity
+                    && client.can_close_session
+                    && !client.session.is_empty()
+                    && client
+                        .send("session/close", json!({"sessionId": id}))
+                        .is_ok()
+                {
+                    let _ = timeout(Duration::from_millis(250), client.response()).await;
+                    client.session.clear();
                 }
                 if catalog.available_commands.is_empty() && !client.pending_commands.is_empty() {
                     catalog.available_commands = client.pending_commands.clone();
@@ -3376,6 +3434,7 @@ pub async fn read_archived(
             model: guard.view.model.take(),
             model_id: guard.view.model_id.take(),
             thought_level: guard.view.thought_level.take(),
+            speed: guard.view.speed.take(),
             mode_id: guard.view.mode_id.take(),
             catalog: guard.view.catalog.take(),
         });
@@ -3432,6 +3491,7 @@ pub async fn read(
             model: guard.view.model.take(),
             model_id: guard.view.model_id.take(),
             thought_level: guard.view.thought_level.take(),
+            speed: guard.view.speed.take(),
             mode_id: guard.view.mode_id.take(),
             catalog: guard.view.catalog.take(),
         });
@@ -3447,6 +3507,7 @@ pub async fn read(
         model: guard.view.model.take(),
         model_id: guard.view.model_id.take(),
         thought_level: guard.view.thought_level.take(),
+        speed: guard.view.speed.take(),
         mode_id: guard.view.mode_id.take(),
         catalog: guard.view.catalog.take(),
     })
@@ -3515,6 +3576,7 @@ fn parse_session_catalog_for(provider: Option<Provider>, payload: &Value) -> Ses
                             let name = opt["name"].as_str().unwrap_or(val);
                             Some(ModelOption {
                                 effort: None,
+                                speed: None,
                                 id: val.to_owned(),
                                 name: name.to_owned(),
                             })
@@ -3533,9 +3595,39 @@ fn parse_session_catalog_for(provider: Option<Provider>, payload: &Value) -> Ses
                         .filter_map(|opt| {
                             let val = opt["value"].as_str()?;
                             let name = opt["name"].as_str().unwrap_or(val);
+                            let description = opt["description"]
+                                .as_str()
+                                .filter(|s| !s.is_empty())
+                                .map(ToOwned::to_owned);
                             Some(ConfigOptionChoice {
                                 value: val.to_owned(),
                                 name: name.to_owned(),
+                                description,
+                            })
+                        })
+                        .collect();
+                }
+            } else if category == "speed"
+                || id == "fast-mode"
+                || id == "speed"
+                || id == "service_tier"
+            {
+                out.speed_config_id = Some(id.to_owned());
+                out.current_speed = item["currentValue"].as_str().map(ToOwned::to_owned);
+                if let Some(options) = item["options"].as_array() {
+                    out.speeds = options
+                        .iter()
+                        .filter_map(|opt| {
+                            let val = opt["value"].as_str()?;
+                            let name = opt["name"].as_str().unwrap_or(val);
+                            let description = opt["description"]
+                                .as_str()
+                                .filter(|s| !s.is_empty())
+                                .map(ToOwned::to_owned);
+                            Some(ConfigOptionChoice {
+                                value: val.to_owned(),
+                                name: name.to_owned(),
+                                description,
                             })
                         })
                         .collect();
@@ -3575,6 +3667,7 @@ fn parse_session_catalog_for(provider: Option<Provider>, payload: &Value) -> Ses
                     let name = m["name"].as_str().unwrap_or(id);
                     Some(ModelOption {
                         effort: None,
+                        speed: None,
                         id: id.to_owned(),
                         name: name.to_owned(),
                     })
@@ -3653,6 +3746,15 @@ fn merge_catalog(
         if incoming.thought_levels.is_empty() {
             incoming.thought_levels.clone_from(&base.thought_levels);
         }
+        if incoming.speed_config_id.is_none() {
+            incoming.speed_config_id.clone_from(&base.speed_config_id);
+        }
+        if incoming.current_speed.is_none() {
+            incoming.current_speed.clone_from(&base.current_speed);
+        }
+        if incoming.speeds.is_empty() {
+            incoming.speeds.clone_from(&base.speeds);
+        }
     }
     if incoming.mode_config_id.is_none() {
         incoming.mode_config_id.clone_from(&base.mode_config_id);
@@ -3691,6 +3793,9 @@ fn apply_catalog_to_state(state: &Shared, catalog: &SessionCatalog) {
         if catalog.current_model_id.is_some() || catalog.current_thought_level.is_some() {
             v.thought_level.clone_from(&catalog.current_thought_level);
         }
+        if catalog.current_model_id.is_some() || catalog.current_speed.is_some() {
+            v.speed.clone_from(&catalog.current_speed);
+        }
         if let Some(mode_id) = &catalog.current_mode_id {
             v.mode_id = Some(mode_id.clone());
         }
@@ -3700,6 +3805,7 @@ fn apply_catalog_to_state(state: &Shared, catalog: &SessionCatalog) {
         if catalog.current_model_id.is_some()
             || !catalog.models.is_empty()
             || !catalog.thought_levels.is_empty()
+            || !catalog.speeds.is_empty()
             || !catalog.modes.is_empty()
             || !catalog.available_commands.is_empty()
         {

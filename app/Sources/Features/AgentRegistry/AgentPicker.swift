@@ -141,17 +141,49 @@ struct ModelEffortPicker: View {
         guard let catalog else { return chat.thoughtLevelName ?? chat.thoughtLevel }
         let id = chat.modelId ?? catalog.models.first(where: { $0.name == chat.model })?.id
         let effort = catalog.effort(for: id, agent: chat.agent)
-        let value = chat.thoughtLevel ?? effort.current
+        let value: String? = {
+            if let saved = chat.thoughtLevel,
+               effort.levels.contains(where: { $0.value == saved }) {
+                return saved
+            }
+            return effort.current
+        }()
         return effort.levels.first { $0.value == value }?.name
     }
 
-    private var summaryTitle: String {
-        guard let thought = activeThoughtLabel,
-              !thought.isEmpty,
-              !chat.model.localizedCaseInsensitiveContains(thought) else {
-            return chat.model
+    private var activeNonDefaultSpeedLabel: String? {
+        let value: String?
+        let levels: [ConfigOptionChoice]
+        if let catalog {
+            let id = chat.modelId ?? catalog.models.first(where: { $0.name == chat.model })?.id
+            let spec = catalog.speedOptions(for: id)
+            levels = spec.levels
+            if let saved = chat.speed, levels.contains(where: { $0.value == saved }) {
+                value = saved
+            } else {
+                value = spec.current
+            }
+        } else {
+            value = chat.speed
+            levels = []
         }
-        return chat.agent == .codex ? "\(chat.model) (\(thought))" : "\(chat.model) \(thought)"
+        guard SessionCatalog.isNonDefaultSpeed(value) else { return nil }
+        return levels.first(where: { $0.value == value })?.name ?? chat.speedName ?? value
+    }
+
+    private var summaryTitle: String {
+        let thought = activeThoughtLabel.flatMap { t in
+            (!t.isEmpty && !chat.model.localizedCaseInsensitiveContains(t)) ? t : nil
+        }
+        let speed = activeNonDefaultSpeedLabel
+        if chat.agent == .codex {
+            let parts = [thought, speed].compactMap { $0 }
+            return parts.isEmpty ? chat.model : "\(chat.model) (\(parts.joined(separator: " · ")))"
+        }
+        var result = chat.model
+        if let thought { result += " " + thought }
+        if let speed { result += " · " + speed }
+        return result
     }
 
     var body: some View {
@@ -189,17 +221,35 @@ struct ModelEffortPicker: View {
         let menu = NSMenu()
         menu.autoenablesItems = false
 
-        if let catalog, !catalog.models.isEmpty || !catalog.thoughtLevels.isEmpty {
+        if let catalog, !catalog.models.isEmpty || !catalog.thoughtLevels.isEmpty || !catalog.speeds.isEmpty {
             let options = ModelMenu(chat: chat, catalog: catalog)
             add(options.main, to: menu, chat: chat, summaryTitle: summaryTitle, target: target)
             if !options.more.isEmpty {
                 menu.addItem(.separator())
-                let more = menu.addItem(withTitle: "更多", action: nil, keyEquivalent: "")
+                let moreTitle = chat.agent == .codex ? "更多模型" : "更多"
+                let more = menu.addItem(withTitle: moreTitle, action: nil, keyEquivalent: "")
                 let submenu = NSMenu()
                 submenu.autoenablesItems = false
                 add(options.more, to: submenu, chat: chat, summaryTitle: summaryTitle, target: target)
                 more.submenu = submenu
                 if options.more.contains(where: { $0.selected != nil }) { more.state = .on }
+            }
+            if !options.speeds.isEmpty {
+                menu.addItem(.separator())
+                let selectedSpeed = options.speeds.first(where: \.selected)
+                let speedTitle: String = {
+                    if let selectedSpeed {
+                        return "响应速度 · \(selectedSpeed.option.name)"
+                    }
+                    return "响应速度"
+                }()
+                let speedItem = menu.addItem(withTitle: speedTitle, action: nil, keyEquivalent: "")
+                let speedSubmenu = NSMenu()
+                speedSubmenu.autoenablesItems = false
+                for speedChoice in options.speeds {
+                    speedSubmenu.addItem(target.speedItem(for: speedChoice))
+                }
+                speedItem.submenu = speedSubmenu
             }
         } else {
             let current = menu.addItem(withTitle: chat.model, action: nil, keyEquivalent: "")
@@ -265,12 +315,32 @@ final class ModelConfigActionTarget: NSObject {
         return item
     }
 
+    func speedItem(for choice: ModelMenu.SpeedChoice) -> NSMenuItem {
+        let item = NSMenuItem(title: choice.option.name, action: #selector(selectSpeed(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = choice
+        item.state = choice.selected ? .on : .off
+        item.toolTip = choice.option.description
+        if choice.isDefault { item.annotate("默认") }
+        return item
+    }
+
     @objc private func selectChoice(_ sender: NSMenuItem) {
         (sender.representedObject as? ModelMenu.Choice)?.apply(to: chat)
+    }
+
+    @objc private func selectSpeed(_ sender: NSMenuItem) {
+        (sender.representedObject as? ModelMenu.SpeedChoice)?.apply(to: chat)
     }
 }
 
 extension ModeOption {
+    static let permissionProfilePrefix = "permission-profile:"
+
+    var isCustomPermissionProfile: Bool {
+        id.hasPrefix(Self.permissionProfilePrefix)
+    }
+
     var localizedTitle: String {
         Self.localizedTitle(id: id, fallback: name)
     }
@@ -300,16 +370,23 @@ extension ModeOption {
 
     static func localizedTitle(id: String, fallback: String? = nil) -> String {
         switch id {
-        case "default": "默认权限"
-        case "accept-edits": "自动允许编辑"
-        case "auto": "自动审批"
-        case "plan": "规划模式"
-        case "read-only": "只读权限"
-        case "workspace-write": "工作区读写"
-        case "agent": "自动审查"
-        case "agent-full-access", "dangerously-skip-permissions": "完全访问权限"
+        case "default": return "默认权限"
+        case "accept-edits": return "自动允许编辑"
+        case "auto": return "自动审批"
+        case "plan": return "规划模式"
+        case "read-only": return "只读权限"
+        case "workspace-write": return "工作区读写"
+        case "agent": return "自动审查"
+        case "agent-full-access", "dangerously-skip-permissions": return "完全访问权限"
         default:
-            if let fallback, !fallback.isEmpty { fallback } else { id }
+            if id.hasPrefix(permissionProfilePrefix) {
+                if let fallback, !fallback.isEmpty, fallback != id {
+                    return fallback
+                }
+                let stripped = String(id.dropFirst(permissionProfilePrefix.count))
+                return stripped.isEmpty ? id : stripped
+            }
+            if let fallback, !fallback.isEmpty { return fallback } else { return id }
         }
     }
 }
@@ -401,7 +478,10 @@ struct AccessModePicker: View {
             let activeId = chat.modeId
                 ?? catalog.modes.first(where: { $0.name == chat.modeName })?.id
                 ?? catalog.currentModeId
-            for option in catalog.modes {
+            let standardModes = catalog.modes.filter { !$0.isCustomPermissionProfile }
+            let customProfiles = catalog.modes.filter(\.isCustomPermissionProfile)
+
+            func makeModeItem(_ option: ModeOption) -> NSMenuItem {
                 let item = NSMenuItem(
                     title: option.localizedTitle,
                     action: #selector(AccessModeActionTarget.selectMode(_:)),
@@ -412,7 +492,20 @@ struct AccessModePicker: View {
                 item.state = option.id == activeId ? .on : .off
                 item.toolTip = option.localizedDescription
                 item.isEnabled = true
-                menu.addItem(item)
+                return item
+            }
+
+            for option in standardModes {
+                menu.addItem(makeModeItem(option))
+            }
+            if !customProfiles.isEmpty {
+                if !standardModes.isEmpty {
+                    menu.addItem(.separator())
+                }
+                menu.addItem(.sectionHeader(title: "自定义权限配置"))
+                for option in customProfiles {
+                    menu.addItem(makeModeItem(option))
+                }
             }
         } else {
             let current = menu.addItem(withTitle: summaryTitle, action: nil, keyEquivalent: "")
