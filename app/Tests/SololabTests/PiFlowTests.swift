@@ -338,6 +338,8 @@ extension PiFlowTests {
         try await workspace.wait { !chat.running }
         let native = try #require(chat.native)
         let usage = chat.usage
+        let originalTitle = chat.title
+        chat.sourceTitle = originalTitle
         chat.draft = "/fork"
         workspace.engine.send(chat)
         let queued = QueuedPrompt(text: "must not run")
@@ -349,6 +351,7 @@ extension PiFlowTests {
         let saved = chat.blocks
         #expect(chat.piBranchStatus == .awaitingRecovery && chat.isComposerLocked)
         #expect(chat.native == native && chat.syncedAt == nil && chat.usage == usage)
+        #expect(chat.title == originalTitle && chat.sourceTitle == originalTitle)
         #expect(chat.queuedPrompts == [queued] && !workspace.trace.contains(queued.text))
         #expect(chat.availableCommands.isEmpty && chat.contextUsage == nil)
         workspace.engine.send(chat)
@@ -358,6 +361,7 @@ extension PiFlowTests {
         let restored = WorkbenchStore(chats: [], database: db)
         let pending = try #require(restored.chats.first { $0.id == chat.id })
         #expect(pending.piBranchStatus == .awaitingRecovery && pending.blocks == saved && pending.isComposerLocked)
+        #expect(pending.title == originalTitle)
         #expect(pending.files == [file] && pending.draft == "keep me")
         await workspace.engine.sync(chat, checkAccess: true)
         #expect(chat.blocks == saved && chat.piBranchStatus == .awaitingRecovery)

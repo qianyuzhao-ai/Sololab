@@ -542,6 +542,37 @@ fn pi_answer_is_bound_to_worker_raw_id_and_option_not_label() {
 }
 
 #[test]
+fn pi_title_changes_check_the_cold_replay_even_without_stats() {
+    for (action, switched) in [("title-only", false), ("title-and-switch", true)] {
+        for verified in [true, false] {
+            let f = Fixture::new();
+            if !verified {
+                fs::write(f.root.join("unverified"), "").unwrap();
+            }
+            let native = NativeSession {
+                session_id: "s".into(),
+                cwd: f
+                    .root
+                    .canonicalize()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+            };
+            let view = f.turn(action, Some(native.clone()));
+            assert_eq!(view.native, Some(native));
+            assert_eq!(view.pi_branch_changed, switched);
+            assert_eq!(
+                view.session_title.as_deref(),
+                (!switched).then_some("updated title")
+            );
+            assert_eq!(f.engine.has_warm_link("chat".into()), !switched);
+            assert_eq!(f.log().matches("load\n").count(), 2);
+            assert_eq!(f.log().contains("/session"), verified);
+        }
+    }
+}
+
+#[test]
 fn pi_session_changes_retire_the_link_and_do_not_relabel_the_original() {
     let f = Fixture::new();
     fs::write(f.root.join("commands"), "fork").unwrap();

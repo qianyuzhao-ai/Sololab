@@ -191,6 +191,12 @@ for line in sys.stdin:
             turn = 0 if action == "/compact" else turn + 1
             if action == "/fork":
                 (root / "forked").touch()
+                update("session_info_update", title="new branch title")
+                time.sleep(0.15)  # Let the client observe the title before the branch check.
+            if action in ("title-only", "title-and-switch"):
+                if action == "title-and-switch":
+                    (root / "replay").write_text("another branch")
+                update("session_info_update", title="updated title")
             if action == "revoke":
                 update("available_commands_update", availableCommands=[])
             update("usage_update", used=42, size=100, cost=dict(amount=turn/4, currency="USD"))

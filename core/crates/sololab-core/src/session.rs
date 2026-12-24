@@ -378,6 +378,16 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
                     )?;
                     if pi_command.is_some() {
                         cached.clone_from(&merged);
+                    } else if program.provider == Provider::Pi {
+                        // A hook may navigate the tree during a regular prompt.
+                        // Retain the replay anchors, without copying tool output
+                        // or media, in case the session title changes mid-turn.
+                        cached.extend(
+                            merged
+                                .iter()
+                                .filter(|b| matches!(b, Output::Prompt { .. }))
+                                .cloned(),
+                        );
                     }
                     Some(merged)
                 } else {
@@ -437,7 +447,7 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
         let result = client
             .prompt(blocks, before.as_ref(), &mut rx, &state)
             .await;
-        if result == Ok(None) && client.pi_session_stats {
+        if result == Ok(None) && client.provider == Provider::Pi && client.can_load {
             client
                 .verify_pi_turn(
                     &program,
@@ -448,6 +458,9 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
                     pi_command.as_deref(),
                 )
                 .await;
+        }
+        if client.provider == Provider::Pi && (result != Ok(None) || client.discard_after_turn) {
+            state.lock().unwrap().view.session_title = None;
         }
         // No new Send is accepted before finish(). A Steer already placed in
         // the channel just as the reply arrived was never sent to the adapter.

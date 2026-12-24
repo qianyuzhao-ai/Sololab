@@ -962,7 +962,10 @@ import SololabCore
                         holdQueue = true
                         chat.markPiBranchChange()
                     }
-                    if !view.piBranchChanged, let remoteTitle = view.sessionTitle, !remoteTitle.isEmpty {
+                    // A Pi extension can rename a different branch before the
+                    // final ACP history check resolves the active session.
+                    if !view.piBranchChanged, agent != .pi || !view.running,
+                       let remoteTitle = view.sessionTitle, !remoteTitle.isEmpty {
                         let followsRemote = chat.title == "新聊天"
                             || chat.title == chat.sourceTitle
                             || (!isEphemeral && chat.title == suggestedTitle)
