@@ -99,11 +99,11 @@ import Testing
         if agent == .pi {
             #expect(catalog.currentThoughtLevel == "high" && catalog.modes.isEmpty && catalog.currentModeId == nil)
             #expect(quota.visibleAgents.isEmpty && quota.messages[agent]?.contains("不支持") == true)
-            let notice = try #require(quota.meteredNotice)
+            let notice = try #require(quota.messages[agent])
             #expect(notice.contains("Pi") && notice.contains("上游模型") && notice.contains("账户周期配额"))
             #expect(quota.refreshHelp.contains(notice) && !quota.refreshHelp.contains("Pi · Pi"))
             quota.recordUnavailable("offline", for: .pi)
-            #expect(quota.meteredNotice == nil && quota.refreshHelp.contains("offline"))
+            #expect(!quota.refreshHelp.contains(notice) && quota.refreshHelp.contains("offline"))
         } else {
             #expect(catalog.currentModeId == "plan")
             let weekly = try #require(quota.pools[agent]?.first?.weekly)

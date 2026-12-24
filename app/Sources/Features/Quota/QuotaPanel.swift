@@ -24,15 +24,6 @@ import SwiftUI
         agents.filter { pools[$0]?.isEmpty == false }
     }
 
-    var meteredNotice: String? {
-        let notices = agents.compactMap { agent -> String? in
-            guard let message = messages[agent], message.contains("按量计费") else { return nil }
-            if agent == .pi || visibleAgents.isEmpty && agents.count == 1 { return message }
-            return "\(agent.rawValue) · \(message)"
-        }
-        return notices.isEmpty ? nil : notices.joined(separator: "\n")
-    }
-
     var refreshHelp: String {
         let reasons = agents.compactMap { agent in
             messages[agent].map { $0.hasPrefix(agent.rawValue + " ") ? $0 : "\(agent.rawValue) · \($0)" }
@@ -233,7 +224,7 @@ struct QuotaPanel: View {
     var body: some View {
         VStack(spacing: DS.Space.md) {
             header
-            HStack(spacing: DS.Space.xxl) {
+            HStack(alignment: .top, spacing: DS.Space.xxl) {
                 if let activity = model.activity {
                     QuotaCharts(activity: activity, expanded: model.visibleAgents.isEmpty)
                 } else {
@@ -247,10 +238,6 @@ struct QuotaPanel: View {
                 }
             }
             .frame(maxHeight: .infinity)
-            if let notice = model.meteredNotice {
-                Text(notice).font(DS.Typography.caption)
-                    .foregroundStyle(DS.Color.contentSecondary)
-            }
         }
         .padding(.horizontal, DS.Space.xxl)
         .padding(.bottom, DS.Space.xxl)

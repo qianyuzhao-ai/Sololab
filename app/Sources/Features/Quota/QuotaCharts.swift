@@ -56,6 +56,7 @@ struct QuotaCharts: View {
     }
 
     private var trend: some View {
+        let height = expanded ? DS.Size.quotaWideTrendHeight : DS.Size.quotaTrendHeight
         let peak = activity.trend.compactMap { $0.totals[.total] }.max() ?? 0
         return HStack(alignment: .bottom, spacing: DS.Space.xs) {
             ForEach(activity.trend) { day in
@@ -69,14 +70,14 @@ struct QuotaCharts: View {
                         startPoint: .top, endPoint: .bottom
                     ))
                     .opacity(tokens > 0 ? 0.45 + 0.55 * ratio : 1)
-                    .frame(height: max(DS.Size.guideLineWidth, DS.Size.quotaTrendHeight * ratio))
+                    .frame(height: max(DS.Size.guideLineWidth, height * ratio))
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .contentShape(Rectangle())
                     .onHover { hover = $0 ? day : nil }
                     .accessibilityLabel(description(day))
             }
         }
-        .frame(height: DS.Size.quotaTrendHeight)
+        .frame(height: height)
     }
 
     private func mark(_ intensity: Double) -> some View {

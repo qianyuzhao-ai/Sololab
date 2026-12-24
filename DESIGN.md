@@ -348,10 +348,11 @@ roles:
     metric-column: 56
     usage-table-min-width: 496
     quota-width: 748
-    quota-height: 432
+    quota-height: 392
     quota-period-width: 48
     quota-cell: 8
     quota-trend-height: 88
+    quota-wide-trend-height: 48
     pendant-width: 204
     pendant-height: 44
     pendant-drop: 40
