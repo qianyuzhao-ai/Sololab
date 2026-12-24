@@ -541,7 +541,7 @@ struct SessionSummaryPopoverView: View {
     }
 
     private func processMetaLine(_ process: ManagedBackgroundProcess) -> String {
-        var parts: [String] = ["PID \(process.rootIdentity.pid)"]
+        var parts: [String] = [process.rootIdentity.pid > 0 ? "PID \(process.rootIdentity.pid)" : "ACP 协议托管"]
         if let port = process.primaryPort {
             let extra = process.listeningPorts.count > 1 ? " +\(process.listeningPorts.count - 1)" : ""
             parts.append(":\(port)\(extra)")

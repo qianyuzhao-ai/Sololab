@@ -192,6 +192,8 @@ struct TurnPrompt: Equatable, Sendable {
     let text: String
     let files: [String]
     let localPaths: [String]
+    var blockIndex: Int = 0
+    var cursor: PromptCursor? = nil
 }
 
 struct ConversationTurn: Equatable, Identifiable, Sendable {
@@ -207,24 +209,33 @@ enum TurnGrouping {
     struct RawTurn: Equatable, Identifiable {
         let id: Int
         let prompt: TurnPrompt?
+        var endBlockIndex: Int = 0
         var responseBlocks: [Block] = []
         var followingPrompt: TurnPrompt?
     }
 
     static func split(_ blocks: [Block]) -> [RawTurn] {
         var rawTurns: [RawTurn] = []
-        for block in blocks {
-            if case let .prompt(text, files, localPaths) = block {
-                let prompt = TurnPrompt(text: text, files: files, localPaths: localPaths)
+        for (idx, block) in blocks.enumerated() {
+            if case let .prompt(text, files, localPaths, cursor) = block {
+                let prompt = TurnPrompt(
+                    text: text,
+                    files: files,
+                    localPaths: localPaths,
+                    blockIndex: idx,
+                    cursor: cursor
+                )
                 if !rawTurns.isEmpty {
                     rawTurns[rawTurns.count - 1].followingPrompt = prompt
+                    rawTurns[rawTurns.count - 1].endBlockIndex = idx
                 }
-                rawTurns.append(RawTurn(id: rawTurns.count, prompt: prompt))
+                rawTurns.append(RawTurn(id: rawTurns.count, prompt: prompt, endBlockIndex: idx + 1))
             } else {
                 if rawTurns.isEmpty {
-                    rawTurns.append(RawTurn(id: rawTurns.count, prompt: nil))
+                    rawTurns.append(RawTurn(id: rawTurns.count, prompt: nil, endBlockIndex: idx + 1))
                 }
                 rawTurns[rawTurns.count - 1].responseBlocks.append(block)
+                rawTurns[rawTurns.count - 1].endBlockIndex = idx + 1
             }
         }
 

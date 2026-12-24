@@ -4,6 +4,7 @@ import SwiftUI
 
 struct ProcessGroupView: View {
     let group: ProcessGroup
+    var cancelSubagent: ((String) -> Void)? = nil
     @State private var isExpanded = false
     @State private var headerHovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -99,7 +100,7 @@ struct ProcessGroupView: View {
             let isTrailingLive = group.isLiveFrontier && step.id == group.steps.last?.id
             ThoughtRowView(text: text, isLive: isTrailingLive)
         case let .tool(_, item):
-            ToolTimelineRowView(item: item)
+            ToolTimelineRowView(item: item, cancelSubagent: cancelSubagent)
         case let .decisionRecord(_, receipt):
             DecisionRecordRowView(receipt: receipt)
         }
@@ -191,6 +192,7 @@ struct ThoughtRowView: View {
 
 struct ToolTimelineRowView: View {
     let item: ToolItem
+    var cancelSubagent: ((String) -> Void)? = nil
     @State private var detailExpanded = false
     @State private var hovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -202,6 +204,14 @@ struct ToolTimelineRowView: View {
     private var supplementaryFileName: String? {
         guard let name = item.primaryFileName, !item.title.contains(name) else { return nil }
         return name
+    }
+
+    private var subagentCurrentStepHint: String? {
+        guard let step = item.subagent?.currentStep?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !step.isEmpty else {
+            return nil
+        }
+        return step
     }
 
     var body: some View {
@@ -217,7 +227,8 @@ struct ToolTimelineRowView: View {
 
     @ViewBuilder
     private var rowHeader: some View {
-        let content = HStack(spacing: DS.Space.sm) {
+        let canCancelChild = item.subagent?.canCancel == true && cancelSubagent != nil
+        let mainLabel = HStack(spacing: DS.Space.sm) {
             leadingIcon
                 .frame(width: DS.Size.iconLg, alignment: .center)
 
@@ -226,7 +237,13 @@ struct ToolTimelineRowView: View {
                 .foregroundStyle(item.status == .failed ? DS.Color.contentPrimary : DS.Color.contentSecondary)
                 .lineLimit(1)
 
-            if let file = supplementaryFileName {
+            if let stepHint = subagentCurrentStepHint, !isExpanded {
+                Text(stepHint)
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Color.contentTertiary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            } else if let file = supplementaryFileName {
                 Text(file)
                     .font(DS.Typography.code)
                     .foregroundStyle(DS.Color.contentTertiary)
@@ -244,7 +261,7 @@ struct ToolTimelineRowView: View {
                     .font(DS.Typography.captionMedium)
                     .foregroundStyle(DS.Color.statusDanger)
             } else if item.status == .interrupted {
-                Text("已中断")
+                Text(item.subagent != nil ? "已取消" : "已中断")
                     .font(DS.Typography.captionMedium)
                     .foregroundStyle(DS.Color.contentSecondary)
             }
@@ -256,27 +273,36 @@ struct ToolTimelineRowView: View {
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
             }
         }
+        .contentShape(Rectangle())
+
+        HStack(spacing: DS.Space.xs) {
+            if item.hasExpandableContent {
+                Button {
+                    withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                        detailExpanded.toggle()
+                    }
+                } label: {
+                    mainLabel
+                }
+                .buttonStyle(.plain)
+            } else {
+                mainLabel
+            }
+
+            if canCancelChild, let childID = item.subagent?.sessionId {
+                IconButton("stop.circle", label: "取消该子任务") {
+                    cancelSubagent?(childID)
+                }
+                .help("仅取消此子 Agent，不中断主会话")
+            }
+        }
         .padding(.horizontal, DS.Space.sm)
         .frame(height: DS.Size.controlSm)
         .background(
-            hovered && item.hasExpandableContent ? DS.Color.surfaceHover : Color.clear,
+            hovered && (item.hasExpandableContent || canCancelChild) ? DS.Color.surfaceHover : Color.clear,
             in: .rect(cornerRadius: DS.Radius.sm, style: .continuous)
         )
-        .contentShape(Rectangle())
-
-        if item.hasExpandableContent {
-            Button {
-                withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
-                    detailExpanded.toggle()
-                }
-            } label: {
-                content
-            }
-            .buttonStyle(.plain)
-            .onHover { hovered = $0 }
-        } else {
-            content
-        }
+        .onHover { hovered = $0 }
     }
 
     @ViewBuilder
@@ -299,15 +325,26 @@ struct ToolTimelineRowView: View {
     private var expandedDetail: some View {
         let diffPaths = Set(item.diffs.map(\.path))
         let distinctLocations = item.locations.filter { !diffPaths.contains($0) }
+        let searchSources = item.webSearchSources
         let rawText = item.detail.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasPrimaryOutput = !item.diffs.isEmpty
             || !(item.terminalOutput?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
             || !item.media.isEmpty
+            || !searchSources.isEmpty
+            || item.subagent != nil
             || !rawText.isEmpty
 
         VStack(alignment: .leading, spacing: DS.Space.sm) {
+            if let subagent = item.subagent {
+                SubagentActivityDetailView(subagent: subagent)
+            }
+
             if !distinctLocations.isEmpty {
                 ToolLocationsBar(locations: distinctLocations)
+            }
+
+            if !searchSources.isEmpty {
+                WebSearchSourcesSection(sources: searchSources)
             }
 
             if let inputJSON = item.rawInputJSON, !inputJSON.isEmpty {
@@ -332,9 +369,9 @@ struct ToolTimelineRowView: View {
                 }
             }
 
-            if !rawText.isEmpty {
+            if item.subagent == nil, !rawText.isEmpty {
                 RawToolDetailPanel(text: rawText)
-            } else if let outputJSON = item.rawOutputJSON, !outputJSON.isEmpty,
+            } else if item.subagent == nil, let outputJSON = item.rawOutputJSON, !outputJSON.isEmpty,
                       item.diffs.isEmpty, item.terminalOutput == nil, item.media.isEmpty {
                 JSONTreeSectionView(
                     title: "结果",
@@ -343,6 +380,131 @@ struct ToolTimelineRowView: View {
                 )
             }
         }
+    }
+}
+
+private struct SubagentActivityDetailView: View {
+    let subagent: SubagentSnapshot
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.Space.sm) {
+            if !subagent.recentSteps.isEmpty {
+                VStack(alignment: .leading, spacing: DS.Space.xs) {
+                    Text("子任务执行步骤")
+                        .font(DS.Typography.captionMedium)
+                        .foregroundStyle(DS.Color.contentSecondary)
+
+                    ForEach(Array(subagent.recentSteps.enumerated()), id: \.offset) { idx, step in
+                        HStack(alignment: .firstTextBaseline, spacing: DS.Space.sm) {
+                            let isLatest = idx == subagent.recentSteps.count - 1
+                                && (subagent.status == .pending || subagent.status == .inProgress)
+                            Image(systemName: isLatest ? "arrowtriangle.right.fill" : "checkmark")
+                                .font(DS.Typography.caption)
+                                .foregroundStyle(isLatest ? DS.Color.accent : DS.Color.contentTertiary)
+                                .frame(width: DS.Size.iconMd)
+
+                            Text(step)
+                                .font(DS.Typography.control)
+                                .foregroundStyle(DS.Color.contentSecondary)
+                                .lineLimit(2)
+                        }
+                    }
+                }
+                .padding(DS.Space.md)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.sm, style: .continuous))
+            }
+
+            if let summary = subagent.summary?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !summary.isEmpty {
+                RawToolDetailPanel(text: summary)
+            }
+        }
+    }
+}
+
+private struct WebSearchSourcesSection: View {
+    let sources: [ToolItem.WebSearchSource]
+    @State private var isExpanded = true
+    @State private var copiedURL: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion)) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: DS.Space.xs) {
+                    Image(systemName: "chevron.right")
+                        .font(DS.Typography.captionMedium)
+                        .foregroundStyle(DS.Color.contentTertiary)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+
+                    Text("检索来源（\(sources.count)）")
+                        .font(DS.Typography.captionMedium)
+                        .foregroundStyle(DS.Color.contentSecondary)
+
+                    Spacer(minLength: DS.Space.sm)
+                }
+                .padding(.horizontal, DS.Space.md)
+                .frame(height: DS.Size.controlSm)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                Rectangle()
+                    .fill(DS.Color.borderSubtle)
+                    .frame(height: 0.5)
+                    .opacity(0.45)
+
+                VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                    ForEach(sources) { source in
+                        HStack(spacing: DS.Space.sm) {
+                            Image(systemName: "globe")
+                                .font(DS.Typography.caption)
+                                .foregroundStyle(DS.Color.contentTertiary)
+
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(source.title)
+                                    .font(DS.Typography.controlMedium)
+                                    .foregroundStyle(DS.Color.contentPrimary)
+                                    .lineLimit(1)
+                                Text(source.url.absoluteString)
+                                    .font(DS.Typography.code)
+                                    .foregroundStyle(DS.Color.contentTertiary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+
+                            Spacer(minLength: DS.Space.sm)
+
+                            IconButton("arrow.up.right.square", label: "在浏览器中打开来源") {
+                                NSWorkspace.shared.open(source.url)
+                            }
+                            .help("在浏览器中打开 \(source.url.host ?? "")")
+
+                            let key = source.url.absoluteString
+                            IconButton(copiedURL == key ? "checkmark" : "doc.on.doc", label: "复制来源链接") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(key, forType: .string)
+                                copiedURL = key
+                                Task {
+                                    try? await Task.sleep(for: .seconds(2))
+                                    if copiedURL == key { copiedURL = nil }
+                                }
+                            }
+                        }
+                        .padding(.horizontal, DS.Space.md)
+                        .padding(.vertical, DS.Space.xs)
+                    }
+                }
+                .padding(.vertical, DS.Space.xxs)
+            }
+        }
+        .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.sm, style: .continuous))
     }
 }
 

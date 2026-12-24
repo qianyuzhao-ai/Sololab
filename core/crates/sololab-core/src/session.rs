@@ -1,10 +1,11 @@
 use super::history::HistoryError;
 use super::{
-    Command, ConfigOptionChoice, ContextUsage, Decision, DecisionCategory, DecisionChoice,
-    DecisionOutcomeState, EndpointHealth, EndpointProbe, FileDiff, HistoryEntry, MediaKind,
-    MediaPayload, ModeOption, ModelOption, NativeSession, Output, PlanEntry, PlanStatus, Program,
-    Provider, QuestionPromptItem, SessionCatalog, Shared, SlashCommandItem, ToolKind, ToolStatus,
-    TurnConfig, TurnView, history, prompt, update,
+    AcpBackgroundTask, Command, ConfigOptionChoice, ContextUsage, Decision, DecisionCategory,
+    DecisionChoice, DecisionOutcomeState, EndpointHealth, EndpointProbe, FileDiff, ForkedSession,
+    HistoryEntry, MediaKind, MediaPayload, ModeOption, ModelOption, NativeSession, Output,
+    PlanEntry, PlanStatus, Program, Provider, QuestionPromptItem, SessionCatalog, Shared,
+    SlashCommandItem, SubagentSnapshot, ToolKind, ToolStatus, TurnConfig, TurnView, history,
+    prompt, update,
 };
 use serde_json::{Value, json};
 use sololab_acp::Connection;
@@ -38,6 +39,13 @@ fn set_can_steer(state: &Shared, can_steer: bool) {
     guard.dirty = true;
 }
 
+fn set_can_fork(state: &Shared, can_fork: bool) {
+    let mut guard = state.lock().unwrap();
+    guard.can_fork = can_fork;
+    guard.view.can_fork = can_fork;
+    guard.dirty = true;
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ArchiveProtocol {
     None,
@@ -63,6 +71,7 @@ struct Link {
     can_read_session: bool,
     can_close_session: bool,
     can_steer: bool,
+    can_fork_session: bool,
     archive_protocol: ArchiveProtocol,
     skip_permissions: bool,
     new_session: bool,
@@ -78,8 +87,68 @@ struct Permission {
     keys: Vec<String>,
 }
 
+struct SubagentTrack {
+    session_id: String,
+    parent_session_id: Option<String>,
+    title: String,
+    role: Option<String>,
+    status: ToolStatus,
+    current_step: Option<String>,
+    recent_steps: Vec<String>,
+    summary_buf: String,
+    can_cancel: bool,
+}
+
+impl SubagentTrack {
+    fn display_title(&self) -> String {
+        if let Some(role) = self.role.as_deref().filter(|s| !s.is_empty())
+            && !self.title.eq_ignore_ascii_case(role)
+            && self.title != "Agent"
+        {
+            format!("子 Agent · {}（{}）", self.title, role)
+        } else if !self.title.is_empty() && self.title != "Agent" {
+            format!("子 Agent · {}", self.title)
+        } else if let Some(role) = self.role.as_deref().filter(|s| !s.is_empty()) {
+            format!("子 Agent · {role}")
+        } else {
+            "子 Agent".into()
+        }
+    }
+
+    fn summary_preview(&self) -> Option<String> {
+        let trimmed = self.summary_buf.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        const MAX_SUMMARY_BYTES: usize = 4096;
+        if trimmed.len() <= MAX_SUMMARY_BYTES {
+            Some(trimmed.to_owned())
+        } else {
+            let end = trimmed.floor_char_boundary(MAX_SUMMARY_BYTES);
+            Some(format!("{}…", &trimmed[..end]))
+        }
+    }
+
+    fn snapshot(&self, is_replay: bool) -> SubagentSnapshot {
+        SubagentSnapshot {
+            session_id: self.session_id.clone(),
+            parent_session_id: self.parent_session_id.clone(),
+            title: self.title.clone(),
+            role: self.role.clone(),
+            status: self.status,
+            current_step: self.current_step.clone(),
+            recent_steps: self.recent_steps.clone(),
+            summary: self.summary_preview(),
+            can_cancel: !is_replay
+                && self.can_cancel
+                && matches!(self.status, ToolStatus::Pending | ToolStatus::InProgress),
+        }
+    }
+}
+
 struct Turn {
     browser_calls: HashMap<String, super::browser::BrowserCall>,
+    subagents: HashMap<String, SubagentTrack>,
     turn_start: usize,
     is_replay: bool,
     provider: Option<Provider>,
@@ -92,10 +161,36 @@ struct Turn {
     cancel_deadline: Option<Instant>,
 }
 
+fn finish_subagents(blocks: &mut [Output], interrupted: bool) {
+    for block in blocks {
+        if let Output::Tool {
+            status,
+            subagent: Some(sub),
+            ..
+        } = block
+        {
+            sub.can_cancel = false;
+            if matches!(
+                *status,
+                ToolStatus::Pending | ToolStatus::InProgress | ToolStatus::Unknown
+            ) {
+                let final_status = if interrupted {
+                    ToolStatus::Interrupted
+                } else {
+                    ToolStatus::Completed
+                };
+                *status = final_status;
+                sub.status = final_status;
+            }
+        }
+    }
+}
+
 fn finish(state: &Shared, message: Option<String>, diagnostic: Option<String>) {
     update(state, |v| {
         v.running = false;
         super::browser::finish_tools(&mut v.blocks);
+        finish_subagents(&mut v.blocks, message.is_some());
         if let Some(pending) = v.decision.take() {
             v.blocks.push(Output::DecisionRecord {
                 category: pending.category,
@@ -149,11 +244,30 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
             cmd
         };
         let Command::Send(directory, browser, text, files, native, cached, config) = command else {
-            if matches!(command, Command::Release) {
-                if let Some(existing) = link.take() {
-                    existing.close().await;
+            match command {
+                Command::Release => {
+                    if let Some(existing) = link.take() {
+                        existing.close().await;
+                    }
+                    set_warm_link(&state, false);
                 }
-                set_warm_link(&state, false);
+                Command::Rewind(cursor_id, reply_tx) => {
+                    let res = if let Some(client) = link.as_mut() {
+                        client.rewind_open_session(&cursor_id).await
+                    } else {
+                        Err("当前会话未驻留连接，请重试回退。".into())
+                    };
+                    let _ = reply_tx.send(res);
+                }
+                Command::StopBackgroundTask(task_id, reply_tx) => {
+                    let stopped = if let Some(client) = link.as_mut() {
+                        client.stop_async_task_now(&task_id, &state).await
+                    } else {
+                        false
+                    };
+                    let _ = reply_tx.send(stopped);
+                }
+                _ => {}
             }
             continue;
         };
@@ -190,7 +304,9 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
                 }
                 let bound = state.lock().unwrap().bound.clone();
                 let steer_supported = client.can_steer;
+                let fork_supported = client.can_fork_session;
                 set_can_steer(&state, steer_supported);
+                set_can_fork(&state, fork_supported);
                 if let Some(target) = bound {
                     update(&state, |view| view.native = Some(target));
                 }
@@ -224,8 +340,10 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
                     cwd: cwd.to_string_lossy().into_owned(),
                 };
                 let steer_supported = client.can_steer;
+                let fork_supported = client.can_fork_session;
                 state.lock().unwrap().bound = Some(target.clone());
                 set_can_steer(&state, steer_supported);
+                set_can_fork(&state, fork_supported);
                 let merged = if native.is_some() {
                     Some(history::reconcile_history(cached, replay)?)
                 } else {
@@ -380,6 +498,7 @@ impl Link {
             can_read_session: false,
             can_close_session: false,
             can_steer: false,
+            can_fork_session: false,
             archive_protocol: ArchiveProtocol::None,
             new_session: false,
             previous_cost: None,
@@ -431,10 +550,14 @@ impl Link {
                     if frame["method"] == "session/update" {
                         let u = &params["update"];
                         self.record_commands(params);
-                        if let Some((id, state)) = replay
-                            && params["sessionId"] == id
-                        {
-                            turn.apply(state, u);
+                        if let Some((id, state)) = replay {
+                            if params["sessionId"] == id {
+                                turn.apply(state, u);
+                            } else if let Some(child_sid) = params["sessionId"].as_str()
+                                && turn.owns_subagent(child_sid)
+                            {
+                                turn.apply_child_update(state, child_sid, u);
+                            }
                         }
                     }
                 }
@@ -450,7 +573,9 @@ impl Link {
                     return Err("ACP 响应缺少结果。".into());
                 }
                 if let Some((_, state)) = replay {
-                    super::browser::finish_tools(&mut state.lock().unwrap().view.blocks);
+                    let mut guard = state.lock().unwrap();
+                    super::browser::finish_tools(&mut guard.view.blocks);
+                    finish_subagents(&mut guard.view.blocks, false);
                 }
                 return Ok(frame["result"].take());
             }
@@ -545,7 +670,14 @@ impl Link {
                 }
             })
         } else {
-            json!({"plan": {}})
+            json!({
+                "plan": {},
+                "subagents": {},
+                "session": {
+                    "cursors": {},
+                    "rewind": {}
+                }
+            })
         };
         self.send(
             "initialize",
@@ -575,8 +707,64 @@ impl Link {
         self.can_close_session =
             init["agentCapabilities"]["sessionCapabilities"]["close"].is_object();
         self.can_steer = init["_meta"]["steering"]["supported"] == true;
+        self.can_fork_session =
+            init["agentCapabilities"]["sessionCapabilities"]["fork"].is_object();
         self.archive_protocol = parse_archive_protocol(&init);
         Ok(())
+    }
+
+    async fn rewind_open_session(&mut self, cursor_id: &str) -> std::result::Result<(), HistoryError> {
+        if self.session.is_empty() {
+            return Err("当前会话尚未打开，无法执行原地回退。".into());
+        }
+        self.send(
+            "session/rewind",
+            json!({
+                "sessionId": self.session,
+                "cursorId": cursor_id
+            }),
+        )?;
+        let _ = self.receive_result(None).await?;
+        Ok(())
+    }
+
+    async fn stop_async_task_now(&mut self, task_id: &str, state: &Shared) -> bool {
+        let target_session = {
+            let guard = state.lock().unwrap();
+            guard
+                .view
+                .background_tasks
+                .iter()
+                .find(|t| t.task_id == task_id)
+                .map(|t| t.session_id.clone())
+                .unwrap_or_else(|| self.session.clone())
+        };
+        if target_session.is_empty() {
+            return false;
+        }
+        if self
+            .send(
+                "_session/async_task/stop",
+                json!({
+                    "sessionId": target_session,
+                    "asyncTaskId": task_id
+                }),
+            )
+            .is_err()
+        {
+            return false;
+        }
+        let stopped = timeout(Duration::from_secs(4), self.response())
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .is_some_and(|res| res["stopped"] == true);
+        if stopped {
+            update(state, |v| {
+                v.background_tasks.retain(|t| t.task_id != task_id);
+            });
+        }
+        stopped
     }
 
     async fn archived_entries(&mut self) -> std::result::Result<Vec<HistoryEntry>, HistoryError> {
@@ -783,16 +971,20 @@ impl Link {
             }
             Some(grant) => grant.servers(self.io.process_group())?,
         };
+        let mcp_meta = (self.provider == Provider::Codex && self.browser.is_some())
+            .then(|| json!({"mcpStartupAwaitTimeoutMs": 5000}));
         let replay = Shared::default();
         let session = if let Some(target) = native {
             if !self.can_load {
                 return Err("当前 ACP 入口 不支持续接，历史仍可查看。".into());
             }
             let load_cwd = self.verify_listed_cwd(cwd, target).await?;
-            self.send(
-                "session/load",
-                json!({"sessionId":target.session_id,"cwd":load_cwd,"mcpServers":servers}),
-            )?;
+            let mut load_params =
+                json!({"sessionId":target.session_id,"cwd":load_cwd,"mcpServers":servers});
+            if let Some(meta) = &mcp_meta {
+                load_params["_meta"] = meta.clone();
+            }
+            self.send("session/load", load_params)?;
             let session = self
                 .receive_result(Some((&target.session_id, &replay)))
                 .await?;
@@ -807,7 +999,11 @@ impl Link {
             session
         } else {
             self.validate_prompt(blocks)?;
-            self.send("session/new", json!({"cwd":cwd,"mcpServers":servers}))?;
+            let mut new_params = json!({"cwd":cwd,"mcpServers":servers});
+            if let Some(meta) = &mcp_meta {
+                new_params["_meta"] = meta.clone();
+            }
+            self.send("session/new", new_params)?;
             self.response().await?
         };
         self.session = session["sessionId"]
@@ -1042,6 +1238,8 @@ impl Link {
         )?;
         let prompt_req_id = self.request;
         let mut pending_steers: HashMap<u64, (String, Vec<String>)> = HashMap::new();
+        let mut pending_task_stops: HashMap<u64, (String, tokio::sync::oneshot::Sender<bool>)> =
+            HashMap::new();
         state.lock().unwrap().session_cost = None;
         update(state, |v| v.submitted = true);
         let start_idx = state.lock().unwrap().view.blocks.len();
@@ -1102,6 +1300,42 @@ impl Link {
                                 }
                             }
                         }
+                        Some(Command::CancelSubagent(child_id)) => {
+                            if turn.cancel_deadline.is_none() {
+                                turn.mark_subagent_cancelling(state, &child_id);
+                                self.io.send(json!({
+                                    "method": "session/cancel",
+                                    "params": {"sessionId": child_id}
+                                }))?;
+                            }
+                        }
+                        Some(Command::StopBackgroundTask(task_id, reply_tx)) => {
+                            let target_sid = {
+                                let guard = state.lock().unwrap();
+                                guard
+                                    .view
+                                    .background_tasks
+                                    .iter()
+                                    .find(|t| t.task_id == task_id)
+                                    .map(|t| t.session_id.clone())
+                                    .unwrap_or_else(|| self.session.clone())
+                            };
+                            if target_sid.is_empty()
+                                || self
+                                    .send(
+                                        "_session/async_task/stop",
+                                        json!({
+                                            "sessionId": target_sid,
+                                            "asyncTaskId": task_id
+                                        }),
+                                    )
+                                    .is_err()
+                            {
+                                let _ = reply_tx.send(false);
+                            } else {
+                                pending_task_stops.insert(self.request, (task_id, reply_tx));
+                            }
+                        }
                         Some(Command::Cancel) | None if turn.cancel_deadline.is_none() => {
                             turn.cancel_deadline = Some(Instant::now() + Duration::from_secs(2));
                             let cancelled: Vec<_> = turn.permissions.drain(..).collect();
@@ -1145,14 +1379,23 @@ impl Link {
             };
             if let Some(method) = frame["method"].as_str() {
                 let params = &frame["params"];
-                let active = params["sessionId"] == self.session && turn.cancel_deadline.is_none();
+                let incoming_sid = params["sessionId"].as_str().unwrap_or("");
+                let is_root = incoming_sid == self.session;
+                let is_child =
+                    !is_root && !incoming_sid.is_empty() && turn.owns_subagent(incoming_sid);
+                let active = (is_root || is_child) && turn.cancel_deadline.is_none();
                 if let Some(id) = frame.get("id") {
                     if active && method == "session/request_permission" {
                         if turn.permissions.iter().any(|pending| pending.id == *id) {
                             return Err("重复的 ACP 审批请求 ID。".into());
                         }
                         *token += 1;
-                        if let Some(p) = Permission::parse(id, params, *token) {
+                        if let Some(mut p) = Permission::parse(id, params, *token) {
+                            if is_child
+                                && let Some(sub_label) = turn.subagent_label(incoming_sid)
+                            {
+                                p.decision.title = format!("{sub_label} · {}", p.decision.title);
+                            }
                             turn.enqueue_permission(state, p);
                         } else {
                             self.cancel_permission(id)?
@@ -1161,14 +1404,28 @@ impl Link {
                         self.reject_request(&frame)?
                     }
                 } else if active && method == "session/update" {
-                    self.record_commands(params);
                     let event = &params["update"];
-                    if self.provider != Provider::Pi
-                        || event["sessionUpdate"] != "current_mode_update"
-                    {
-                        turn.apply(state, event);
+                    if is_root {
+                        self.record_commands(params);
+                        if self.provider != Provider::Pi
+                            || event["sessionUpdate"] != "current_mode_update"
+                        {
+                            turn.apply(state, event);
+                        }
+                    } else {
+                        turn.apply_child_update(state, incoming_sid, event);
                     }
                 }
+            } else if let Some(req_id) = frame["id"].as_u64()
+                && let Some((task_id, reply_tx)) = pending_task_stops.remove(&req_id)
+            {
+                let stopped = frame["error"].is_null() && frame["result"]["stopped"] == true;
+                if stopped {
+                    update(state, |v| {
+                        v.background_tasks.retain(|t| t.task_id != task_id);
+                    });
+                }
+                let _ = reply_tx.send(stopped);
             } else if let Some(req_id) = frame["id"].as_u64()
                 && let Some((steer_text, steer_files)) = pending_steers.remove(&req_id)
             {
@@ -1205,6 +1462,7 @@ impl Link {
                                 text: trimmed,
                                 files: names,
                                 local_paths: steer_files,
+                                cursor: None,
                             });
                         }
                         next_turn_floor = Some(v.blocks.len());
@@ -1223,6 +1481,9 @@ impl Link {
                     });
                 }
             } else if frame["id"] == prompt_req_id {
+                for (_, (_, reply_tx)) in pending_task_stops.drain() {
+                    let _ = reply_tx.send(false);
+                }
                 if !pending_steers.is_empty() {
                     let leftover: Vec<_> = pending_steers.drain().map(|(_, v)| v).collect();
                     update(state, |v| {
@@ -1488,9 +1749,21 @@ fn parse_locations(call: &Value) -> Vec<String> {
             .or_else(|| item.get("path").and_then(Value::as_str))
             .filter(|s| !s.is_empty())
         {
-            let owned = path.to_owned();
-            if !out.contains(&owned) {
-                out.push(owned);
+            let formatted = if let Some(line) = item.get("line").and_then(Value::as_u64)
+                && line > 0
+            {
+                if let Some(end_line) = item.get("endLine").and_then(Value::as_u64)
+                    && end_line > line
+                {
+                    format!("{path}:{line}-{end_line}")
+                } else {
+                    format!("{path}:{line}")
+                }
+            } else {
+                path.to_owned()
+            };
+            if !out.contains(&formatted) {
+                out.push(formatted);
             }
         }
     }
@@ -1809,7 +2082,10 @@ fn parse_tool_content_array(parts: &[Value]) -> ParsedToolContent {
                 let old_text = part
                     .get("oldText")
                     .and_then(Value::as_str)
-                    .map(ToOwned::to_owned);
+                    .map(ToOwned::to_owned)
+                    .or_else(|| {
+                        (part["_meta"]["kind"] == "add").then(String::new)
+                    });
                 let new_text = part
                     .get("newText")
                     .and_then(Value::as_str)
@@ -1820,6 +2096,10 @@ fn parse_tool_content_array(parts: &[Value]) -> ParsedToolContent {
                     old_text,
                     new_text,
                 });
+            }
+            Some("session") => {
+                // Standard ACP subagent session references (`{ type: "session", sessionId }`)
+                // are surfaced via structured `subagent_update` rows; skip unsupported-type noise.
             }
             Some("terminal") => {
                 let buf = part
@@ -2335,6 +2615,7 @@ impl Turn {
     fn new_with_mode(turn_start: usize, is_replay: bool) -> Self {
         Self {
             browser_calls: HashMap::new(),
+            subagents: HashMap::new(),
             turn_start,
             is_replay,
             provider: None,
@@ -2346,6 +2627,486 @@ impl Turn {
             approval_tool_counts: HashMap::new(),
             cancel_deadline: None,
         }
+    }
+
+    fn owns_subagent(&self, session_id: &str) -> bool {
+        self.subagents.contains_key(session_id)
+    }
+
+    fn subagent_label(&self, session_id: &str) -> Option<String> {
+        self.subagents.get(session_id).map(SubagentTrack::display_title)
+    }
+
+    fn sync_subagent_block(&self, state: &Shared, child_sid: &str) {
+        let Some(track) = self.subagents.get(child_sid) else {
+            return;
+        };
+        let tool_id = format!("subagent:{child_sid}");
+        let display_title = track.display_title();
+        let status = track.status;
+        let snapshot = track.snapshot(self.is_replay);
+        let detail_text = snapshot.summary.clone().unwrap_or_default();
+        let floor = self.turn_start;
+        update(state, |v| {
+            let start = floor.min(v.blocks.len());
+            let existing = v.blocks[start..]
+                .iter()
+                .rposition(|b| matches!(b, Output::Tool { id, .. } if id == &tool_id))
+                .map(|rel| start + rel);
+            if let Some(pos) = existing {
+                if let Output::Tool {
+                    title,
+                    status: st,
+                    subagent,
+                    detail,
+                    ..
+                } = &mut v.blocks[pos]
+                {
+                    *title = display_title;
+                    *st = status;
+                    *subagent = Some(snapshot);
+                    *detail = detail_text;
+                }
+            } else {
+                v.blocks.push(Output::Tool {
+                    id: tool_id,
+                    kind: ToolKind::Other,
+                    title: display_title,
+                    status,
+                    locations: Vec::new(),
+                    diffs: Vec::new(),
+                    terminal_output: None,
+                    media: Vec::new(),
+                    subagent: Some(snapshot),
+                    raw_input_json: None,
+                    raw_output_json: None,
+                    browser_failure: None,
+                    detail: detail_text,
+                });
+            }
+        });
+    }
+
+    fn mark_subagent_cancelling(&mut self, state: &Shared, child_sid: &str) {
+        if let Some(track) = self.subagents.get_mut(child_sid) {
+            track.can_cancel = false;
+            self.sync_subagent_block(state, child_sid);
+        }
+    }
+
+    fn upsert_subagent(&mut self, state: &Shared, parent_sid: Option<&str>, event: &Value) {
+        let Some(child_sid) = event
+            .get("sessionId")
+            .or_else(|| event.get("subagentSessionId"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return;
+        };
+        self.last_agent_msg_id = None;
+        let track = self
+            .subagents
+            .entry(child_sid.to_owned())
+            .or_insert_with(|| SubagentTrack {
+                session_id: child_sid.to_owned(),
+                parent_session_id: parent_sid.map(ToOwned::to_owned),
+                title: "Agent".into(),
+                role: None,
+                status: if self.is_replay {
+                    ToolStatus::Completed
+                } else {
+                    ToolStatus::InProgress
+                },
+                current_step: None,
+                recent_steps: Vec::new(),
+                summary_buf: String::new(),
+                can_cancel: false,
+            });
+        if track.parent_session_id.is_none()
+            && let Some(p) = parent_sid
+        {
+            track.parent_session_id = Some(p.to_owned());
+        }
+        if let Some(title) = event
+            .get("title")
+            .or_else(|| event.get("name"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            track.title = title.to_owned();
+        }
+        if let Some(role) = event
+            .get("description")
+            .or_else(|| event.get("role"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            track.role = Some(role.to_owned());
+        }
+        if let Some(caps) = event.get("capabilities")
+            && let Some(cancel_cap) = caps.get("cancel")
+        {
+            track.can_cancel = cancel_cap.is_object();
+        }
+        if let Some(st_obj) = event.get("state") {
+            let phase = st_obj
+                .get("state")
+                .and_then(Value::as_str)
+                .or_else(|| st_obj.as_str());
+            match phase {
+                Some("working" | "running" | "in_progress") => {
+                    track.status = ToolStatus::InProgress;
+                }
+                Some("idle" | "completed" | "stopped" | "failed" | "cancelled") => {
+                    let stop_reason = st_obj.get("stopReason").and_then(Value::as_str);
+                    if stop_reason == Some("cancelled") || phase == Some("cancelled") {
+                        track.status = ToolStatus::Interrupted;
+                    } else if matches!(stop_reason, Some("error" | "refusal"))
+                        || phase == Some("failed")
+                        || st_obj.get("error").is_some_and(Value::is_object)
+                    {
+                        track.status = ToolStatus::Failed;
+                        if let Some(err_msg) = st_obj["error"]["message"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            && track.summary_buf.trim().is_empty()
+                        {
+                            track.summary_buf = err_msg.to_owned();
+                        }
+                    } else {
+                        track.status = ToolStatus::Completed;
+                    }
+                    track.can_cancel = false;
+                }
+                _ => {}
+            }
+        }
+        let sid_owned = child_sid.to_owned();
+        self.sync_subagent_block(state, &sid_owned);
+    }
+
+    fn apply_session_message(&mut self, state: &Shared, event: &Value) {
+        let mut text_parts = Vec::new();
+        if let Some(arr) = event.get("content").and_then(Value::as_array) {
+            for item in arr {
+                if let Some(t) = extract_plain_text(item) {
+                    let clean = strip_ansi(&t).trim().to_owned();
+                    if !clean.is_empty() {
+                        text_parts.push(clean);
+                    }
+                }
+            }
+        } else if let Some(c) = event.get("content")
+            && let Some(t) = extract_plain_text(c)
+        {
+            let clean = strip_ansi(&t).trim().to_owned();
+            if !clean.is_empty() {
+                text_parts.push(clean);
+            }
+        }
+        let joined = text_parts.join(" ");
+        if joined.is_empty() {
+            return;
+        }
+        let first_line = joined
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("")
+            .to_owned();
+
+        if let Some(recipient) = event.get("recipientSessionId").and_then(Value::as_str)
+            && let Some(track) = self.subagents.get_mut(recipient)
+        {
+            if track.current_step.is_none() && !first_line.is_empty() {
+                let snippet = if first_line.chars().count() > 80 {
+                    format!("{}…", first_line.chars().take(80).collect::<String>())
+                } else {
+                    first_line.clone()
+                };
+                track.current_step = Some(snippet);
+            }
+            let r_owned = recipient.to_owned();
+            self.sync_subagent_block(state, &r_owned);
+        }
+        if let Some(sender) = event.get("senderSessionId").and_then(Value::as_str)
+            && let Some(track) = self.subagents.get_mut(sender)
+        {
+            track.summary_buf = joined;
+            let s_owned = sender.to_owned();
+            self.sync_subagent_block(state, &s_owned);
+        }
+    }
+
+    fn apply_child_update(&mut self, state: &Shared, child_sid: &str, event: &Value) {
+        match event["sessionUpdate"].as_str() {
+            Some("subagent_update" | "subagent_spawned" | "subagent_state_update") => {
+                self.upsert_subagent(state, Some(child_sid), event);
+            }
+            Some("session_message" | "session_message_chunk") => {
+                self.apply_session_message(state, event);
+            }
+            Some("session_info_update") => {
+                if let Some(title) = event
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    && let Some(track) = self.subagents.get_mut(child_sid)
+                {
+                    track.title = title.to_owned();
+                    self.sync_subagent_block(state, child_sid);
+                }
+            }
+            Some("tool_call" | "tool_call_update") => {
+                if let Some(title) = event
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    && let Some(track) = self.subagents.get_mut(child_sid)
+                {
+                    let clean = strip_ansi(title);
+                    track.current_step = Some(clean.clone());
+                    if track.recent_steps.last() != Some(&clean) {
+                        if track.recent_steps.len() >= 12 {
+                            track.recent_steps.remove(0);
+                        }
+                        track.recent_steps.push(clean);
+                    }
+                    self.sync_subagent_block(state, child_sid);
+                }
+            }
+            Some("agent_thought_chunk") => {
+                if let Some(chunk) = extract_plain_text(&event["content"])
+                    && let Some(track) = self.subagents.get_mut(child_sid)
+                    && track.current_step.is_none()
+                {
+                    if let Some(line) = chunk.lines().map(str::trim).find(|l| !l.is_empty()) {
+                        let snippet = if line.chars().count() > 80 {
+                            format!("{}…", line.chars().take(80).collect::<String>())
+                        } else {
+                            line.to_owned()
+                        };
+                        track.current_step = Some(snippet);
+                        self.sync_subagent_block(state, child_sid);
+                    }
+                }
+            }
+            Some("agent_message_chunk") => {
+                if let ParsedMessageContent::Text(chunk) = parse_message_content(&event["content"])
+                    && !chunk.is_empty()
+                    && let Some(track) = self.subagents.get_mut(child_sid)
+                {
+                    if track.summary_buf.len() < 8192 {
+                        track.summary_buf.push_str(&chunk);
+                    }
+                    self.sync_subagent_block(state, child_sid);
+                }
+            }
+            Some("async_task_spawned" | "async_task_state_update" | "terminal_update") => {
+                self.apply_background_task(state, child_sid, event);
+            }
+            _ => {}
+        }
+    }
+
+    fn apply_background_task(&self, state: &Shared, session_id: &str, event: &Value) {
+        if self.is_replay {
+            return;
+        }
+        match event["sessionUpdate"].as_str() {
+            Some("async_task_spawned") => {
+                let Some(task_id) = event["asyncTaskId"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                else {
+                    return;
+                };
+                let command = event["name"]
+                    .as_str()
+                    .or_else(|| event["command"].as_str())
+                    .map(strip_ansi)
+                    .unwrap_or_else(|| "后台终端任务".into());
+                let tool_call_id = event["toolCallId"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned);
+                let pid = event["processId"]
+                    .as_u64()
+                    .or_else(|| event["pid"].as_u64())
+                    .and_then(|v| u32::try_from(v).ok());
+                let can_stop = event.get("canStop").and_then(Value::as_bool).unwrap_or(true);
+                update(state, |v| {
+                    if let Some(existing) =
+                        v.background_tasks.iter_mut().find(|t| t.task_id == task_id)
+                    {
+                        existing.command = command;
+                        if pid.is_some() {
+                            existing.pid = pid;
+                        }
+                        existing.can_stop = can_stop;
+                    } else {
+                        v.background_tasks.push(AcpBackgroundTask {
+                            task_id: task_id.to_owned(),
+                            session_id: session_id.to_owned(),
+                            tool_call_id,
+                            command,
+                            pid,
+                            can_stop,
+                        });
+                    }
+                });
+            }
+            Some("async_task_state_update") => {
+                let Some(task_id) = event["asyncTaskId"].as_str() else {
+                    return;
+                };
+                let phase = event["state"].as_str().unwrap_or("");
+                if matches!(phase, "completed" | "failed" | "stopped" | "cancelled") {
+                    update(state, |v| {
+                        v.background_tasks.retain(|t| t.task_id != task_id);
+                    });
+                }
+            }
+            Some("terminal_update") => {
+                let Some(term_id) = event["terminalId"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                else {
+                    return;
+                };
+                let exit_present = event.get("exitStatus").is_some()
+                    || event.get("exitCode").is_some()
+                    || matches!(
+                        event["state"].as_str(),
+                        Some("exited" | "completed" | "failed" | "stopped" | "cancelled")
+                    );
+                if exit_present {
+                    update(state, |v| {
+                        v.background_tasks.retain(|t| t.task_id != term_id);
+                    });
+                } else if let Some(cmd) = event["command"].as_str().filter(|s| !s.is_empty()) {
+                    let can_stop = event["capabilities"]["cancel"].is_object();
+                    let clean_cmd = strip_ansi(cmd);
+                    update(state, |v| {
+                        if let Some(existing) =
+                            v.background_tasks.iter_mut().find(|t| t.task_id == term_id)
+                        {
+                            existing.command = clean_cmd;
+                            existing.can_stop = can_stop;
+                        } else {
+                            v.background_tasks.push(AcpBackgroundTask {
+                                task_id: term_id.to_owned(),
+                                session_id: session_id.to_owned(),
+                                tool_call_id: Some(term_id.to_owned()),
+                                command: clean_cmd,
+                                pid: None,
+                                can_stop,
+                            });
+                        }
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn apply_cursor_update(&self, state: &Shared, event: &Value) {
+        let Some(cursor_id) = event["cursorId"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return;
+        };
+        if event.get("capabilities").is_some_and(Value::is_null) {
+            update(state, |v| {
+                for block in &mut v.blocks {
+                    if let Output::Prompt {
+                        cursor: Some(cur), ..
+                    } = block
+                    {
+                        if cur.rewind_cursor_id.as_deref() == Some(cursor_id) {
+                            cur.rewind_cursor_id = None;
+                        }
+                        if cur.fork_cursor_id.as_deref() == Some(cursor_id) {
+                            cur.fork_cursor_id = None;
+                        }
+                        if cur.is_empty() {
+                            if let Output::Prompt { cursor, .. } = block {
+                                *cursor = None;
+                            }
+                        }
+                    }
+                }
+                if let Some(cur) = &mut v.turn_cursor {
+                    if cur.rewind_cursor_id.as_deref() == Some(cursor_id) {
+                        cur.rewind_cursor_id = None;
+                    }
+                    if cur.fork_cursor_id.as_deref() == Some(cursor_id) {
+                        cur.fork_cursor_id = None;
+                    }
+                    if cur.is_empty() {
+                        v.turn_cursor = None;
+                    }
+                }
+            });
+            return;
+        }
+        let caps = &event["capabilities"];
+        let can_rewind = caps["rewind"].is_object();
+        let can_fork = caps["fork"].is_object();
+        if !can_rewind && !can_fork {
+            return;
+        }
+        let is_before =
+            event["anchor"]["position"] == "before" || cursor_id.starts_with("before:");
+        let is_after = event["anchor"]["position"] == "after" || cursor_id.starts_with("after:");
+        update(state, |v| {
+            if can_fork {
+                v.can_fork = true;
+            }
+            if let Some(Output::Prompt { cursor, .. }) = v
+                .blocks
+                .iter_mut()
+                .rev()
+                .find(|b| matches!(b, Output::Prompt { .. }))
+            {
+                let mut cur = cursor.take().unwrap_or_default();
+                if can_rewind && is_before {
+                    cur.rewind_cursor_id = Some(cursor_id.to_owned());
+                }
+                if can_fork {
+                    if is_after || cur.fork_cursor_id.is_none() {
+                        cur.fork_cursor_id = Some(cursor_id.to_owned());
+                    }
+                }
+                if !cur.is_empty() {
+                    *cursor = Some(cur);
+                }
+            }
+            if !self.is_replay {
+                let mut live_cur = v.turn_cursor.take().unwrap_or_default();
+                if can_rewind && is_before {
+                    live_cur.rewind_cursor_id = Some(cursor_id.to_owned());
+                }
+                if can_fork {
+                    if is_after || live_cur.fork_cursor_id.is_none() {
+                        live_cur.fork_cursor_id = Some(cursor_id.to_owned());
+                    }
+                }
+                if !live_cur.is_empty() {
+                    v.turn_cursor = Some(live_cur);
+                }
+            }
+        });
     }
 
     fn refresh_front_decision(&mut self) {
@@ -2478,6 +3239,7 @@ impl Turn {
                                     text: chunk,
                                     files: Vec::new(),
                                     local_paths: Vec::new(),
+                                    cursor: None,
                                 });
                             }
                             new_floor = Some(v.blocks.len());
@@ -2510,6 +3272,7 @@ impl Turn {
                                     } else {
                                         vec![file_label]
                                     },
+                                    cursor: None,
                                 });
                             }
                             new_floor = Some(v.blocks.len());
@@ -2624,6 +3387,7 @@ impl Turn {
                 if let Some(call) = self.browser_calls.get_mut(tool_id) {
                     let (parsed_status, failure) =
                         call.observe(event, parsed_status, self.is_replay);
+                    let blank_on_this_call = call.landed_on_blank_page();
                     let images = (!self.is_replay)
                         .then(|| event["content"].as_array())
                         .flatten()
@@ -2665,6 +3429,9 @@ impl Turn {
                                 }
                             });
                         *block = super::browser::tool(tool_id.into(), status, contents);
+                        if !self.is_replay && status == ToolStatus::Completed {
+                            v.browser_blank_page = blank_on_this_call;
+                        }
                         if status == ToolStatus::Failed
                             && let Some(cause) = failure
                             && let Output::Tool {
@@ -2794,6 +3561,7 @@ impl Turn {
                             diffs: Vec::new(),
                             terminal_output: None,
                             media: Vec::new(),
+                            subagent: None,
                             raw_input_json: None,
                             raw_output_json: None,
                             browser_failure: None,
@@ -3020,6 +3788,26 @@ impl Turn {
                     });
                 }
             }
+            Some("subagent_update" | "subagent_spawned" | "subagent_state_update") => {
+                self.upsert_subagent(state, None, event);
+            }
+            Some("session_message" | "session_message_chunk") => {
+                self.apply_session_message(state, event);
+            }
+            Some("cursor_update") => {
+                self.apply_cursor_update(state, event);
+            }
+            Some("async_task_spawned" | "async_task_state_update" | "terminal_update") => {
+                let root_sid = state
+                    .lock()
+                    .unwrap()
+                    .view
+                    .native
+                    .as_ref()
+                    .map(|n| n.session_id.clone())
+                    .unwrap_or_default();
+                self.apply_background_task(state, &root_sid, event);
+            }
             _ => {}
         }
     }
@@ -3058,25 +3846,37 @@ pub(super) fn replay_frames(session_id: &str, lines: &[String], as_history: bool
             // Connection-level notification (e.g. Grok _x.ai/settings/update)
             continue;
         };
-        if !session_id.is_empty() && sid != session_id {
+        let is_root = session_id.is_empty() || sid == session_id;
+        let is_child = !is_root && turn.owns_subagent(sid);
+        if !is_root && !is_child {
             continue;
         }
         if frame.get("id").is_some() {
             // History replay never restores live approval buttons.
             if !as_history && method == "session/request_permission" {
                 token += 1;
-                if let Some(perm) = Permission::parse(&frame["id"], params, token) {
+                if let Some(mut perm) = Permission::parse(&frame["id"], params, token) {
+                    if is_child
+                        && let Some(sub_label) = turn.subagent_label(sid)
+                    {
+                        perm.decision.title = format!("{sub_label} · {}", perm.decision.title);
+                    }
                     turn.enqueue_permission(&state, perm);
                 }
             }
         } else if method == "session/update" {
-            turn.apply(&state, &params["update"]);
+            if is_root {
+                turn.apply(&state, &params["update"]);
+            } else {
+                turn.apply_child_update(&state, sid, &params["update"]);
+            }
         }
     }
 
     let mut view = state.lock().unwrap().view.clone();
     if as_history {
         super::browser::finish_tools(&mut view.blocks);
+        finish_subagents(&mut view.blocks, false);
     }
     view
 }
@@ -3449,7 +4249,14 @@ fn summarize_capabilities(provider: Provider, init: &Value) -> Vec<String> {
     if init["_meta"]["steering"]["supported"] == true {
         caps.push("运行中插话".into());
     }
-    if session_caps["rewind"].is_object() {
+    let air_caps = init["_meta"]["jetbrains"]["air"]["capabilities"].as_array();
+    let has_air = |name: &str| {
+        air_caps.is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some(name)))
+    };
+    if session_caps["subagents"].is_object() || has_air("nativeSubagentSessions") {
+        caps.push("子 Agent 协同".into());
+    }
+    if session_caps["rewind"].is_object() || has_air("sessionRewind") {
         caps.push("原地回退".into());
     }
     if session_caps["fork"].is_object() {
@@ -3661,6 +4468,7 @@ pub async fn read_archived(
         if let Some(dir) = &resolved_cwd {
             params["cwd"] = json!(dir.to_string_lossy());
         }
+        let can_fork = link.can_fork_session;
         let send_res = link.send("_session/read", params);
         let result = match send_res {
             Ok(()) => link
@@ -3679,6 +4487,7 @@ pub async fn read_archived(
             thought_level: guard.view.thought_level.take(),
             speed: guard.view.speed.take(),
             mode_id: guard.view.mode_id.take(),
+            can_fork: can_fork || guard.view.can_fork,
             catalog: guard.view.catalog.take(),
         });
     }
@@ -3726,6 +4535,7 @@ pub async fn read(
             Ok::<_, HistoryError>(())
         }
         .await;
+        let can_fork = link.can_fork_session;
         link.close().await;
         read_outcome?;
         let mut guard = state.lock().unwrap();
@@ -3736,10 +4546,12 @@ pub async fn read(
             thought_level: guard.view.thought_level.take(),
             speed: guard.view.speed.take(),
             mode_id: guard.view.mode_id.take(),
+            can_fork: can_fork || guard.view.can_fork,
             catalog: guard.view.catalog.take(),
         });
     }
     let state = Shared::default();
+    let can_fork = link.can_fork_session;
     let result = link
         .initialize_after_handshake(&cwd, &state, Some(native), None, &[])
         .await;
@@ -3752,8 +4564,109 @@ pub async fn read(
         thought_level: guard.view.thought_level.take(),
         speed: guard.view.speed.take(),
         mode_id: guard.view.mode_id.take(),
+        can_fork: can_fork || guard.view.can_fork,
         catalog: guard.view.catalog.take(),
     })
+}
+
+pub async fn rewind(
+    program: &Program,
+    native: &NativeSession,
+    cursor_id: &str,
+) -> std::result::Result<(), HistoryError> {
+    let cwd = Path::new(&native.cwd);
+    if !cwd.is_absolute() || !cwd.is_dir() {
+        return Err("原工作目录不可访问。".into());
+    }
+    let cwd = program.cwd(cwd)?;
+    let mut link = Link::spawn(program, &cwd)?;
+    if let Err(err) = link.handshake().await {
+        link.close().await;
+        return Err(err.into());
+    }
+    if !link.can_load {
+        link.close().await;
+        return Err("当前 CLI 的 ACP 入口不支持加载与回退会话。".into());
+    }
+    let outcome = async {
+        let load_cwd = link.verify_listed_cwd(&cwd, native).await?;
+        link.send(
+            "session/load",
+            json!({
+                "sessionId": native.session_id,
+                "cwd": load_cwd,
+                "mcpServers": []
+            }),
+        )?;
+        let loaded = link.receive_result(None).await?;
+        if loaded
+            .get("sessionId")
+            .is_some_and(|id| id != &native.session_id)
+        {
+            return Err("CLI 会话 ID 不一致，已中止回退。".into());
+        }
+        link.session = native.session_id.clone();
+        link.rewind_open_session(cursor_id).await
+    }
+    .await;
+    link.close().await;
+    outcome
+}
+
+pub async fn fork(
+    program: &Program,
+    native: &NativeSession,
+    cursor_id: Option<&str>,
+) -> std::result::Result<ForkedSession, HistoryError> {
+    let cwd = Path::new(&native.cwd);
+    if !cwd.is_absolute() || !cwd.is_dir() {
+        return Err("原工作目录不可访问。".into());
+    }
+    let cwd = program.cwd(cwd)?;
+    let mut link = Link::spawn(program, &cwd)?;
+    if let Err(err) = link.handshake().await {
+        link.close().await;
+        return Err(err.into());
+    }
+    if !link.can_fork_session {
+        link.close().await;
+        return Err("当前 CLI 的 ACP 入口不支持会话分叉。".into());
+    }
+    let outcome = async {
+        let fork_cwd = link.verify_listed_cwd(&cwd, native).await?;
+        let mut params = json!({
+            "sessionId": native.session_id,
+            "cwd": fork_cwd,
+            "mcpServers": []
+        });
+        if let Some(cid) = cursor_id.filter(|s| !s.is_empty()) {
+            params["cursorId"] = json!(cid);
+        }
+        link.send("session/fork", params)?;
+        let payload = link.receive_result(None).await?;
+        let forked_id = payload["sessionId"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or("ACP 分叉响应缺少新会话 ID")?
+            .to_owned();
+        // Close the newly created fork cleanly when tearing down this temporary link.
+        link.session = forked_id.clone();
+        let catalog = parse_session_catalog_for(Some(program.provider), &payload);
+        let has_catalog = catalog.current_model_id.is_some()
+            || !catalog.models.is_empty()
+            || !catalog.modes.is_empty();
+        Ok::<_, HistoryError>(ForkedSession {
+            native: NativeSession {
+                session_id: forked_id,
+                cwd: native.cwd.clone(),
+            },
+            catalog: has_catalog.then_some(catalog),
+        })
+    }
+    .await;
+    link.close().await;
+    outcome
 }
 
 fn parse_slash_commands(raw: &Value) -> Vec<SlashCommandItem> {
@@ -4234,7 +5147,7 @@ mod tests {
 
         assert!(matches!(
             &live.blocks[0],
-            Output::Prompt { text, files, local_paths } if local_paths.is_empty() && text == "你好，请看图" && files == &["diagram.png"]
+            Output::Prompt { text, files, local_paths, .. } if local_paths.is_empty() && text == "你好，请看图" && files == &["diagram.png"]
         ));
         assert!(matches!(
             &live.blocks[1],
@@ -4790,5 +5703,248 @@ done
             assert!(guard.view.has_available_commands);
             assert!(guard.view.available_commands.is_empty());
         }
+    }
+
+    #[test]
+    fn subagent_updates_child_steps_cursors_and_blank_page_flag() {
+        let frames: Vec<String> = vec![
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"root-1","update":{"sessionUpdate":"user_message_chunk","messageId":"u1","content":{"type":"text","text":"turn 1"}}}}).to_string(),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"root-1","update":{"sessionUpdate":"agent_message_chunk","messageId":"a1","content":{"type":"text","text":"reply 1"}}}}).to_string(),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"root-1","update":{"sessionUpdate":"cursor_update","cursorId":"after:t1","capabilities":{"fork":{}},"anchor":{"type":"agent_message","messageId":"a1","position":"after"}}}}).to_string(),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"root-1","update":{"sessionUpdate":"user_message_chunk","messageId":"u2","content":{"type":"text","text":"turn 2"}}}}).to_string(),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"root-1","update":{"sessionUpdate":"cursor_update","cursorId":"before:t2","capabilities":{"fork":{},"rewind":{}},"anchor":{"type":"user_message","messageId":"u2","position":"before"}}}}).to_string(),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"root-1","update":{"sessionUpdate":"subagent_update","sessionId":"child-a","title":"Explorer","description":"Codebase Researcher","state":{"state":"working"},"capabilities":{"cancel":{}}}}}).to_string(),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"root-1","update":{"sessionUpdate":"session_message","messageId":"sm-1","senderSessionId":"root-1","recipientSessionId":"child-a","content":[{"type":"text","text":"Find ACP subagent entrypoints"}]}}}).to_string(),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"child-a","update":{"sessionUpdate":"tool_call","toolCallId":"ct-1","title":"Search session.rs","kind":"search","status":"completed"}}}).to_string(),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"child-a","update":{"sessionUpdate":"agent_message_chunk","messageId":"cm-1","content":{"type":"text","text":"Found StandardSubagentEventRouter."}}}}).to_string(),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"root-1","update":{"sessionUpdate":"tool_call","toolCallId":"wait-1","title":"Wait for agent activity","kind":"other","status":"in_progress","content":[{"type":"session","sessionId":"child-a"}]}}}).to_string(),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"root-1","update":{"sessionUpdate":"tool_call","toolCallId":"br-1","title":"sololab-browser: take_snapshot","status":"completed","rawOutput":{"url":"about:blank"}}}}).to_string(),
+        ];
+
+        let live = replay_frames("root-1", &frames, false);
+        assert!(live.can_fork);
+        assert!(live.browser_blank_page);
+        assert!(matches!(
+            &live.blocks[0],
+            Output::Prompt { cursor: Some(cur), .. }
+                if cur.rewind_cursor_id.is_none() && cur.fork_cursor_id.as_deref() == Some("after:t1")
+        ));
+        assert!(matches!(
+            &live.blocks[2],
+            Output::Prompt { cursor: Some(cur), .. }
+                if cur.rewind_cursor_id.as_deref() == Some("before:t2")
+                && cur.fork_cursor_id.as_deref() == Some("before:t2")
+        ));
+        let sub_block = live
+            .blocks
+            .iter()
+            .find_map(|b| match b {
+                Output::Tool {
+                    subagent: Some(sub),
+                    ..
+                } => Some(sub),
+                _ => None,
+            })
+            .expect("subagent snapshot block");
+        assert_eq!(sub_block.session_id, "child-a");
+        assert_eq!(sub_block.title, "Explorer");
+        assert_eq!(sub_block.role.as_deref(), Some("Codebase Researcher"));
+        assert_eq!(sub_block.status, ToolStatus::InProgress);
+        assert!(sub_block.can_cancel);
+        assert_eq!(sub_block.current_step.as_deref(), Some("Search session.rs"));
+        assert_eq!(
+            sub_block.summary.as_deref(),
+            Some("Found StandardSubagentEventRouter.")
+        );
+        // `type: "session"` tool content must not emit unsupported-content noise
+        let wait_detail = live
+            .blocks
+            .iter()
+            .find_map(|b| match b {
+                Output::Tool { id, detail, .. } if id == "wait-1" => Some(detail.as_str()),
+                _ => None,
+            })
+            .unwrap();
+        assert!(wait_detail.is_empty());
+
+        // History replay must strip live cancelability and blank-page flags
+        let hist = replay_frames("root-1", &frames, true);
+        assert!(!hist.browser_blank_page);
+        let hist_sub = hist
+            .blocks
+            .iter()
+            .find_map(|b| match b {
+                Output::Tool {
+                    subagent: Some(sub),
+                    ..
+                } => Some(sub),
+                _ => None,
+            })
+            .unwrap();
+        assert!(!hist_sub.can_cancel);
+        assert_eq!(hist_sub.status, ToolStatus::Completed);
+    }
+
+    #[test]
+    fn codex_single_subagent_cancel_background_task_stop_rewind_and_fork() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let proj = root.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+        let canon = proj.canonicalize().unwrap();
+        let codex = root.join("codex-acp");
+        let script = format!(
+            r#"#!/bin/sh
+cd "$(dirname "$0")"
+prompt_req=""
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+    case "$line" in
+    *initialize*)
+        printf '%s\n' "$line" >> init_caps.log
+        echo '{{"jsonrpc":"2.0","id":'"$id"',"result":{{"protocolVersion":1,"agentInfo":{{"name":"@agentclientprotocol/codex-acp","version":"2.16.1"}},"agentCapabilities":{{"loadSession":true,"sessionCapabilities":{{"list":{{}},"close":{{}},"fork":{{}}}}}},"_meta":{{"sessionRead":{{"supported":true}},"steering":{{"supported":true}}}}}}}}' ;;
+    *session/list*)
+        echo '{{"jsonrpc":"2.0","id":'"$id"',"result":{{"sessions":[{{"sessionId":"cx-1","cwd":"{canon}","title":"Codex Main"}}]}}}}' ;;
+    *session/new*)
+        echo '{{"jsonrpc":"2.0","id":'"$id"',"result":{{"sessionId":"cx-1"}}}}' ;;
+    *session/load*)
+        echo '{{"jsonrpc":"2.0","id":'"$id"',"result":{{"sessionId":"cx-1"}}}}' ;;
+    *session/prompt*)
+        prompt_req="$id"
+        echo '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"cx-1","update":{{"sessionUpdate":"cursor_update","cursorId":"before:t2","capabilities":{{"fork":{{}},"rewind":{{}}}},"anchor":{{"position":"before"}}}}}}}}'
+        echo '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"cx-1","update":{{"sessionUpdate":"subagent_update","sessionId":"sub-stuck","title":"Worker-1","description":"Tester","state":{{"state":"working"}},"capabilities":{{"cancel":{{}}}}}}}}}}'
+        echo '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"cx-1","update":{{"sessionUpdate":"async_task_spawned","asyncTaskId":"task-bg-1","name":"npm run watch","canStop":true,"processId":4242}}}}}}' ;;
+    *session/cancel*)
+        printf '%s\n' "$line" >> cancel.log
+        echo '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"cx-1","update":{{"sessionUpdate":"subagent_update","sessionId":"sub-stuck","state":{{"state":"idle","stopReason":"cancelled"}},"capabilities":{{"cancel":null}}}}}}}}'
+        echo '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"cx-1","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"Main session continued after child cancel."}}}}}}}}'
+        echo '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"cx-1","update":{{"sessionUpdate":"cursor_update","cursorId":"after:t2","capabilities":{{"fork":{{}}}},"anchor":{{"position":"after"}}}}}}}}'
+        echo '{{"jsonrpc":"2.0","id":'"$prompt_req"',"result":{{"stopReason":"end_turn"}}}}' ;;
+    *_session/async_task/stop*)
+        printf '%s\n' "$line" >> task_stop.log
+        echo '{{"jsonrpc":"2.0","id":'"$id"',"result":{{"stopped":true}}}}' ;;
+    *session/rewind*)
+        printf '%s\n' "$line" >> rewind.log
+        echo '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"cx-1","update":{{"sessionUpdate":"session_rewound","cursorId":"before:t2"}}}}}}'
+        echo '{{"jsonrpc":"2.0","id":'"$id"',"result":{{}}}}' ;;
+    *session/fork*)
+        printf '%s\n' "$line" >> fork.log
+        echo '{{"jsonrpc":"2.0","id":'"$id"',"result":{{"sessionId":"cx-fork-2"}}}}' ;;
+    *session/close*)
+        printf '%s\n' "$line" >> close.log
+        echo '{{"jsonrpc":"2.0","id":'"$id"',"result":{{}}}}' ;;
+    esac
+done
+"#,
+            canon = canon.display()
+        );
+        std::fs::write(&codex, script).unwrap();
+        std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let engine = crate::Engine::new(
+            Some(codex.to_string_lossy().into_owned()),
+            Provider::Codex,
+        );
+        assert_eq!(
+            engine.submit(
+                "chat-cx".into(),
+                Some(canon.to_string_lossy().into_owned()),
+                "run parallel workers".into(),
+                vec![],
+                None,
+                vec![],
+                None,
+            ),
+            None
+        );
+
+        let mut saw_running_subagent = false;
+        for _ in 0..300 {
+            if let Some(v) = engine.take_update("chat-cx".into()) {
+                if v.blocks.iter().any(|b| {
+                    matches!(
+                        b,
+                        Output::Tool {
+                            subagent: Some(sub),
+                            ..
+                        } if sub.session_id == "sub-stuck" && sub.can_cancel
+                    )
+                }) {
+                    saw_running_subagent = true;
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(saw_running_subagent);
+        assert_eq!(engine.active_background_tasks("chat-cx".into()).len(), 1);
+
+        // Cancel ONLY the child subagent without aborting the root turn
+        assert!(engine.cancel_subagent("chat-cx".into(), "sub-stuck".into()));
+        let mut final_view = None;
+        for _ in 0..300 {
+            if let Some(v) = engine.take_update("chat-cx".into())
+                && !v.running
+            {
+                final_view = Some(v);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let done = final_view.expect("root turn completed normally");
+        assert!(done.blocks.iter().any(|b| {
+            matches!(b, Output::Text { text } if text.contains("Main session continued"))
+        }));
+        assert!(done.blocks.iter().any(|b| {
+            matches!(
+                b,
+                Output::Tool {
+                    status: ToolStatus::Interrupted,
+                    subagent: Some(sub),
+                    ..
+                } if sub.session_id == "sub-stuck" && !sub.can_cancel
+            )
+        }));
+        assert_eq!(
+            done.turn_cursor.as_ref().and_then(|c| c.rewind_cursor_id.as_deref()),
+            Some("before:t2")
+        );
+        assert_eq!(
+            done.turn_cursor.as_ref().and_then(|c| c.fork_cursor_id.as_deref()),
+            Some("after:t2")
+        );
+        let cancel_log = std::fs::read_to_string(root.join("cancel.log")).unwrap();
+        assert!(cancel_log.contains("\"sub-stuck\"") && !cancel_log.contains("\"cx-1\""));
+
+        // Stop background task over warm link via ACP protocol
+        assert!(engine.has_warm_link("chat-cx".into()));
+        assert!(engine.stop_background_task("chat-cx".into(), "task-bg-1".into()));
+        assert!(engine.active_background_tasks("chat-cx".into()).is_empty());
+
+        // Rewind over warm link without spawning a cold process
+        let native = NativeSession {
+            session_id: "cx-1".into(),
+            cwd: canon.to_string_lossy().into_owned(),
+        };
+        engine
+            .rewind_session("chat-cx".into(), native.clone(), "before:t2".into())
+            .expect("warm rewind succeeds");
+        let rewind_log = std::fs::read_to_string(root.join("rewind.log")).unwrap();
+        assert!(rewind_log.contains("\"before:t2\""));
+
+        // Fork session at cursor and verify temporary fork link closes `cx-fork-2`
+        let forked = engine
+            .fork_session(native, Some("after:t2".into()))
+            .expect("fork succeeds");
+        assert_eq!(forked.native.session_id, "cx-fork-2");
+        let fork_log = std::fs::read_to_string(root.join("fork.log")).unwrap();
+        assert!(fork_log.contains("\"after:t2\""));
+        let close_log = std::fs::read_to_string(root.join("close.log")).unwrap();
+        assert!(close_log.contains("\"cx-fork-2\""));
+        let init_caps = std::fs::read_to_string(root.join("init_caps.log")).unwrap();
+        assert!(init_caps.contains("\"subagents\":{}") && init_caps.contains("\"cursors\":{}"));
+
+        engine.shutdown();
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

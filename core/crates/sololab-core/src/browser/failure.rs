@@ -19,9 +19,14 @@ pub enum BrowserFailure {
 pub(crate) struct BrowserCall {
     cause: Option<BrowserFailure>,
     is_error: bool,
+    landed_on_blank_page: bool,
 }
 
 impl BrowserCall {
+    pub(crate) fn landed_on_blank_page(&self) -> bool {
+        self.landed_on_blank_page && !self.is_error
+    }
+
     pub(crate) fn observe(
         &mut self,
         event: &Value,
@@ -35,6 +40,13 @@ impl BrowserCall {
             _ if self.is_error => Some(ToolStatus::Failed),
             _ => status,
         };
+        if !replay && !self.is_error {
+            if BrowserFailure::value_reports_blank_page(&event["rawOutput"])
+                || BrowserFailure::value_reports_blank_page(&event["content"])
+            {
+                self.landed_on_blank_page = true;
+            }
+        }
         if !replay
             && !matches!(
                 status,
@@ -123,7 +135,13 @@ impl BrowserFailure {
             "selected page has been closed",
             "target closed",
             "session closed",
-        ]) || (text.contains("page ") && text.contains(" is closed"))
+            "no target with given id",
+            "unknown page",
+            "invalid page id",
+            "invalid pageid",
+            "missing chrome target id",
+            "ambiguous chrome page id",
+        ]) || (text.contains("page ") && (text.contains(" is closed") || text.contains(" not found")))
         {
             Some(Self::PageUnavailable)
         } else if has(&[
@@ -139,12 +157,31 @@ impl BrowserFailure {
         }
     }
 
+    fn value_reports_blank_page(value: &Value) -> bool {
+        match value {
+            Value::String(s) => {
+                let text = s[..s.floor_char_boundary(2048.min(s.len()))].to_ascii_lowercase();
+                text.contains("url: about:blank")
+                    || text.contains("\"url\":\"about:blank\"")
+                    || text.contains("\"url\": \"about:blank\"")
+                    || text.contains("[selected] about:blank")
+            }
+            Value::Array(items) => items.iter().any(Self::value_reports_blank_page),
+            Value::Object(fields) => fields.iter().any(|(key, val)| {
+                (key.eq_ignore_ascii_case("url") && val.as_str() == Some("about:blank"))
+                    || (!matches!(key.as_str(), "uri" | "name" | "mimeType" | "data")
+                        && Self::value_reports_blank_page(val))
+            }),
+            _ => false,
+        }
+    }
+
     pub(crate) fn detail(self) -> &'static str {
         match self {
             Self::FileAccess => "macOS 拒绝读取 Chrome 的 DevToolsActivePort。",
             Self::Connection => "未能连接到 Chrome。",
             Self::Timeout => "等待 Chrome 操作完成时超时。",
-            Self::PageUnavailable => "目标标签页已关闭或不可用。",
+            Self::PageUnavailable => "目标标签页已关闭、跨轮编号失效或不可用。",
             Self::ElementChanged => "网页元素或快照已失效。",
             Self::Dialog => "网页有待处理的弹窗。",
             Self::Operation => "Chrome 操作失败。",

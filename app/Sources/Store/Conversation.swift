@@ -56,6 +56,7 @@ struct ToolItem: Equatable, Sendable {
     var diffs: [FileDiff]
     var terminalOutput: String?
     var media: [MediaPayload]
+    var subagent: SubagentSnapshot?
     var rawInputJSON: String?
     var rawOutputJSON: String?
     var browserFailure: BrowserFailure?
@@ -70,6 +71,7 @@ struct ToolItem: Equatable, Sendable {
         diffs: [FileDiff] = [],
         terminalOutput: String? = nil,
         media: [MediaPayload] = [],
+        subagent: SubagentSnapshot? = nil,
         rawInputJSON: String? = nil,
         rawOutputJSON: String? = nil,
         browserFailure: BrowserFailure? = nil,
@@ -83,6 +85,7 @@ struct ToolItem: Equatable, Sendable {
         self.diffs = diffs
         self.terminalOutput = terminalOutput
         self.media = media
+        self.subagent = subagent
         self.rawInputJSON = rawInputJSON
         self.rawOutputJSON = rawOutputJSON
         self.browserFailure = browserFailure
@@ -105,7 +108,23 @@ struct ToolItem: Equatable, Sendable {
         let roleLabel: String?
     }
 
+    struct WebSearchSource: Equatable, Sendable, Identifiable {
+        let title: String
+        let url: URL
+        var id: String { url.absoluteString }
+    }
+
     var subagentInfo: SubagentActivityInfo? {
+        if let sub = subagent {
+            let cleanTitle = sub.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanRole = sub.role?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let roleLabel: String? = {
+                if let r = cleanRole, !r.isEmpty { return r }
+                if !cleanTitle.isEmpty, cleanTitle != "Agent" { return cleanTitle }
+                return nil
+            }()
+            return SubagentActivityInfo(displayTitle: title, roleLabel: roleLabel)
+        }
         let lowerTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let parsedObj: [String: Any]? = {
             guard let raw = rawInputJSON?.data(using: .utf8) else { return nil }
@@ -157,10 +176,88 @@ struct ToolItem: Equatable, Sendable {
         kind == .mcp && title == "Chrome · 浏览器操作"
     }
 
+    var webSearchSources: [WebSearchSource] {
+        guard kind == .search else { return [] }
+        var seen = Set<String>()
+        var results: [WebSearchSource] = []
+
+        func appendCandidate(rawURL: String, preferredTitle: String?) {
+            let trimmed = rawURL
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: ".,;:)\"'`>]}"))
+            guard let url = URL(string: trimmed),
+                  url.scheme?.lowercased() == "https",
+                  let host = url.host, !host.isEmpty else {
+                return
+            }
+            let key = url.absoluteString
+            guard seen.insert(key).inserted else { return }
+            let cleanTitle = preferredTitle?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let display = (cleanTitle?.isEmpty == false && cleanTitle != key) ? cleanTitle! : host
+            results.append(WebSearchSource(title: display, url: url))
+        }
+
+        for item in media {
+            if let uri = item.uri {
+                appendCandidate(rawURL: uri, preferredTitle: item.name)
+            }
+        }
+
+        func collectFromJSON(_ raw: String?) {
+            guard let data = raw?.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) else {
+                return
+            }
+            func walk(_ node: Any) {
+                if let dict = node as? [String: Any] {
+                    let candidateTitle = (dict["title"] as? String)
+                        ?? (dict["name"] as? String)
+                        ?? (dict["source"] as? String)
+                    for urlKey in ["url", "uri", "href", "link"] {
+                        if let u = dict[urlKey] as? String {
+                            appendCandidate(rawURL: u, preferredTitle: candidateTitle)
+                        }
+                    }
+                    for val in dict.values {
+                        walk(val)
+                    }
+                } else if let arr = node as? [Any] {
+                    for elem in arr {
+                        walk(elem)
+                    }
+                } else if let str = node as? String, str.hasPrefix("https://") {
+                    appendCandidate(rawURL: str, preferredTitle: nil)
+                }
+            }
+            walk(obj)
+        }
+
+        collectFromJSON(rawInputJSON)
+        collectFromJSON(rawOutputJSON)
+
+        if !detail.isEmpty,
+           let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
+            let ns = detail as NSString
+            let matches = detector.matches(in: detail, range: NSRange(location: 0, length: ns.length))
+            for match in matches {
+                if let url = match.url, url.scheme?.lowercased() == "https" {
+                    appendCandidate(rawURL: url.absoluteString, preferredTitle: nil)
+                }
+            }
+        }
+        return results
+    }
+
     var hasExpandableContent: Bool {
-        !diffs.isEmpty
+        if let sub = subagent,
+           (!sub.recentSteps.isEmpty || (sub.summary?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)) {
+            return true
+        }
+        return !diffs.isEmpty
             || !(terminalOutput?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
             || !media.isEmpty
+            || !webSearchSources.isEmpty
             || !(rawInputJSON?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
             || !(rawOutputJSON?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
             || !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -289,7 +386,7 @@ struct QuestionSummarySnapshot: Equatable, Sendable {
 }
 
 enum Block: Equatable, Sendable {
-    case prompt(String, [String], localPaths: [String] = [])
+    case prompt(String, [String], localPaths: [String] = [], cursor: PromptCursor? = nil)
     case thought(String)
     case plan(PlanSnapshot)
     case media(MediaPayload)
@@ -554,6 +651,8 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
     var lastReplyAt: TimeInterval?
     var requestingBrowser = false
     var browserReport: BrowserTurnReport?
+    var browserBlankPageWarning = false
+    var canFork = false
     var running = false
     var native: NativeSession?
     var pendingInput: (text: String, files: [String])?

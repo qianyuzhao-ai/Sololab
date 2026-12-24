@@ -233,6 +233,7 @@ struct ManagedBackgroundProcess: Identifiable, Equatable, Sendable {
     let startedAt: Date
     let childCount: Int
     var stopState: ProcessStopState
+    var acpTaskID: String? = nil
 
     var primaryPort: UInt16? {
         listeningPorts.first
@@ -259,7 +260,12 @@ struct ManagedBackgroundProcess: Identifiable, Equatable, Sendable {
 
     var detailTooltip: String {
         var lines: [String] = [fullCommandLine]
-        lines.append("PID：\(rootIdentity.pid)（共 \(memberIdentities.count) 个进程）")
+        if rootIdentity.pid > 0 {
+            lines.append("PID：\(rootIdentity.pid)（共 \(memberIdentities.count) 个进程）")
+        }
+        if acpTaskID != nil {
+            lines.append("支持 ACP 协议级停止（进程组清理兜底）")
+        }
         if !listeningPorts.isEmpty {
             let portsText = listeningPorts.map { ":\($0)" }.joined(separator: ", ")
             lines.append("监听端口：\(portsText)")

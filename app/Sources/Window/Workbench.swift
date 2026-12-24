@@ -67,6 +67,7 @@ struct Workbench: View {
         .preferredColorScheme(settings.colorScheme)
         .animation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduced), value: store.launchStatus)
         .task {
+            sessionSummary.engine = engine
             await notifications.prepare()
             let usageTask = Task { await quota.prefetchUsage() }
             await engine.start(

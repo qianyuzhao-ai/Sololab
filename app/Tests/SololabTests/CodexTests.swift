@@ -1049,6 +1049,243 @@ import Testing
         #expect(chat.syncError == nil)
     }
 
+    @Test func workspaceLocationResolutionAndWebSearchSourcesEnforceSafety() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        let srcDir = root.appendingPathComponent("src")
+        try FileManager.default.createDirectory(at: srcDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let swiftFile = srcDir.appendingPathComponent("Feature.swift")
+        try "let value = 42\n".write(to: swiftFile, atomically: true, encoding: .utf8)
+        let fakeApp = root.appendingPathComponent("Evil.app/Contents/MacOS")
+        try FileManager.default.createDirectory(at: fakeApp, withIntermediateDirectories: true)
+        let bundleBin = fakeApp.appendingPathComponent("run")
+        try "echo bad".write(to: bundleBin, atomically: true, encoding: .utf8)
+
+        // Relative and absolute workspace paths with line ranges resolve cleanly
+        let relLink = try #require(WorkspaceFileLink.resolveLocation("src/Feature.swift:12-18", workspaceRoot: root.path))
+        #expect(relLink.relativePath == "src/Feature.swift")
+        #expect(relLink.startLine == 12 && relLink.endLine == 18)
+        #expect(relLink.copyableReference == "src/Feature.swift:12-18")
+
+        let absLink = try #require(WorkspaceFileLink.resolveLocation("\(swiftFile.path):7", workspaceRoot: root.path))
+        #expect(absLink.copyableReference == "src/Feature.swift:7")
+
+        // Outside-workspace paths and .app bundles are strictly rejected
+        #expect(WorkspaceFileLink.resolveLocation("/etc/hosts:1", workspaceRoot: root.path) == nil)
+        #expect(WorkspaceFileLink.resolveLocation(bundleBin.path, workspaceRoot: root.path) == nil)
+
+        // Web search sources keep only safe https:// links and deduplicate
+        let searchTool = ToolItem(
+            id: "ws-1",
+            kind: .search,
+            title: "Web search: ACP subagents",
+            status: .completed,
+            media: [
+                MediaPayload(kind: .resourceLink, mimeType: "text/html", name: "ACP Spec", uri: "https://agentclientprotocol.com/protocol/v1"),
+                MediaPayload(kind: .resourceLink, mimeType: "text/html", name: "Insecure", uri: "http://insecure.example.com/doc"),
+                MediaPayload(kind: .resourceLink, mimeType: "text/html", name: "Local File", uri: "file:///etc/passwd"),
+            ],
+            rawInputJSON: #"{"action":{"type":"openPage","url":"https://agentclientprotocol.com/protocol/v1"}}"#,
+            rawOutputJSON: #"{"results":[{"title":"Codex ACP Docs","url":"https://developers.openai.com/codex"},{"title":"Script","url":"javascript:alert(1)"}]}"#,
+            detail: "See also https://github.com/agentclientprotocol/codex-acp."
+        )
+        let urls = searchTool.webSearchSources.map(\.url.absoluteString)
+        #expect(urls == [
+            "https://agentclientprotocol.com/protocol/v1",
+            "https://developers.openai.com/codex",
+            "https://github.com/agentclientprotocol/codex-acp"
+        ])
+        #expect(searchTool.webSearchSources.first?.title == "ACP Spec")
+    }
+
+    @Test func subagentCancelBackgroundTaskStopRewindForkAndStandardArchive() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let executable = root.appendingPathComponent("codex-acp")
+        let script = #"""
+        #!/bin/sh
+        cd "$(dirname "$0")"
+        active_prompt_id=""
+        while IFS= read -r line; do
+            printf '%s\n' "$line" >> frames.log
+            id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+            case "$line" in
+            *"\"initialize\""*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocolVersion":1,"agentInfo":{"name":"@agentclientprotocol/codex-acp","version":"2.16.1"},"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{},"close":{},"fork":{},"archive":{}}},"_meta":{"sessionRead":{"supported":true},"steering":{"supported":true}}}}' ;;
+            *"\"session/list\""*)
+                if printf '%s' "$line" | grep -q '"archived":"only"'; then
+                    if [ -f is_archived ]; then
+                        echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessions":[{"sessionId":"cx-p2","cwd":"'"$PWD"'","title":"P2 Session"}]}}'
+                    else
+                        echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessions":[]}}'
+                    fi
+                else
+                    if [ -f is_archived ]; then
+                        echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessions":[]}}'
+                    else
+                        echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessions":[{"sessionId":"cx-p2","cwd":"'"$PWD"'","title":"P2 Session"}]}}'
+                    fi
+                fi ;;
+            *"\"session/new\""*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessionId":"cx-p2"}}' ;;
+            *"\"session/load\""*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessionId":"cx-p2"}}' ;;
+            *"\"session/prompt\""*)
+                active_prompt_id="$id"
+                if printf '%s' "$line" | grep -q 'turn-1-question'; then
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-p2","update":{"sessionUpdate":"agent_message_chunk","messageId":"a1","content":{"type":"text","text":"turn-1-answer"}}}}'
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-p2","update":{"sessionUpdate":"cursor_update","cursorId":"after:t1","capabilities":{"fork":{}},"anchor":{"position":"after"}}}}'
+                    echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"stopReason":"end_turn"}}'
+                else
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-p2","update":{"sessionUpdate":"cursor_update","cursorId":"before:t2","capabilities":{"fork":{},"rewind":{}},"anchor":{"position":"before"}}}}'
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-p2","update":{"sessionUpdate":"subagent_update","sessionId":"sub-explorer","title":"Explorer","description":"Researcher","state":{"state":"working"},"capabilities":{"cancel":{}}}}}'
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sub-explorer","update":{"sessionUpdate":"tool_call","toolCallId":"st-1","title":"Inspecting ACP router","kind":"read","status":"in_progress"}}}'
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-p2","update":{"sessionUpdate":"subagent_update","sessionId":"sub-reviewer","title":"Reviewer","description":"Auditor","state":{"state":"idle","stopReason":"end_turn"}}}}'
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-p2","update":{"sessionUpdate":"async_task_spawned","asyncTaskId":"bg-watch-1","name":"pnpm watch","canStop":true}}}'
+                fi ;;
+            *"\"session/cancel\""*)
+                printf '%s\n' "$line" >> cancel.log
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-p2","update":{"sessionUpdate":"subagent_update","sessionId":"sub-explorer","state":{"state":"idle","stopReason":"cancelled"},"capabilities":{"cancel":null}}}}'
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-p2","update":{"sessionUpdate":"agent_message_chunk","messageId":"a2","content":{"type":"text","text":"turn-2-answer-after-child-cancel"}}}}'
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-p2","update":{"sessionUpdate":"cursor_update","cursorId":"after:t2","capabilities":{"fork":{}},"anchor":{"position":"after"}}}}'
+                echo '{"jsonrpc":"2.0","id":'"$active_prompt_id"',"result":{"stopReason":"end_turn"}}' ;;
+            *"\"_session/async_task/stop\""*)
+                printf '%s\n' "$line" >> bg_stop.log
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"stopped":true}}' ;;
+            *"\"session/fork\""*)
+                printf '%s\n' "$line" >> fork.log
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"sessionId":"cx-p2-fork"}}' ;;
+            *"\"session/rewind\""*)
+                printf '%s\n' "$line" >> rewind.log
+                touch is_rewound
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-p2","update":{"sessionUpdate":"session_rewound","cursorId":"before:t2"}}}'
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{}}' ;;
+            *"\"_session/read\""*)
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-p2","update":{"sessionUpdate":"user_message_chunk","messageId":"u1","content":{"type":"text","text":"turn-1-question"}}}}'
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-p2","update":{"sessionUpdate":"agent_message_chunk","messageId":"a1","content":{"type":"text","text":"turn-1-answer"}}}}'
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-p2","update":{"sessionUpdate":"cursor_update","cursorId":"after:t1","capabilities":{"fork":{}},"anchor":{"position":"after"}}}}'
+                if [ ! -f is_rewound ]; then
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-p2","update":{"sessionUpdate":"user_message_chunk","messageId":"u2","content":{"type":"text","text":"turn-2-question"}}}}'
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-p2","update":{"sessionUpdate":"cursor_update","cursorId":"before:t2","capabilities":{"fork":{},"rewind":{}},"anchor":{"position":"before"}}}}'
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"cx-p2","update":{"sessionUpdate":"agent_message_chunk","messageId":"a2","content":{"type":"text","text":"turn-2-answer-after-child-cancel"}}}}'
+                fi
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{}}' ;;
+            *"\"session/archive\""*)
+                touch is_archived
+                printf '%s\n' "$line" >> std_archive.log
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{}}' ;;
+            *"\"session/unarchive\""*)
+                rm -f is_archived
+                printf '%s\n' "$line" >> std_archive.log
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{}}' ;;
+            *"\"session/close\""*)
+                echo '{"jsonrpc":"2.0","id":'"$id"',"result":{}}' ;;
+            *) exit 1 ;;
+            esac
+        done
+        """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+
+        let store = WorkbenchStore(chats: [])
+        store.addProject(root)
+        let projectName = root.lastPathComponent
+        store.newChat(in: projectName, agent: .codex)
+        let engine = RustCoreEngineClient(store: store, endpoints: [.codex: executable])
+        defer { engine.shutdown() }
+
+        let chat = store.current
+
+        // Turn 1: establishes session and `after:t1` fork cursor
+        chat.draft = "turn-1-question"
+        engine.send(chat)
+        for _ in 0..<400 where chat.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!chat.running && chat.canFork)
+
+        // Turn 2: spawns 2 parallel subagents (`sub-explorer` working + cancellable, `sub-reviewer` completed) and 1 async background task
+        chat.draft = "turn-2-question"
+        engine.send(chat)
+        var foundExplorer = false
+        for _ in 0..<400 {
+            if chat.blocks.contains(where: {
+                if case let .tool(t) = $0, let sub = t.subagent {
+                    return sub.sessionId == "sub-explorer" && sub.canCancel && sub.currentStep == "Inspecting ACP router"
+                }
+                return false
+            }) {
+                foundExplorer = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(foundExplorer)
+        #expect(engine.activeBackgroundTasks(for: chat).map(\.taskId) == ["bg-watch-1"])
+
+        // Cancel ONLY `sub-explorer` while keeping main session alive
+        engine.cancelSubagent("sub-explorer", in: chat)
+        for _ in 0..<400 where chat.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!chat.running)
+        #expect(chat.blocks.contains(.prose("turn-2-answer-after-child-cancel")))
+        let cancelLog = try String(contentsOf: root.appendingPathComponent("cancel.log"), encoding: .utf8)
+        #expect(cancelLog.contains("\"sub-explorer\"") && !cancelLog.contains("\"cx-p2\""))
+
+        // Stop ACP background terminal task via protocol (`_session/async_task/stop`)
+        let stoppedTask = await engine.stopBackgroundTask("bg-watch-1", in: chat)
+        #expect(stoppedTask)
+        #expect(engine.activeBackgroundTasks(for: chat).isEmpty)
+
+        // Inspect recorded prompt cursors across turns
+        let rawTurns = TurnGrouping.split(chat.blocks)
+        try #require(rawTurns.count == 2)
+        let t1Prompt = try #require(rawTurns[0].prompt)
+        let t2Prompt = try #require(rawTurns[1].prompt)
+        #expect(t1Prompt.cursor?.forkCursorId == "after:t1")
+        #expect(t2Prompt.cursor?.rewindCursorId == "before:t2")
+        #expect(t2Prompt.cursor?.forkCursorId == "after:t2")
+
+        // Fork from Turn 1 (`after:t1`): creates new conversation in same project with Turn 1 prefix & selects it
+        let forkErr = await engine.forkSession(
+            from: chat,
+            upToBlockCount: rawTurns[0].endBlockIndex,
+            cursorID: "after:t1",
+            prefillDraft: nil
+        )
+        #expect(forkErr == nil)
+        let forkedChat = store.current
+        #expect(forkedChat.id != chat.id)
+        #expect(forkedChat.project == projectName)
+        #expect(forkedChat.title.hasSuffix("（分叉）"))
+        #expect(forkedChat.native?.sessionId == "cx-p2-fork")
+        #expect(TurnGrouping.split(forkedChat.blocks).count == 1)
+
+        // Rewind original chat at Turn 2 (`before:t2`): truncates Turn 2, restores draft, and reconciles cleanly via `_session/read`
+        store.current = chat
+        let rewindErr = await engine.rewindAndEdit(
+            fromPromptBlockAt: t2Prompt.blockIndex,
+            cursorID: "before:t2",
+            in: chat
+        )
+        #expect(rewindErr == nil)
+        #expect(chat.draft == "turn-2-question")
+        #expect(TurnGrouping.split(chat.blocks).count == 1)
+        await engine.refreshSidebar(for: .codex)
+        await engine.sync(chat)
+        #expect(chat.syncError == nil && TurnGrouping.split(chat.blocks).count == 1)
+
+        // Standard ACP archive priority (`session/archive`, `session/list { archived: "only" }`, `session/unarchive`)
+        let native = try #require(chat.native)
+        try await engine.archiveNativeSession(chatID: chat.id, native: native, for: .codex)
+        let archivedEntries = try await engine.archivedHistory(for: .codex)
+        #expect(archivedEntries.map(\.native.sessionId) == ["cx-p2"])
+        try await engine.unarchiveNativeSession(native, for: .codex)
+        let stdArchiveLog = try String(contentsOf: root.appendingPathComponent("std_archive.log"), encoding: .utf8)
+        #expect(stdArchiveLog.contains("\"session/archive\"") && stdArchiveLog.contains("\"session/unarchive\""))
+        #expect(!stdArchiveLog.contains("\"_session/archive\""))
+    }
+
     // Use a disposable external ACP session. Only load the supplied ID.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SOLOLAB_CODEX_TEST_ID"] != nil))
     func liveCodexHistory() async throws {

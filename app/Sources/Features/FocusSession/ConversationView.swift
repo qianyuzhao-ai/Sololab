@@ -71,9 +71,14 @@ struct ConversationView: View {
                         EmptySessionStageView(chat: chat, projectInfo: projectInfo)
                     }
                     ForEach(turns) { turn in
-                        TranscriptTurn(raw: turn, running: running && turn.id == turns.count - 1,
-                                       chat: chat, engine: engine)
-                            .equatable()
+                        TranscriptTurn(
+                            raw: turn,
+                            isLastTurn: turn.id == turns.count - 1,
+                            running: running && turn.id == turns.count - 1,
+                            chat: chat,
+                            engine: engine
+                        )
+                        .equatable()
                     }
 
                     if chat.syncError == nil, projectInfo?.directoryMissing == true {
@@ -239,9 +244,11 @@ private extension View {
 // Observation still tracks changes to the chat's agent and project in body.
 private struct TranscriptTurn: View, Equatable {
     let raw: TurnGrouping.RawTurn
+    let isLastTurn: Bool
     let running: Bool
     let chat: Conversation
     let engine: any CoreEngineClient
+    @State private var historyActionError: String?
 
     private var canSubmitAnswers: Bool {
         raw.followingPrompt == nil && (!chat.running || engine.canSteer(for: chat)) &&
@@ -252,12 +259,43 @@ private struct TranscriptTurn: View, Equatable {
         chat.pendingInterjection != nil || chat.isComposerLocked
     }
 
+    private var canMutateHistory: Bool {
+        !chat.running && !chat.waiting && !chat.syncing && !chat.isComposerLocked && chat.native != nil
+    }
+
+    private var rewindCursorID: String? {
+        guard canMutateHistory,
+              let cid = raw.prompt?.cursor?.rewindCursorId,
+              !cid.isEmpty else {
+            return nil
+        }
+        return cid
+    }
+
+    private var forkTarget: (cursorID: String?, upToBlockCount: Int, prefill: (text: String, files: [String])?)? {
+        guard canMutateHistory, let prompt = raw.prompt else { return nil }
+        if let cid = prompt.cursor?.forkCursorId, !cid.isEmpty {
+            if cid.hasPrefix("before:") {
+                return (cid, prompt.blockIndex, (prompt.text, prompt.localPaths))
+            }
+            return (cid, raw.endBlockIndex, nil)
+        }
+        if chat.canFork && isLastTurn {
+            return (nil, raw.endBlockIndex, nil)
+        }
+        return nil
+    }
+
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.chat === rhs.chat && lhs.engine === rhs.engine &&
+            lhs.isLastTurn == rhs.isLastTurn &&
             lhs.running == rhs.running && lhs.raw == rhs.raw
     }
 
     var body: some View {
+        let activeRewindID = rewindCursorID
+        let activeFork = forkTarget
+
         ConversationTurnView(
             turn: TurnGrouping.render(raw, running: running),
             agent: chat.agent,
@@ -267,7 +305,39 @@ private struct TranscriptTurn: View, Equatable {
                 guard canSubmitAnswers else { return }
                 engine.submitAnswers(text, in: chat)
             } : nil,
+            cancelSubagent: running ? { childID in
+                engine.cancelSubagent(childID, in: chat)
+            } : nil,
+            onRewindAndEdit: (activeRewindID != nil && raw.prompt != nil) ? {
+                guard let cid = activeRewindID, let prompt = raw.prompt else { return }
+                Task {
+                    historyActionError = await engine.rewindAndEdit(
+                        fromPromptBlockAt: prompt.blockIndex,
+                        cursorID: cid,
+                        in: chat
+                    )
+                }
+            } : nil,
+            onForkFromTurn: activeFork != nil ? {
+                guard let target = activeFork else { return }
+                Task {
+                    historyActionError = await engine.forkSession(
+                        from: chat,
+                        upToBlockCount: target.upToBlockCount,
+                        cursorID: target.cursorID,
+                        prefillDraft: target.prefill
+                    )
+                }
+            } : nil,
             isQuestionnaireSuperseded: questionnaireExternallySuperseded
         )
+        .alert("操作未完成", isPresented: Binding(
+            get: { historyActionError != nil },
+            set: { if !$0 { historyActionError = nil } }
+        )) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(historyActionError ?? "")
+        }
     }
 }

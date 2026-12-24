@@ -13,8 +13,28 @@ import Foundation
     func stop(_ chat: Conversation)
     func answer(_ choice: String, in chat: Conversation)
     func canSteer(for chat: Conversation) -> Bool
+    func cancelSubagent(_ childSessionID: String, in chat: Conversation)
+    func rewindAndEdit(fromPromptBlockAt blockIndex: Int, cursorID: String, in chat: Conversation) async -> String?
+    func forkSession(
+        from chat: Conversation,
+        upToBlockCount: Int,
+        cursorID: String?,
+        prefillDraft: (text: String, files: [String])?
+    ) async -> String?
 }
 
 extension CoreEngineClient {
     func canSteer(for chat: Conversation) -> Bool { false }
+    func cancelSubagent(_ childSessionID: String, in chat: Conversation) {}
+    func rewindAndEdit(fromPromptBlockAt blockIndex: Int, cursorID: String, in chat: Conversation) async -> String? {
+        "当前连接不支持原地回退。"
+    }
+    func forkSession(
+        from chat: Conversation,
+        upToBlockCount: Int,
+        cursorID: String?,
+        prefillDraft: (text: String, files: [String])?
+    ) async -> String? {
+        "当前连接不支持会话分叉。"
+    }
 }

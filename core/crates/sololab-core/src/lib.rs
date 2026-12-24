@@ -187,6 +187,72 @@ pub struct UninjectedSteer {
 }
 
 #[derive(
+    Default, Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize,
+)]
+pub struct PromptCursor {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[uniffi(default = None)]
+    pub rewind_cursor_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[uniffi(default = None)]
+    pub fork_cursor_id: Option<String>,
+}
+
+impl PromptCursor {
+    pub fn is_empty(&self) -> bool {
+        self.rewind_cursor_id.is_none() && self.fork_cursor_id.is_none()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+pub struct SubagentSnapshot {
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[uniffi(default = None)]
+    pub parent_session_id: Option<String>,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[uniffi(default = None)]
+    pub role: Option<String>,
+    #[serde(default)]
+    pub status: ToolStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[uniffi(default = None)]
+    pub current_step: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[uniffi(default = [])]
+    pub recent_steps: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[uniffi(default = None)]
+    pub summary: Option<String>,
+    #[serde(skip)]
+    #[uniffi(default = false)]
+    pub can_cancel: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+pub struct AcpBackgroundTask {
+    pub task_id: String,
+    pub session_id: String,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub tool_call_id: Option<String>,
+    pub command: String,
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub pid: Option<u32>,
+    #[serde(default)]
+    #[uniffi(default = true)]
+    pub can_stop: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ForkedSession {
+    pub native: NativeSession,
+    pub catalog: Option<SessionCatalog>,
+}
+
+#[derive(
     Clone, Copy, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize,
 )]
 pub struct ContextUsage {
@@ -235,6 +301,9 @@ pub enum Output {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[uniffi(default = [])]
         local_paths: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[uniffi(default = None)]
+        cursor: Option<PromptCursor>,
     },
     Thought {
         text: String,
@@ -292,6 +361,9 @@ pub enum Output {
         #[serde(default)]
         #[uniffi(default = [])]
         media: Vec<MediaPayload>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[uniffi(default = None)]
+        subagent: Option<SubagentSnapshot>,
         #[serde(skip)]
         #[uniffi(default = None)]
         raw_input_json: Option<String>,
@@ -446,6 +518,14 @@ pub struct TurnView {
     pub has_available_commands: bool,
     #[uniffi(default = false)]
     pub can_steer: bool,
+    #[uniffi(default = false)]
+    pub can_fork: bool,
+    #[uniffi(default = None)]
+    pub turn_cursor: Option<PromptCursor>,
+    #[uniffi(default = [])]
+    pub background_tasks: Vec<AcpBackgroundTask>,
+    #[uniffi(default = false)]
+    pub browser_blank_page: bool,
     #[uniffi(default = [])]
     pub uninjected_steers: Vec<UninjectedSteer>,
     pub diagnostic: Option<String>,
@@ -466,6 +546,7 @@ struct State {
     cancel_requested: bool,
     warm_link: bool,
     can_steer: bool,
+    can_fork: bool,
     bound: Option<NativeSession>,
 }
 
@@ -489,6 +570,12 @@ enum Command {
     ),
     Answer(u64, String),
     Steer(String, Vec<String>),
+    CancelSubagent(String),
+    StopBackgroundTask(String, tokio::sync::oneshot::Sender<bool>),
+    Rewind(
+        String,
+        tokio::sync::oneshot::Sender<Result<(), HistoryError>>,
+    ),
     Cancel,
     Release,
 }
@@ -658,10 +745,14 @@ impl Engine {
             None
         };
         let can_steer = state.can_steer;
+        let can_fork = state.can_fork;
+        let background_tasks = std::mem::take(&mut state.view.background_tasks);
         state.view = TurnView {
             running: true,
             catalog,
             can_steer,
+            can_fork,
+            background_tasks,
             ..Default::default()
         };
         state.dirty = true;
@@ -705,6 +796,66 @@ impl Engine {
         }
         drop(state);
         s.commands.try_send(Command::Steer(text, files)).is_ok()
+    }
+
+    pub fn cancel_subagent(&self, id: String, child_session_id: String) -> bool {
+        let child = child_session_id.trim();
+        if child.is_empty() {
+            return false;
+        }
+        let sessions = self.sessions.lock().unwrap();
+        let Some(s) = sessions.get(&id) else {
+            return false;
+        };
+        let state = s.state.lock().unwrap();
+        if !state.view.running || state.cancel_requested {
+            return false;
+        }
+        drop(state);
+        s.commands
+            .try_send(Command::CancelSubagent(child.to_owned()))
+            .is_ok()
+    }
+
+    pub fn active_background_tasks(&self, id: String) -> Vec<AcpBackgroundTask> {
+        self.sessions
+            .lock()
+            .unwrap()
+            .get(&id)
+            .map(|s| s.state.lock().unwrap().view.background_tasks.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn stop_background_task(&self, id: String, task_id: String) -> bool {
+        let trimmed = task_id.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let sender = {
+            let sessions = self.sessions.lock().unwrap();
+            let Some(s) = sessions.get(&id) else {
+                return false;
+            };
+            let state = s.state.lock().unwrap();
+            if !state.view.running && !state.warm_link {
+                return false;
+            }
+            s.commands.clone()
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if sender
+            .try_send(Command::StopBackgroundTask(trimmed.to_owned(), tx))
+            .is_err()
+        {
+            return false;
+        }
+        self.runtime.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(5), rx)
+                .await
+                .ok()
+                .and_then(std::result::Result::ok)
+                .unwrap_or(false)
+        })
     }
 
     pub fn cancel(&self, id: String) {

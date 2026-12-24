@@ -111,6 +111,7 @@ enum BrowserTurnReport: Equatable {
 
     func revoke(_ chat: Conversation) {
         chat.browserReport = nil
+        chat.browserBlankPageWarning = false
         engines[chat.agent]?.revokeBrowser(id: chat.id.uuidString)
         refresh()
     }

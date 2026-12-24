@@ -44,8 +44,11 @@ struct PromptBlockView: View {
     let text: String
     let files: [String]
     let localPaths: [String]
+    var onRewindAndEdit: (() -> Void)? = nil
+    var onForkFromTurn: (() -> Void)? = nil
     @State private var hovered = false
     @State private var copied = false
+    @State private var confirmingRewind = false
     @State private var columnWidth: CGFloat = DS.Size.readingMaxWidth - DS.Space.xxxl * 2
 
     private var maxClusterWidth: CGFloat {
@@ -108,23 +111,46 @@ struct PromptBlockView: View {
         .padding(.vertical, DS.Space.lg)
         .background(bubbleBackground, in: .rect(cornerRadius: DS.Radius.md, style: .continuous))
         .overlay(alignment: .topTrailing) {
+            let hasActions = !text.isEmpty || onRewindAndEdit != nil || onForkFromTurn != nil
             HStack(spacing: 0) {
-                IconButton(copied ? "checkmark" : "doc.on.doc", label: copied ? "已复制提问" : "复制提问") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text, forType: .string)
-                    copied = true
-                    Task {
-                        try? await Task.sleep(for: .seconds(2))
-                        copied = false
+                if onRewindAndEdit != nil {
+                    IconButton("arrow.uturn.backward", label: "从此轮重新编辑") {
+                        confirmingRewind = true
+                    }
+                    .help("从此轮重新编辑")
+                }
+                if let onForkFromTurn {
+                    IconButton("arrow.triangle.branch", label: "从此处分叉新会话") {
+                        onForkFromTurn()
+                    }
+                    .help("从此处分叉新会话")
+                }
+                if !text.isEmpty {
+                    IconButton(copied ? "checkmark" : "doc.on.doc", label: copied ? "已复制提问" : "复制提问") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(text, forType: .string)
+                        copied = true
+                        Task {
+                            try? await Task.sleep(for: .seconds(2))
+                            copied = false
+                        }
                     }
                 }
             }
             .padding(DS.Space.xs)
-            .opacity(!text.isEmpty && (hovered || copied) ? 1 : 0)
-            .allowsHitTesting(!text.isEmpty && (hovered || copied))
-            .accessibilityHidden(text.isEmpty)
+            .opacity(hasActions && (hovered || copied) ? 1 : 0)
+            .allowsHitTesting(hasActions && (hovered || copied))
+            .accessibilityHidden(!hasActions)
         }
         .onHover { hovered = $0 }
+        .alert("从此轮重新编辑？", isPresented: $confirmingRewind) {
+            Button("取消", role: .cancel) {}
+            Button("回退并编辑", role: .destructive) {
+                onRewindAndEdit?()
+            }
+        } message: {
+            Text("将回退此轮之后的对话记录（不会自动回滚磁盘上已修改的代码文件）。原提问将填入输入框供修改后重发。")
+        }
     }
 }
 
@@ -180,13 +206,22 @@ struct ConversationTurnView: View {
     let workspaceName: String?
     let answer: (String) -> Void
     var submitAnswers: ((String) -> Void)? = nil
+    var cancelSubagent: ((String) -> Void)? = nil
+    var onRewindAndEdit: (() -> Void)? = nil
+    var onForkFromTurn: (() -> Void)? = nil
     var isQuestionnaireSuperseded: Bool = false
     @State private var turnHovered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.lg) {
             if let prompt = turn.prompt {
-                PromptBlockView(text: prompt.text, files: prompt.files, localPaths: prompt.localPaths)
+                PromptBlockView(
+                    text: prompt.text,
+                    files: prompt.files,
+                    localPaths: prompt.localPaths,
+                    onRewindAndEdit: onRewindAndEdit,
+                    onForkFromTurn: onForkFromTurn
+                )
             }
 
             if turn.isWaitingFirstOutput {
@@ -209,7 +244,7 @@ struct ConversationTurnView: View {
     private func renderItem(_ item: TurnRenderItem) -> some View {
         switch item {
         case let .processGroup(group):
-            ProcessGroupView(group: group)
+            ProcessGroupView(group: group, cancelSubagent: cancelSubagent)
 
         case let .plan(_, snapshot):
             PlanBlockView(snapshot: snapshot)
@@ -263,7 +298,7 @@ struct BlockView: View {
 
     var body: some View {
         switch block {
-        case let .prompt(text, files, localPaths):
+        case let .prompt(text, files, localPaths, _):
             PromptBlockView(text: text, files: files, localPaths: localPaths)
 
         case let .thought(text):

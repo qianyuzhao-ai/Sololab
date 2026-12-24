@@ -162,6 +162,70 @@ struct WorkspaceFileLink: Equatable, Sendable, Identifiable {
         )
     }
 
+    /// Resolves a raw ACP tool location or resource path (`path`, `path:line`, `path:start-end`, or `file://` URI)
+    /// strictly inside `workspaceRoot`, returning `nil` for outside-workspace, missing, or bundle/executable paths.
+    static func resolveLocation(_ rawLocation: String, workspaceRoot: String?) -> WorkspaceFileLink? {
+        let trimmed = rawLocation.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let workspaceRoot,
+              !workspaceRoot.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+
+        if trimmed.lowercased().hasPrefix("file://"), let fileURL = URL(string: trimmed) {
+            return resolve(url: fileURL, workspaceRoot: workspaceRoot)
+        }
+
+        var rawPathPart = trimmed
+        var fragment: String? = nil
+
+        if let hashIdx = rawPathPart.lastIndex(of: "#") {
+            let afterHash = String(rawPathPart[rawPathPart.index(after: hashIdx)...])
+            let parsed = parseLineFragment(afterHash)
+            if parsed.start != nil {
+                fragment = afterHash
+                rawPathPart = String(rawPathPart[..<hashIdx])
+            }
+        }
+
+        if fragment == nil, let colonIdx = rawPathPart.lastIndex(of: ":") {
+            let suffix = String(rawPathPart[rawPathPart.index(after: colonIdx)...])
+            // Handle optional `:line:col` or `:line-endLine`
+            var candidateLine = suffix
+            let beforeColon = String(rawPathPart[..<colonIdx])
+            if let prevColon = beforeColon.lastIndex(of: ":") {
+                let mid = String(beforeColon[beforeColon.index(after: prevColon)...])
+                if Int(mid) != nil && Int(suffix) != nil {
+                    candidateLine = mid
+                    rawPathPart = String(beforeColon[..<prevColon])
+                } else if parseLineFragment(candidateLine).start != nil {
+                    rawPathPart = beforeColon
+                }
+            } else if parseLineFragment(candidateLine).start != nil {
+                rawPathPart = beforeColon
+            }
+            if rawPathPart != trimmed {
+                fragment = candidateLine
+            }
+        }
+
+        let expandedRoot = (workspaceRoot as NSString).expandingTildeInPath
+        let fullPath: String
+        if rawPathPart.hasPrefix("/") {
+            fullPath = rawPathPart
+        } else if rawPathPart.hasPrefix("~/") {
+            fullPath = (rawPathPart as NSString).expandingTildeInPath
+        } else {
+            fullPath = (expandedRoot as NSString).appendingPathComponent(rawPathPart)
+        }
+
+        var components = URLComponents()
+        components.scheme = "file"
+        components.path = fullPath
+        components.fragment = fragment
+        guard let builtURL = components.url else { return nil }
+        return resolve(url: builtURL, workspaceRoot: workspaceRoot)
+    }
+
     @MainActor func revealInFinder() {
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: canonicalPath)])
     }

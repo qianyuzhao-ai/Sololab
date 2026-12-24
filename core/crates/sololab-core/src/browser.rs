@@ -277,6 +277,7 @@ pub(crate) fn tool(
         id,
         status,
         media,
+        subagent: None,
         kind: super::ToolKind::Mcp,
         title: TOOL_TITLE.into(),
         locations: vec![],

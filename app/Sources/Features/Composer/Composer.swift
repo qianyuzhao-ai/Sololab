@@ -209,6 +209,11 @@ struct Composer: View {
             if engine.browser.owns(chat) {
                 if let recovery = chat.browserReport?.failure {
                     BrowserRecoveryRow(recovery: recovery)
+                } else if chat.browserBlankPageWarning {
+                    Text("检测到最新浏览器页面仍为空白页（about:blank），目标站点可能拦截跳转或未完成加载；继续前请先核对实际标签页网址。")
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(DS.Color.statusWarning)
+                        .lineLimit(2)
                 }
                 let browserLoopCount = chat.running ? chat.currentTurnBrowserCallCount : 0
                 let fullAccessBrowserTip = (chat.agent == .agy && chat.modeId == Agent.agyFullAccess)
@@ -1022,7 +1027,7 @@ struct BrowserRecoveryRow: View {
         case .timeout:
             "Chrome 操作超时。请先查看网页是否已完成操作，避免重复提交。"
         case .pageUnavailable:
-            "目标标签页不可用。请让 Agent 重新列出标签页并核对网址。"
+            "目标标签页不可用或跨轮页面编号已失效。请让 Agent 重新列出标签页并按完整网址二次核对。"
         case .elementChanged:
             "网页内容已变化。请让 Agent 重新读取页面，再定位要操作的元素。"
         case .dialog:

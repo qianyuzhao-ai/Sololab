@@ -100,6 +100,46 @@ import SololabCore
         clients[chat.agent]?.canSteer(id: chat.id) ?? false
     }
 
+    func cancelSubagent(_ childSessionID: String, in chat: Conversation) {
+        clients[chat.agent]?.cancelSubagent(childSessionID, in: chat)
+    }
+
+    func activeBackgroundTasks(for chat: Conversation) -> [AcpBackgroundTask] {
+        clients[chat.agent]?.activeBackgroundTasks(id: chat.id) ?? []
+    }
+
+    func stopBackgroundTask(_ taskID: String, in chat: Conversation) async -> Bool {
+        await clients[chat.agent]?.stopBackgroundTask(taskID, id: chat.id) ?? false
+    }
+
+    func rewindAndEdit(
+        fromPromptBlockAt blockIndex: Int,
+        cursorID: String,
+        in chat: Conversation
+    ) async -> String? {
+        guard let client = clients[chat.agent] else {
+            return "当前会话没有可用的 ACP 连接。"
+        }
+        return await client.rewindAndEdit(fromPromptBlockAt: blockIndex, cursorID: cursorID, in: chat)
+    }
+
+    func forkSession(
+        from chat: Conversation,
+        upToBlockCount: Int,
+        cursorID: String?,
+        prefillDraft: (text: String, files: [String])?
+    ) async -> String? {
+        guard let client = clients[chat.agent] else {
+            return "当前会话没有可用的 ACP 连接。"
+        }
+        return await client.forkSession(
+            from: chat,
+            upToBlockCount: upToBlockCount,
+            cursorID: cursorID,
+            prefillDraft: prefillDraft
+        )
+    }
+
     func probeEndpoint(for agent: Agent) async -> EndpointProbe {
         guard let client = clients[agent] else {
             return EndpointProbe(
@@ -330,6 +370,110 @@ import SololabCore
         core.canSteer(id: id.uuidString)
     }
 
+    func cancelSubagent(_ childSessionID: String, in chat: Conversation) {
+        guard chat.agent == agent, chat.running else { return }
+        _ = core.cancelSubagent(id: chat.id.uuidString, childSessionId: childSessionID)
+    }
+
+    func activeBackgroundTasks(id: UUID) -> [AcpBackgroundTask] {
+        core.activeBackgroundTasks(id: id.uuidString)
+    }
+
+    func stopBackgroundTask(_ taskID: String, id: UUID) async -> Bool {
+        let chatID = id.uuidString
+        return await Task.detached(priority: .userInitiated) { [core] in
+            core.stopBackgroundTask(id: chatID, taskId: taskID)
+        }.value
+    }
+
+    func rewindAndEdit(
+        fromPromptBlockAt blockIndex: Int,
+        cursorID: String,
+        in chat: Conversation
+    ) async -> String? {
+        guard !closed, chat.agent == agent else { return "会话连接不可用。" }
+        guard !chat.running, !chat.waiting, !chat.syncing, !chat.isComposerLocked else {
+            return "请先等待当前会话空闲后再执行回退。"
+        }
+        guard let native = chat.native else {
+            return "该会话尚未建立远端记录，无需回退。"
+        }
+        guard blockIndex >= 0, blockIndex < chat.blocks.count,
+              case let .prompt(promptText, _, localPaths, _) = chat.blocks[blockIndex] else {
+            return "未定位到需要回退的历史提问。"
+        }
+        let chatID = chat.id.uuidString
+        do {
+            try await Task.detached(priority: .userInitiated) { [core] in
+                try core.rewindSession(id: chatID, native: native, cursorId: cursorID)
+            }.value
+        } catch {
+            return Self.historyFailureReason(error)
+        }
+        guard !closed, chat.native == native, !chat.running else {
+            return "会话状态已变更，请刷新后重试。"
+        }
+        if blockIndex < chat.blocks.count {
+            chat.blocks.removeSubrange(blockIndex...)
+        }
+        chat.draft = promptText
+        if !localPaths.isEmpty {
+            chat.files = localPaths
+        }
+        chat.syncedAt = nil
+        chat.syncError = nil
+        versions[native.sessionId] = nil
+        chat.bumpRevision()
+        store?.persist(chat)
+        return nil
+    }
+
+    func forkSession(
+        from chat: Conversation,
+        upToBlockCount: Int,
+        cursorID: String?,
+        prefillDraft: (text: String, files: [String])?
+    ) async -> String? {
+        guard !closed, chat.agent == agent else { return "会话连接不可用。" }
+        guard !chat.running, !chat.waiting, !chat.syncing else {
+            return "请先等待当前会话空闲后再执行分叉。"
+        }
+        guard let native = chat.native else {
+            return "该会话尚未建立远端记录，无法分叉。"
+        }
+        let forked: ForkedSession
+        do {
+            forked = try await Task.detached(priority: .userInitiated) { [core] in
+                try core.forkSession(native: native, cursorId: cursorID)
+            }.value
+        } catch {
+            return Self.historyFailureReason(error)
+        }
+        guard !closed else { return "引擎已关闭。" }
+        let safeLimit = max(0, min(upToBlockCount, chat.blocks.count))
+        let prefixBlocks = chat.blocks.prefix(safeLimit).compactMap { block -> Block? in
+            if case .pendingDecision = block { return nil }
+            if case var .tool(item) = block {
+                item.browserFailure = nil
+                if var sub = item.subagent {
+                    sub.canCancel = false
+                    item.subagent = sub
+                }
+                return .tool(item)
+            }
+            return block
+        }
+        store?.insertForkedChat(
+            from: chat,
+            native: forked.native,
+            blocks: prefixBlocks,
+            draft: prefillDraft?.text ?? "",
+            files: prefillDraft?.files ?? [],
+            catalog: forked.catalog
+        )
+        return nil
+    }
+
     func probeEndpoint() async -> EndpointProbe {
         await Task.detached(priority: .userInitiated) { [core] in
             core.probeEndpoint()
@@ -551,6 +695,7 @@ import SololabCore
             return false
         }
         chat.browserReport = nil
+        chat.browserBlankPageWarning = false
         var start = chat.blocks.count
         var isEphemeral = files.isEmpty && SkillCatalog.isEphemeralSlashCommand(trimmed, for: agent)
         let names = files.map { URL(fileURLWithPath: $0).lastPathComponent }
@@ -625,6 +770,9 @@ import SololabCore
                         chat.modeId = modeId
                         chat.modeName = modes.first { $0.id == modeId }?.name ?? modeId
                     }
+                    if view.canFork {
+                        chat.canFork = true
+                    }
                     if let usage = view.contextUsage {
                         chat.contextUsage = usage
                     }
@@ -671,7 +819,7 @@ import SololabCore
                             return false
                         }()
                         let endedWithToolFailure = view.blocks.contains { output in
-                            if case let .tool(_, _, _, status, _, _, _, _, _, _, _, _) = output {
+                            if case let .tool(_, _, _, status, _, _, _, _, _, _, _, _, _) = output {
                                 return status == .failed
                             }
                             return false
@@ -711,7 +859,13 @@ import SololabCore
                             chat.usage.append(usage)
                         }
                         if view.running || view.submitted {
-                            blocks.insert(prompt, at: 0)
+                            let livePrompt = Block.prompt(
+                                trimmed,
+                                names,
+                                localPaths: files,
+                                cursor: view.turnCursor
+                            )
+                            blocks.insert(livePrompt, at: 0)
                         } else {
                             // A failed preflight must preserve both the original input and any new edits.
                             chat.restoreInputToDraft(text: rawDraft, files: files)
@@ -769,6 +923,7 @@ import SololabCore
                            owner == id.uuidString, provider == agent.provider, !stoppedByUser.contains(id),
                            view.submitted, !isEphemeral {
                             chat.browserReport = report
+                            chat.browserBlankPageWarning = view.browserBlankPage && report.failure == nil
                         }
                         if chat.isComposerLocked || core.browserStatus() == .unconfirmed {
                             core.revokeBrowser(id: id.uuidString)
@@ -824,7 +979,10 @@ import SololabCore
         ephemeralCommand: String?
     ) -> Bool {
         switch output {
-        case let .tool(_, kind, _, _, locations, diffs, terminalOutput, media, _, _, browserFailure, _):
+        case let .tool(_, kind, _, _, locations, diffs, terminalOutput, media, subagent, _, _, browserFailure, _):
+            if subagent != nil {
+                return true
+            }
             // Built-in ephemeral inspection/control commands (such as `/compact` or `/status`)
             // may emit a passive control tool_call without persisting a `user_message_chunk`
             // on replay. Keep it ephemeral unless real side-effectful work occurs.
@@ -860,7 +1018,7 @@ import SololabCore
             case let .note(text):
                 let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty { parts.append(trimmed) }
-            case let .tool(_, _, title, status, _, _, _, _, _, _, _, detail):
+            case let .tool(_, _, title, status, _, _, _, _, _, _, _, _, detail):
                 let trimmedDetail = detail.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmedDetail.isEmpty {
                     parts.append(trimmedDetail)
@@ -931,14 +1089,14 @@ import SololabCore
         _ native: NativeSession,
         local: [SololabCore.Output],
         verifyWritable: Bool = false
-    ) async throws -> (blocks: [Block], model: String?, modelId: String?, thoughtLevel: String?, speed: String?, modeId: String?, catalog: SessionCatalog?) {
+    ) async throws -> (blocks: [Block], model: String?, modelId: String?, thoughtLevel: String?, speed: String?, modeId: String?, canFork: Bool, catalog: SessionCatalog?) {
         let replay = try await Task.detached { [core] in
             let remote = try core.readHistoryChecked(native: native, verifyWritable: verifyWritable)
             let blocks = try reconcileHistory(local: local, remote: remote.blocks)
-            return (blocks, remote.model, remote.modelId, remote.thoughtLevel, remote.speed, remote.modeId, remote.catalog)
+            return (blocks, remote.model, remote.modelId, remote.thoughtLevel, remote.speed, remote.modeId, remote.canFork, remote.catalog)
         }.value
         try Task.checkCancellation()
-        return (replay.0.map(Block.init), replay.1, replay.2, replay.3, replay.4, replay.5, replay.6)
+        return (replay.0.map(Block.init), replay.1, replay.2, replay.3, replay.4, replay.5, replay.6, replay.7)
     }
 
     func sync(_ chat: Conversation, checkAccess: Bool = false) async {
@@ -996,6 +1154,9 @@ import SololabCore
                     chat.modeId = modeId
                     chat.modeName = modes.first { $0.id == modeId }?.name ?? modeId
                 }
+            }
+            if result.canFork {
+                chat.canFork = true
             }
             let changed = chat.blocks != result.blocks
             if changed {
@@ -1142,8 +1303,8 @@ import SololabCore
 extension Block {
     var stored: SololabCore.Output? {
         switch self {
-        case let .prompt(text, files, localPaths):
-            .prompt(text: text, files: files, localPaths: localPaths)
+        case let .prompt(text, files, localPaths, cursor):
+            .prompt(text: text, files: files, localPaths: localPaths, cursor: cursor)
         case let .thought(text):
             .thought(text: text)
         case let .plan(snapshot):
@@ -1175,6 +1336,7 @@ extension Block {
                 diffs: item.diffs,
                 terminalOutput: item.terminalOutput,
                 media: item.media,
+                subagent: item.subagent,
                 rawInputJson: item.rawInputJSON,
                 rawOutputJson: item.rawOutputJSON,
                 detail: item.detail
@@ -1195,8 +1357,8 @@ extension Block {
 
     init(_ output: SololabCore.Output) {
         switch output {
-        case let .prompt(text, files, localPaths):
-            self = .prompt(text, files, localPaths: localPaths)
+        case let .prompt(text, files, localPaths, cursor):
+            self = .prompt(text, files, localPaths: localPaths, cursor: cursor)
         case let .thought(text):
             self = .thought(text)
         case let .plan(planId, markdown, entries):
@@ -1214,7 +1376,7 @@ extension Block {
             self = .code(language, source)
         case let .text(text):
             self = .prose(text)
-        case let .tool(id, kind, title, status, locations, diffs, terminalOutput, media, rawInputJson, rawOutputJson, browserFailure, detail):
+        case let .tool(id, kind, title, status, locations, diffs, terminalOutput, media, subagent, rawInputJson, rawOutputJson, browserFailure, detail):
             self = .tool(ToolItem(
                 id: id,
                 kind: kind,
@@ -1224,6 +1386,7 @@ extension Block {
                 diffs: diffs,
                 terminalOutput: terminalOutput,
                 media: media,
+                subagent: subagent,
                 rawInputJSON: rawInputJson,
                 rawOutputJSON: rawOutputJson,
                 browserFailure: browserFailure,

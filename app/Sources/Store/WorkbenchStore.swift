@@ -229,6 +229,7 @@ import SololabCore
             thoughtLevel: chat.thoughtLevel,
             speed: chat.speed,
             modeId: chat.modeId,
+            canFork: chat.canFork,
             native: chat.native,
             draft: chat.draft.isEmpty ? pending?.text ?? "" : chat.draft,
             files: chat.files.isEmpty ? pending?.files ?? [] : chat.files,
@@ -263,6 +264,7 @@ import SololabCore
             modeId: record.modeId, modeName: nil,
             origin: record.interrupted ? .interrupted : (metadataOnly ? .cliHistory : .active), id: id)
         chat.native = record.native
+        chat.canFork = record.canFork
         chat.lastReplyAt = record.lastReplyAt
         chat.usage = record.usage
         chat.syncedAt = record.syncedAt
@@ -1068,5 +1070,60 @@ import SololabCore
         current = created
         chats.insert(created, at: 0)
         query = ""
+    }
+
+    static func forkedTitle(from sourceTitle: String) -> String {
+        let trimmed = sourceTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = trimmed.isEmpty ? "新聊天" : trimmed
+        if base.hasSuffix("（分叉）") {
+            return base
+        }
+        return "\(base)（分叉）"
+    }
+
+    @discardableResult
+    func insertForkedChat(
+        from source: Conversation,
+        native: NativeSession,
+        blocks: [Block],
+        draft: String = "",
+        files: [String] = [],
+        catalog: SessionCatalog? = nil
+    ) -> Conversation {
+        let title = Self.forkedTitle(from: source.title)
+        let forked = Conversation(
+            title,
+            source.agent,
+            blocks,
+            project: source.project,
+            model: source.model,
+            modelId: source.modelId,
+            thoughtLevel: source.thoughtLevel,
+            thoughtLevelName: source.thoughtLevelName,
+            speed: source.speed,
+            speedName: source.speedName,
+            modeId: source.modeId,
+            modeName: source.modeName,
+            origin: .active
+        )
+        forked.native = native
+        forked.canFork = true
+        forked.localCreationTime = Date().timeIntervalSince1970
+        forked.lastReplyAt = blocks.isEmpty ? nil : Date().timeIntervalSince1970
+        forked.draft = draft
+        forked.files = files
+        forked.availableCommands = source.availableCommands
+        if let catalog {
+            updateCatalog(catalog, for: source.agent, isAuthoritative: false)
+            forked.applyCatalogDefaults(catalog, onlyIfUnset: true)
+        }
+        if let project = source.project, expandedProjects.insert(project).inserted {
+            saveSidebarLayout()
+        }
+        chats.insert(forked, at: 0)
+        current = forked
+        query = ""
+        persist(forked)
+        return forked
     }
 }

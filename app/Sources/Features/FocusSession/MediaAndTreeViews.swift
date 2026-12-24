@@ -7,30 +7,60 @@ import SwiftUI
 // MARK: - Inline Multimodal & Resource Block Views
 
 struct MediaBlockView: View {
+    @Environment(\.markdownWorkspaceRoot) private var workspaceRoot
     let payload: MediaPayload
+
+    private static let safeImageExtensions: Set<String> = [
+        "png", "jpg", "jpeg", "webp", "gif", "heic", "bmp"
+    ]
+    private static let maxPreviewBytes: UInt64 = 4 * 1024 * 1024
+
+    private var workspaceImagePreview: (image: NSImage, link: WorkspaceFileLink, byteSize: UInt64)? {
+        guard payload.dataBase64 == nil,
+              payload.kind == .image || payload.kind == .resourceLink,
+              let rawURI = payload.uri,
+              let safeLink = WorkspaceFileLink.resolveLocation(rawURI, workspaceRoot: workspaceRoot) else {
+            return nil
+        }
+        let ext = (safeLink.fileName as NSString).pathExtension.lowercased()
+        guard Self.safeImageExtensions.contains(ext),
+              let attrs = try? FileManager.default.attributesOfItem(atPath: safeLink.canonicalPath),
+              let fileSize = (attrs[.size] as? NSNumber)?.uint64Value,
+              fileSize > 0, fileSize <= Self.maxPreviewBytes,
+              let nsImage = NSImage(contentsOfFile: safeLink.canonicalPath) else {
+            return nil
+        }
+        return (nsImage, safeLink, fileSize)
+    }
 
     var body: some View {
         switch payload.kind {
         case .image:
-            ImageAttachmentCard(payload: payload)
+            ImageAttachmentCard(payload: payload, workspaceFallback: workspaceImagePreview)
         case .audio:
             AudioAttachmentCard(payload: payload)
         case .resource, .resourceLink, .unsupported:
-            ResourceAttachmentCard(payload: payload)
+            if let preview = workspaceImagePreview {
+                ImageAttachmentCard(payload: payload, workspaceFallback: preview)
+            } else {
+                ResourceAttachmentCard(payload: payload)
+            }
         }
     }
 }
 
 private struct ImageAttachmentCard: View {
     let payload: MediaPayload
+    var workspaceFallback: (image: NSImage, link: WorkspaceFileLink, byteSize: UInt64)? = nil
     @State private var copied = false
 
     private var decodedImage: NSImage? {
-        guard let b64 = payload.dataBase64,
-              let data = Data(base64Encoded: b64, options: .ignoreUnknownCharacters) else {
-            return nil
+        if let b64 = payload.dataBase64,
+           let data = Data(base64Encoded: b64, options: .ignoreUnknownCharacters),
+           let img = NSImage(data: data) {
+            return img
         }
-        return NSImage(data: data)
+        return workspaceFallback?.image
     }
 
     var body: some View {
@@ -51,12 +81,12 @@ private struct ImageAttachmentCard: View {
                         .font(DS.Typography.caption)
                         .foregroundStyle(DS.Color.contentTertiary)
 
-                    Text(payload.name ?? payload.mimeType)
+                    Text(workspaceFallback?.link.relativePath ?? payload.name ?? payload.mimeType)
                         .font(DS.Typography.caption)
                         .foregroundStyle(DS.Color.contentSecondary)
                         .lineLimit(1)
 
-                    if let bytes = payload.byteSize {
+                    if let bytes = payload.byteSize ?? workspaceFallback?.byteSize {
                         Text(formatByteCount(bytes))
                             .font(DS.Typography.caption)
                             .monospacedDigit()
@@ -64,6 +94,13 @@ private struct ImageAttachmentCard: View {
                     }
 
                     Spacer(minLength: DS.Space.sm)
+
+                    if let safeLink = workspaceFallback?.link {
+                        IconButton("folder", label: "在访达中显示图片") {
+                            safeLink.revealInFinder()
+                        }
+                        .help("在访达中显示")
+                    }
 
                     IconButton(copied ? "checkmark" : "doc.on.doc", label: copied ? "已复制图片" : "复制图片") {
                         NSPasteboard.general.clearContents()
@@ -688,35 +725,75 @@ struct SegmentedPlainOutputView: View {
 }
 
 struct ToolLocationsBar: View {
+    @Environment(\.markdownWorkspaceRoot) private var workspaceRoot
     let locations: [String]
     @State private var copiedLoc: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.xxs) {
             ForEach(locations, id: \.self) { loc in
+                let safeLink = WorkspaceFileLink.resolveLocation(loc, workspaceRoot: workspaceRoot)
                 HStack(spacing: DS.Space.sm) {
-                    Image(systemName: "mappin.and.ellipse")
+                    Image(systemName: safeLink != nil ? "doc.text" : "mappin.and.ellipse")
                         .font(DS.Typography.caption)
                         .foregroundStyle(DS.Color.contentTertiary)
 
-                    Text(loc)
-                        .font(DS.Typography.code)
-                        .foregroundStyle(DS.Color.contentSecondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .textSelection(.enabled)
+                    if let safeLink {
+                        Button {
+                            safeLink.openInDefaultEditor()
+                        } label: {
+                            Text(safeLink.copyableReference)
+                                .font(DS.Typography.code)
+                                .foregroundStyle(DS.Color.contentPrimary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("点击在默认编辑器中打开（按住 Option 在访达中显示）")
+                        .contextMenu {
+                            Button("在默认编辑器中打开 \(safeLink.pillLabel)") {
+                                safeLink.openInDefaultEditor()
+                            }
+                            Button("在访达中显示 \(safeLink.fileName)") {
+                                safeLink.revealInFinder()
+                            }
+                            Button("复制 \(safeLink.copyableReference)") {
+                                safeLink.copyRelativeReference()
+                            }
+                        }
+                    } else {
+                        Text(loc)
+                            .font(DS.Typography.code)
+                            .foregroundStyle(DS.Color.contentSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+                    }
 
                     Spacer(minLength: DS.Space.sm)
 
-                    IconButton(copiedLoc == loc ? "checkmark" : "doc.on.doc", label: "复制文件路径") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(loc, forType: .string)
+                    if let safeLink {
+                        IconButton("folder", label: "在访达中显示 \(safeLink.fileName)") {
+                            safeLink.revealInFinder()
+                        }
+                        .help("在访达中显示")
+                    }
+
+                    IconButton(copiedLoc == loc ? "checkmark" : "doc.on.doc", label: safeLink != nil ? "复制相对路径" : "复制文件路径") {
+                        if let safeLink {
+                            safeLink.copyRelativeReference()
+                        } else {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(loc, forType: .string)
+                        }
                         copiedLoc = loc
                         Task {
                             try? await Task.sleep(for: .seconds(2))
                             if copiedLoc == loc { copiedLoc = nil }
                         }
                     }
+                    .help(safeLink != nil ? "复制 \(safeLink!.copyableReference)" : "复制路径")
                 }
                 .padding(.horizontal, DS.Space.md)
                 .frame(height: DS.Size.controlSm)

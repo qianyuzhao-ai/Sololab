@@ -26,6 +26,8 @@ pub struct HistoryReplay {
     pub speed: Option<String>,
     #[uniffi(default = None)]
     pub mode_id: Option<String>,
+    #[uniffi(default = false)]
+    pub can_fork: bool,
     pub catalog: Option<super::SessionCatalog>,
 }
 
@@ -49,6 +51,9 @@ pub struct ChatRecord {
     #[serde(default)]
     #[uniffi(default = None)]
     pub mode_id: Option<String>,
+    #[serde(default)]
+    #[uniffi(default = false)]
+    pub can_fork: bool,
     pub native: Option<NativeSession>,
     pub draft: String,
     pub files: Vec<String>,
@@ -466,6 +471,80 @@ impl Engine {
                 .map_err(|_| failure("读取已归档历史超时"))?
         })
     }
+
+    pub fn rewind_session(
+        &self,
+        id: String,
+        native: NativeSession,
+        cursor_id: String,
+    ) -> Result<(), HistoryError> {
+        let trimmed_cursor = cursor_id.trim();
+        if trimmed_cursor.is_empty() {
+            return Err(failure("缺少有效的回退游标。"));
+        }
+        let exe = self.program.as_ref().map_err(failure)?;
+        let warm_sender = {
+            let sessions = self.sessions.lock().unwrap();
+            sessions.get(&id).and_then(|s| {
+                let state = s.state.lock().unwrap();
+                if state.view.running {
+                    return Some(Err(failure("请先等待或停止当前运行中的轮次后再回退。")));
+                }
+                if state.warm_link
+                    && state
+                        .bound
+                        .as_ref()
+                        .is_some_and(|b| b.session_id == native.session_id)
+                {
+                    return Some(Ok(s.commands.clone()));
+                }
+                None
+            })
+        };
+        if let Some(found) = warm_sender {
+            let sender = found?;
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            if sender
+                .try_send(super::Command::Rewind(trimmed_cursor.to_owned(), tx))
+                .is_ok()
+            {
+                return self.runtime.block_on(async {
+                    timeout(Duration::from_secs(20), rx)
+                        .await
+                        .map_err(|_| failure("会话回退超时"))?
+                        .map_err(|_| failure("会话连接已关闭，请重试回退"))?
+                });
+            }
+        }
+        self.runtime.block_on(async {
+            timeout(
+                Duration::from_secs(30),
+                session::rewind(exe, &native, trimmed_cursor),
+            )
+            .await
+            .map_err(|_| failure("会话回退超时"))?
+        })
+    }
+
+    pub fn fork_session(
+        &self,
+        native: NativeSession,
+        cursor_id: Option<String>,
+    ) -> Result<super::ForkedSession, HistoryError> {
+        let exe = self.program.as_ref().map_err(failure)?;
+        let clean_cursor = cursor_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        self.runtime.block_on(async {
+            timeout(
+                Duration::from_secs(30),
+                session::fork(exe, &native, clean_cursor),
+            )
+            .await
+            .map_err(|_| failure("会话分叉超时"))?
+        })
+    }
 }
 
 // Codex replays resource_link blocks as text chunks following the prompt.
@@ -476,6 +555,7 @@ fn prompt_matches(saved: &Output, replay: &str) -> bool {
         text,
         files,
         local_paths,
+        ..
     } = saved
     else {
         return false;
@@ -571,6 +651,7 @@ pub fn reconcile_history(
                     text,
                     files,
                     local_paths,
+                    ..
                 } => Some((i, text.trim(), files.is_empty() && local_paths.is_empty())),
                 _ => None,
             })
@@ -623,6 +704,33 @@ pub fn reconcile_history(
         }
     }
 
+    fn merge_prompt_cursor(saved_prompt: &Output, incoming_prompt: Option<&Output>) -> Output {
+        let mut out = saved_prompt.clone();
+        if let (
+            Output::Prompt {
+                cursor: saved_cursor,
+                ..
+            },
+            Some(Output::Prompt {
+                cursor: Some(remote_cursor),
+                ..
+            }),
+        ) = (&mut out, incoming_prompt)
+        {
+            let mut merged = saved_cursor.clone().unwrap_or_default();
+            if remote_cursor.rewind_cursor_id.is_some() {
+                merged.rewind_cursor_id.clone_from(&remote_cursor.rewind_cursor_id);
+            }
+            if remote_cursor.fork_cursor_id.is_some() {
+                merged.fork_cursor_id.clone_from(&remote_cursor.fork_cursor_id);
+            }
+            if !merged.is_empty() {
+                *saved_cursor = Some(merged);
+            }
+        }
+        out
+    }
+
     let mut result = Vec::new();
     for (i, new_turn) in new.iter().enumerate() {
         let incoming = &remote[new_turn.start..new_turn.end];
@@ -640,11 +748,13 @@ pub fn reconcile_history(
             };
             let before = text(saved);
             let after = text(incoming);
+            let merged_head = merge_prompt_cursor(&saved[0], incoming.first());
             if after.len() > before.len() && after.starts_with(&before) {
-                result.push(saved[0].clone());
+                result.push(merged_head);
                 result.extend_from_slice(&incoming[1..]);
             } else {
-                result.extend_from_slice(saved);
+                result.push(merged_head);
+                result.extend_from_slice(&saved[1..]);
             }
         } else {
             result.extend_from_slice(incoming)
@@ -661,6 +771,7 @@ mod tests {
             text: s.into(),
             files: vec![],
             local_paths: vec![],
+            cursor: None,
         }
     }
     fn reply(s: &str) -> Output {
@@ -684,6 +795,7 @@ mod tests {
                 "/tmp/录屏 1.mov".into(),
                 "/tmp/b.pdf".into(),
             ],
+            cursor: None,
         };
         let link = "[@录屏 1.mov](file:///tmp/%E5%BD%95%E5%B1%8F%201.mov)";
         let replay = format!("看录屏{link}[@b.pdf](file:///tmp/b.pdf)");
@@ -794,6 +906,7 @@ mod tests {
                 diffs: vec![],
                 terminal_output: None,
                 media: vec![],
+                subagent: None,
                 raw_input_json: None,
                 raw_output_json: None,
                 browser_failure: None,
@@ -815,6 +928,7 @@ mod tests {
             diffs: vec![],
             terminal_output: None,
             media: vec![],
+            subagent: None,
             raw_input_json: None,
             raw_output_json: None,
             browser_failure: None,
@@ -863,6 +977,7 @@ mod tests {
                 diffs: vec![],
                 terminal_output: Some("done".into()),
                 media: vec![],
+                subagent: None,
                 raw_input_json: None,
                 raw_output_json: None,
                 browser_failure: None,
@@ -887,6 +1002,7 @@ mod tests {
             thought_level: None,
             speed: None,
             mode_id: None,
+            can_fork: false,
             native: Some(NativeSession {
                 session_id: "agy-sess-1".into(),
                 cwd: "/tmp".into(),
@@ -936,6 +1052,7 @@ mod tests {
             thought_level: None,
             speed: None,
             mode_id: None,
+            can_fork: false,
             native: Some(NativeSession {
                 session_id: "legacy-1".into(),
                 cwd: "/tmp".into(),
@@ -971,6 +1088,7 @@ mod tests {
             thought_level: None,
             speed: None,
             mode_id: None,
+            can_fork: false,
             native: Some(NativeSession {
                 session_id: "cx-1".into(),
                 cwd: "/tmp".into(),

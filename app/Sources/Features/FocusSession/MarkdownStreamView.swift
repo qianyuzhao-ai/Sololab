@@ -157,35 +157,126 @@ private struct MarkdownBlockContent: View, Equatable {
         }
     }
 
-    private func listItemView(_ item: MarkdownListItem) -> some View {
-        let formatted = MarkdownInlineFormatter.attributed(item.text, workspaceRoot: workspaceRoot)
-        return withWorkspaceFileMenu(links: formatted.fileLinks) {
-            HStack(alignment: .firstTextBaseline, spacing: DS.Space.md) {
-                if item.indentLevel > 0 {
-                    Spacer()
-                        .frame(width: CGFloat(item.indentLevel) * DS.Space.xl)
-                }
-                if let checked = item.checkbox {
-                    Image(systemName: checked ? "checkmark.square.fill" : "square")
-                        .font(DS.Typography.control)
-                        .foregroundStyle(checked ? DS.Color.statusSuccess : DS.Color.contentTertiary)
-                } else if let ordinal = item.ordinal {
-                    Text("\(ordinal).")
-                        .font(DS.Typography.bodyReading)
-                        .monospacedDigit()
-                        .foregroundStyle(DS.Color.contentSecondary)
-                } else {
-                    Text("•")
-                        .font(DS.Typography.bodyReading)
-                        .foregroundStyle(DS.Color.contentSecondary)
-                }
+    private struct ParsedReviewFinding {
+        let priority: String
+        let bodyText: String
+        let locationLink: WorkspaceFileLink?
+    }
 
-                Text(formatted.attributed)
-                    .font(DS.Typography.bodyReading)
-                    .foregroundStyle(DS.Color.contentPrimary)
-                    .lineSpacing(DS.Typography.bodyReadingLineSpacing)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+    private func parseReviewFinding(_ rawText: String) -> ParsedReviewFinding? {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        for tag in ["P0", "P1", "P2", "P3"] {
+            let bracketed = "[\(tag)]"
+            let boldBracketed = "**[\(tag)]**"
+            let rest: String? = {
+                if trimmed.hasPrefix(bracketed) {
+                    return String(trimmed.dropFirst(bracketed.count)).trimmingCharacters(in: .whitespaces)
+                }
+                if trimmed.hasPrefix(boldBracketed) {
+                    return String(trimmed.dropFirst(boldBracketed.count)).trimmingCharacters(in: .whitespaces)
+                }
+                return nil
+            }()
+            guard var body = rest, !body.isEmpty else { continue }
+            var resolvedLink: WorkspaceFileLink? = nil
+            for sep in [" — ", " -- ", " - "] {
+                if let range = body.range(of: sep, options: .backwards) {
+                    let candidate = String(body[range.upperBound...])
+                        .trimmingCharacters(in: CharacterSet(charactersIn: "` ").union(.whitespacesAndNewlines))
+                    if let link = WorkspaceFileLink.resolveLocation(candidate, workspaceRoot: workspaceRoot) {
+                        resolvedLink = link
+                        body = String(body[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
+                        break
+                    }
+                }
+            }
+            return ParsedReviewFinding(priority: tag, bodyText: body, locationLink: resolvedLink)
+        }
+        return nil
+    }
+
+    private func priorityColor(_ priority: String) -> Color {
+        switch priority {
+        case "P0", "P1": DS.Color.statusDanger
+        case "P2": DS.Color.statusWarning
+        default: DS.Color.contentSecondary
+        }
+    }
+
+    @ViewBuilder
+    private func listItemView(_ item: MarkdownListItem) -> some View {
+        if item.indentLevel == 0, item.checkbox == nil, let finding = parseReviewFinding(item.text) {
+            let formatted = MarkdownInlineFormatter.attributed(finding.bodyText, workspaceRoot: workspaceRoot)
+            let menuLinks = finding.locationLink.map { [$0] + formatted.fileLinks } ?? formatted.fileLinks
+            withWorkspaceFileMenu(links: menuLinks) {
+                VStack(alignment: .leading, spacing: DS.Space.sm) {
+                    HStack(alignment: .firstTextBaseline, spacing: DS.Space.sm) {
+                        Text(finding.priority)
+                            .font(DS.Typography.captionMedium)
+                            .foregroundStyle(priorityColor(finding.priority))
+                            .padding(.horizontal, DS.Space.sm)
+                            .padding(.vertical, DS.Space.xxs)
+                            .background(
+                                DS.Color.surfaceCanvas,
+                                in: .rect(cornerRadius: DS.Radius.xs, style: .continuous)
+                            )
+
+                        Text(formatted.attributed)
+                            .font(DS.Typography.bodyReading)
+                            .foregroundStyle(DS.Color.contentPrimary)
+                            .lineSpacing(DS.Typography.bodyReadingLineSpacing)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    if let link = finding.locationLink {
+                        HStack(spacing: DS.Space.sm) {
+                            Button {
+                                link.openInDefaultEditor()
+                            } label: {
+                                ContextPill(link.copyableReference, systemImage: "doc.text")
+                            }
+                            .buttonStyle(.plain)
+                            .help("点击在默认编辑器中打开（按住 Option 在访达中显示）")
+
+                            Spacer(minLength: 0)
+                        }
+                    }
+                }
+                .padding(DS.Space.md)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.md, style: .continuous))
+            }
+        } else {
+            let formatted = MarkdownInlineFormatter.attributed(item.text, workspaceRoot: workspaceRoot)
+            withWorkspaceFileMenu(links: formatted.fileLinks) {
+                HStack(alignment: .firstTextBaseline, spacing: DS.Space.md) {
+                    if item.indentLevel > 0 {
+                        Spacer()
+                            .frame(width: CGFloat(item.indentLevel) * DS.Space.xl)
+                    }
+                    if let checked = item.checkbox {
+                        Image(systemName: checked ? "checkmark.square.fill" : "square")
+                            .font(DS.Typography.control)
+                            .foregroundStyle(checked ? DS.Color.statusSuccess : DS.Color.contentTertiary)
+                    } else if let ordinal = item.ordinal {
+                        Text("\(ordinal).")
+                            .font(DS.Typography.bodyReading)
+                            .monospacedDigit()
+                            .foregroundStyle(DS.Color.contentSecondary)
+                    } else {
+                        Text("•")
+                            .font(DS.Typography.bodyReading)
+                            .foregroundStyle(DS.Color.contentSecondary)
+                    }
+
+                    Text(formatted.attributed)
+                        .font(DS.Typography.bodyReading)
+                        .foregroundStyle(DS.Color.contentPrimary)
+                        .lineSpacing(DS.Typography.bodyReadingLineSpacing)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }
