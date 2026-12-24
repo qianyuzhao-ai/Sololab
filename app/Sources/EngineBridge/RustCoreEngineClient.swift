@@ -60,6 +60,23 @@ import SololabCore
         }
     }
 
+    func resolveModel(_ id: String, for agent: Agent) async throws -> ModelOption {
+        guard let connection = clients[agent], let store,
+              let model = store.agentCatalogs[agent]?.models.first(where: { $0.id == id }) else {
+            throw HistoryError.Unavailable(message: "模型目录已更改，请重新选择。")
+        }
+        if model.effort != nil { return model }
+        let resolved = try await Task.detached(priority: .userInitiated) { [core = connection.core] in
+            try core.discoverModel(modelId: id)
+        }.value
+        guard clients[agent] === connection,
+              let index = store.agentCatalogs[agent]?.models.firstIndex(where: { $0.id == id }) else {
+            throw HistoryError.Unavailable(message: "连接已更新，请重新选择模型。")
+        }
+        store.agentCatalogs[agent]?.models[index] = resolved
+        return resolved
+    }
+
     private func wireCallbacks(for connection: AgentConnection) {
         connection.refreshBrowser = { [weak browser] in browser?.refresh() }
         connection.onTurnWillStart = { [weak self] chat in

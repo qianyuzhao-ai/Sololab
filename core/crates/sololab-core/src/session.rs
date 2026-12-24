@@ -636,6 +636,64 @@ impl Link {
         Ok(session)
     }
 
+    // Only change models on the disposable probe, never on a user's warm session.
+    // Some adapters re-fetch their entire catalog on every set_config_option.
+    async fn probe_model_options(
+        &mut self,
+        catalog: &mut SessionCatalog,
+        target: Option<&str>,
+    ) -> Result<()> {
+        let lazy = self.provider == Provider::Pi || catalog.models.len() > 8;
+        for model in &mut catalog.models {
+            if catalog.current_model_id.as_ref() == Some(&model.id) {
+                model.effort = Some(super::ModelEffort {
+                    current: catalog.current_thought_level.clone(),
+                    levels: catalog.thought_levels.clone(),
+                });
+                model.speed = Some(super::ModelEffort {
+                    current: catalog.current_speed.clone(),
+                    levels: catalog.speeds.clone(),
+                });
+                continue;
+            }
+            if target.map_or(lazy, |id| id != model.id) {
+                continue;
+            }
+            let Some(key) = catalog.model_config_id.as_deref() else {
+                continue;
+            };
+            self.send(
+                "session/set_config_option",
+                json!({"sessionId":self.session,"configId":key,"value":model.id}),
+            )?;
+            let reply = match self.response().await {
+                Ok(value) => value,
+                // Restricted tiers must not prevent discovery of other models.
+                Err(_) if target.is_none() => continue,
+                Err(error) => return Err(error),
+            };
+            let selected = parse_session_catalog_for(Some(self.provider), &reply);
+            if selected.current_model_id.as_ref() != Some(&model.id) {
+                continue;
+            }
+            if catalog.thought_config_id.is_none() {
+                catalog.thought_config_id = selected.thought_config_id;
+            }
+            if catalog.speed_config_id.is_none() {
+                catalog.speed_config_id = selected.speed_config_id;
+            }
+            model.effort = Some(super::ModelEffort {
+                current: selected.current_thought_level,
+                levels: selected.thought_levels,
+            });
+            model.speed = Some(super::ModelEffort {
+                current: selected.current_speed,
+                levels: selected.speeds,
+            });
+        }
+        Ok(())
+    }
+
     // Both agy and pi-acp may send their commands after session/new.
     async fn advertises_command(&mut self, name: &str, state: Option<&Shared>) -> Result<bool> {
         while self.commands_session.as_deref() != Some(&self.session) {
@@ -1150,7 +1208,7 @@ impl Link {
             catalog.current_mode_id = Some(AGY_FULL_ACCESS_MODE_ID.to_owned());
         }
         if let Some(cfg) = config
-            && let Some(mut updated) = self.apply_config_against(cfg, &catalog).await?
+            && let Some(mut updated) = self.configure_or_restore(cfg, &catalog, state).await?
         {
             if self.skip_permissions {
                 updated.current_mode_id = Some(AGY_FULL_ACCESS_MODE_ID.to_owned());
@@ -1179,13 +1237,28 @@ impl Link {
             .catalog
             .clone()
             .unwrap_or_default();
-        if let Some(mut updated) = self.apply_config_against(cfg, &current).await? {
+        if let Some(mut updated) = self.configure_or_restore(cfg, &current, state).await? {
             if self.skip_permissions {
                 updated.current_mode_id = Some(AGY_FULL_ACCESS_MODE_ID.to_owned());
             }
             apply_catalog_to_state(state, &updated);
         }
         Ok(())
+    }
+
+    async fn configure_or_restore(
+        &mut self,
+        cfg: &TurnConfig,
+        current: &SessionCatalog,
+        state: &Shared,
+    ) -> Result<Option<SessionCatalog>> {
+        let result = self.apply_config_against(cfg, current).await;
+        if result.is_err() && (self.provider == Provider::Pi || current.models.len() > 8) {
+            // The failed connection will be dropped. Restore the last confirmed
+            // model and levels together; no user prompt has been submitted yet.
+            apply_catalog_to_state(state, current);
+        }
+        result
     }
 
     async fn apply_config_against(
@@ -1252,6 +1325,11 @@ impl Link {
                     parse_session_catalog_for(Some(self.provider), &res),
                     full_options,
                 );
+                if self.provider == Provider::Pi
+                    && parsed.current_thought_level.as_deref() != Some(level)
+                {
+                    return Err(format!("Pi 未确认思考强度 {level}，消息尚未发送。"));
+                }
                 if !parsed.models.is_empty() || parsed.current_thought_level.is_some() {
                     latest = Some(parsed);
                 }
@@ -1333,7 +1411,7 @@ impl Link {
                 }
             }
         }
-        if self.provider == Provider::Antigravity
+        if (matches!(self.provider, Provider::Antigravity | Provider::Pi) || current.models.len() > 8)
             && let Some(requested) = cfg.model_id.as_deref().filter(|id| !id.is_empty())
             && latest.as_ref().unwrap_or(current).current_model_id.as_deref() != Some(requested)
         {
@@ -4089,7 +4167,11 @@ impl Catalog {
         unreachable!()
     }
 
-    pub async fn probe_session_catalog(&self, program: &Program) -> Result<SessionCatalog> {
+    pub async fn probe_session_catalog(
+        &self,
+        program: &Program,
+        target: Option<&str>,
+    ) -> Result<SessionCatalog> {
         let mut stopped = self.stopped.subscribe();
         let mut slot = self.link.lock().await;
         if *stopped.borrow() {
@@ -4110,68 +4192,20 @@ impl Catalog {
             if catalog.available_commands.is_empty() && !client.pending_commands.is_empty() {
                 catalog.available_commands = client.pending_commands.clone();
             }
-            // ACP only reports effort options for the currently active model. Switch
-            // models on this disposable probe session so every provider gets exact
-            // per-model effort levels without touching any user conversation.
-            if let Some(key) = catalog.model_config_id.as_deref()
-                && let Some(id) = session["sessionId"].as_str()
+            let result = client.probe_model_options(&mut catalog, target).await;
+            if program.provider != Provider::Antigravity
+                && client.can_close_session
+                && !client.session.is_empty()
+                && client
+                    .send("session/close", json!({"sessionId": client.session}))
+                    .is_ok()
             {
-                let initial_model_id = catalog.current_model_id.clone();
-                for model in &mut catalog.models {
-                    if Some(&model.id) == initial_model_id.as_ref() {
-                        model.effort = Some(super::ModelEffort {
-                            current: catalog.current_thought_level.clone(),
-                            levels: catalog.thought_levels.clone(),
-                        });
-                        if !catalog.speeds.is_empty() || catalog.current_speed.is_some() {
-                            model.speed = Some(super::ModelEffort {
-                                current: catalog.current_speed.clone(),
-                                levels: catalog.speeds.clone(),
-                            });
-                        }
-                        continue;
-                    }
-                    client.send(
-                        "session/set_config_option",
-                        json!({"sessionId":id,"configId":key,"value":model.id}),
-                    )?;
-                    let Ok(reply) = client.response().await else {
-                        // A tier-restricted model may reject selection with an RPC error;
-                        // skip its effort probe without losing the rest of the catalog.
-                        continue;
-                    };
-                    let selected = parse_session_catalog_for(Some(program.provider), &reply);
-                    if selected.current_model_id.as_ref() != Some(&model.id) {
-                        continue;
-                    }
-                    if catalog.thought_config_id.is_none() {
-                        catalog.thought_config_id = selected.thought_config_id;
-                    }
-                    if catalog.speed_config_id.is_none() {
-                        catalog.speed_config_id = selected.speed_config_id;
-                    }
-                    model.effort = Some(super::ModelEffort {
-                        current: selected.current_thought_level,
-                        levels: selected.thought_levels,
-                    });
-                    model.speed = Some(super::ModelEffort {
-                        current: selected.current_speed,
-                        levels: selected.speeds,
-                    });
-                }
-                if program.provider != Provider::Antigravity
-                    && client.can_close_session
-                    && !client.session.is_empty()
-                    && client
-                        .send("session/close", json!({"sessionId": id}))
-                        .is_ok()
-                {
-                    let _ = timeout(Duration::from_millis(250), client.response()).await;
-                    client.session.clear();
-                }
-                if catalog.available_commands.is_empty() && !client.pending_commands.is_empty() {
-                    catalog.available_commands = client.pending_commands.clone();
-                }
+                let _ = timeout(Duration::from_millis(250), client.response()).await;
+                client.session.clear();
+            }
+            result?;
+            if catalog.available_commands.is_empty() && !client.pending_commands.is_empty() {
+                catalog.available_commands = client.pending_commands.clone();
             }
             Ok::<_, String>(catalog)
         };
@@ -4788,6 +4822,11 @@ fn parse_session_catalog_for(provider: Option<Provider>, payload: &Value) -> Ses
                         .filter_map(|opt| {
                             let val = opt["value"].as_str()?;
                             let name = opt["name"].as_str().unwrap_or(val);
+                            let name = if provider == Some(Provider::Pi) {
+                                name.strip_prefix("Thinking: ").unwrap_or(name)
+                            } else {
+                                name
+                            };
                             let description = opt["description"]
                                 .as_str()
                                 .filter(|s| !s.is_empty())

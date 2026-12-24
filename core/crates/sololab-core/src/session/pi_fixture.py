@@ -19,6 +19,16 @@ def message(text):
     update("agent_message_chunk", content=dict(type="text", text=text))
 
 
+def models(active="alpha/0"):
+    choices = [dict(value=f"{['alpha', 'beta', 'gamma'][i % 3]}/{i}") for i in range(60)]
+    configs = [dict(id="model", currentValue=active, options=choices)]
+    if active != "alpha/3":
+        level = "high" if active == "alpha/0" else "low"
+        configs.append(dict(id="thought_level", currentValue=level,
+                            options=[dict(value=level, name=f"Thinking: {level}")]))
+    return configs
+
+
 assert os.environ["PI_SKIP_VERSION_CHECK"] == "1"
 root = Path(__file__).parent
 turn = 0
@@ -41,6 +51,15 @@ for line in sys.stdin:
     elif method == "session/new":
         result = dict(sessionId="s", _meta=dict(piAcp=dict(startupInfo="Pi environment")), configOptions=[
             dict(id="thought_level", currentValue="high", options=[dict(value="high")])])
+        if (root / "many").exists():
+            result.update(configOptions=models(), modes=dict(currentModeId="high"))
+    elif method == "session/set_config_option":
+        assert (root / "many").exists() and req["params"]["configId"] == "model"
+        value = req["params"]["value"]
+        if value == "gamma/2" or (root / "restricted").exists():
+            send(id=req["id"], error=dict(code=-32602, message="Unavailable tier"))
+            continue
+        result = dict(configOptions=models("alpha/0" if value == "beta/4" else value))
     elif method == "session/list":
         assert req["params"]["cwd"] == os.getcwd()
         second = req["params"].get("cursor") == "next"

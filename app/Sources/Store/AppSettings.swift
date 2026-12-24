@@ -1,3 +1,4 @@
+import SololabCore
 import AppKit
 import Foundation
 import Observation
@@ -153,6 +154,8 @@ extension Agent {
         static let screenshotRedactionStyle = "settings.screenshot.redactionStyle.v1"
         static let screenshotSaveDirectoryPath = "settings.screenshot.saveDirectoryPath.v1"
         static func executable(_ agent: Agent) -> String { "settings.executable.\(agent.rawValue).v1" }
+        static func favorites(_ agent: Agent) -> String { "settings.modelFavorites.\(agent.rawValue).v1" }
+        static func recent(_ agent: Agent) -> String { "settings.recentModels.\(agent.rawValue).v1" }
         static func defaultModel(_ agent: Agent) -> String { "settings.defaultModel.\(agent.rawValue).v1" }
         static func defaultThoughtLevel(_ agent: Agent) -> String { "settings.defaultThoughtLevel.\(agent.rawValue).v1" }
         static func defaultSpeed(_ agent: Agent) -> String { "settings.defaultSpeed.\(agent.rawValue).v1" }
@@ -315,6 +318,8 @@ extension Agent {
     let shortcuts: ShortcutRegistry
 
     private(set) var customExecutablePaths: [Agent: String]
+    private(set) var favoriteModelIds: [Agent: [String]] = [:]
+    private(set) var recentModelIds: [Agent: [String]] = [:]
     private(set) var preferredModelIds: [Agent: String]
     private(set) var preferredThoughtLevels: [Agent: String]
     private(set) var preferredSpeeds: [Agent: String]
@@ -424,6 +429,10 @@ extension Agent {
         self.preferredThoughtLevels = thoughtLevels
         self.preferredSpeeds = speeds
         self.preferredModeIds = modes
+        for agent in Agent.allCases {
+            favoriteModelIds[agent] = defaults.stringArray(forKey: Key.favorites(agent)) ?? []
+            recentModelIds[agent] = Array((defaults.stringArray(forKey: Key.recent(agent)) ?? []).prefix(5))
+        }
     }
 
     // MARK: - User Avatar Management
@@ -560,6 +569,22 @@ extension Agent {
     }
 
     // MARK: - CLI & Model Preferences
+
+    func toggleFavorite(_ id: String, for agent: Agent) {
+        var ids = favoriteModelIds[agent] ?? []
+        if ids.contains(id) { ids.removeAll { $0 == id } } else { ids.append(id) }
+        favoriteModelIds[agent] = ids
+        defaults.set(ids, forKey: Key.favorites(agent))
+    }
+
+    func updateRecentModels(for agent: Agent, available: [ModelOption], selecting id: String? = nil) {
+        var remaining = Set(available.map(\.id))
+        let candidates = (id.map { [$0] } ?? []) + (recentModelIds[agent] ?? [])
+        let recent = Array(candidates.filter { remaining.remove($0) != nil }.prefix(5))
+        guard recentModelIds[agent] != recent else { return }
+        recentModelIds[agent] = recent
+        defaults.set(recent, forKey: Key.recent(agent))
+    }
 
     func defaultModelId(for agent: Agent) -> String? {
         guard let raw = preferredModelIds[agent]?.trimmingCharacters(in: .whitespacesAndNewlines),

@@ -226,6 +226,8 @@ enum DS {
         static let screenshotSwatchDot: CGFloat = 16
         static let translationCardWidth: CGFloat = 360
         static let translationCardMaxHeight: CGFloat = 320
+        static let modelPopoverWidth: CGFloat = 384
+        static let modelPopoverHeight: CGFloat = 448
         static let summaryPopoverWidth: CGFloat = 368
         static let summaryPopoverMaxHeight: CGFloat = 480
         static let summaryProcessListMaxHeight: CGFloat = 172

@@ -1,7 +1,9 @@
 import Foundation
+import SololabCore
 
 @MainActor protocol CoreEngineClient: AnyObject, Sendable {
     var browser: BrowserAccess { get }
+    func resolveModel(_ id: String, for agent: Agent) async throws -> ModelOption
     func sync(_ chat: Conversation, checkAccess: Bool) async
     func confirmPiAttachments(_ confirmation: PiAttachmentConfirmation, in chat: Conversation)
     func send(_ chat: Conversation)
@@ -25,6 +27,9 @@ import Foundation
 }
 
 extension CoreEngineClient {
+    func resolveModel(_ id: String, for agent: Agent) async throws -> ModelOption {
+        throw HistoryError.Unavailable(message: "当前连接无法读取模型配置。")
+    }
     func confirmPiAttachments(_ confirmation: PiAttachmentConfirmation, in chat: Conversation) {}
     func canSteer(for chat: Conversation) -> Bool { false }
     func cancelSubagent(_ childSessionID: String, in chat: Conversation) {}

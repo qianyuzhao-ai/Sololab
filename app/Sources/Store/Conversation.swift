@@ -847,7 +847,11 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
             }
         }
         let effort = catalog.effort(for: modelId, agent: agent)
+        // A saved preference can refer to a model that has not been probed yet.
+        // Rust validates it against the freshly selected model before sending.
+        let pendingOptions = catalog.needsModelProbe(for: modelId, agent: agent)
         let resolvedThoughtLevel: String? = {
+            if pendingOptions { return onlyIfUnset ? thoughtLevel ?? preferredThoughtLevel : preferredThoughtLevel }
             if let preferredThoughtLevel,
                effort.levels.contains(where: { $0.value == preferredThoughtLevel }) {
                 return preferredThoughtLevel
@@ -871,6 +875,9 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
                 speed = resolvedSpeed
                 speedName = speedSpec.levels.first { $0.value == resolvedSpeed }?.name ?? resolvedSpeed
             }
+        } else if pendingOptions {
+            speed = onlyIfUnset ? speed ?? preferredSpeed : preferredSpeed
+            speedName = speed
         } else if !onlyIfUnset {
             speed = nil
             speedName = nil
@@ -1032,9 +1039,19 @@ extension SessionCatalog {
         return models.contains { ($0.speed?.levels.count ?? 0) > 1 }
     }
 
+    func usesModelPanel(for agent: Agent) -> Bool { agent == .pi || models.count > 8 }
+
+    func needsModelProbe(for id: String?, agent: Agent) -> Bool {
+        guard usesModelPanel(for: agent), let model = models.first(where: { $0.id == id }) else { return false }
+        return model.effort == nil && model.id != currentModelId
+    }
+
     func speedOptions(for id: String?) -> ModelEffort {
         if let model = models.first(where: { $0.id == id }), let perModel = model.speed {
             return perModel
+        }
+        if let id, id != currentModelId, models.count > 8 {
+            return ModelEffort(current: nil, levels: [])
         }
         return ModelEffort(current: currentSpeed, levels: speeds)
     }
@@ -1049,8 +1066,8 @@ extension SessionCatalog {
 
     func effort(for id: String?, agent: Agent) -> ModelEffort {
         if let effort = models.first(where: { $0.id == id })?.effort { return effort }
-        // A single agy session only describes its own model.
-        if agent == .agy, let id, id != currentModelId {
+        // A partial catalog only describes its active model.
+        if agent == .agy || usesModelPanel(for: agent), let id, id != currentModelId {
             return ModelEffort(current: nil, levels: [])
         }
         return ModelEffort(current: currentThoughtLevel, levels: thoughtLevels)

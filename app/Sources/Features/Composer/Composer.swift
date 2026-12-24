@@ -339,8 +339,9 @@ struct Composer: View {
                 AgentPicker(chat: chat, selectAgent: selectAgent)
                     .disabled(busy || chat.requestingBrowser)
 
-                ModelEffortPicker(chat: chat, catalog: catalog)
-                    .disabled(busy)
+                ModelEffortPicker(chat: chat, catalog: catalog, engine: engine)
+                    .id(chat.id)
+                    .disabled(busy || chat.syncing)
 
                 if chat.agent != .pi {
                     AccessModePicker(chat: chat, catalog: catalog)

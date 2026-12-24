@@ -409,8 +409,19 @@ impl Engine {
     pub fn discover_catalog(&self) -> Result<super::SessionCatalog, HistoryError> {
         let exe = self.program.as_ref().map_err(failure)?;
         self.runtime
-            .block_on(self.catalog.probe_session_catalog(exe))
+            .block_on(self.catalog.probe_session_catalog(exe, None))
             .map_err(failure)
+    }
+
+    pub fn discover_model(&self, model_id: String) -> Result<super::ModelOption, HistoryError> {
+        let exe = self.program.as_ref().map_err(failure)?;
+        self.runtime
+            .block_on(self.catalog.probe_session_catalog(exe, Some(&model_id)))
+            .map_err(failure)?
+            .models
+            .into_iter()
+            .find(|model| model.id == model_id && model.effort.is_some())
+            .ok_or_else(|| failure(format!("ACP 未确认所选模型 {model_id}。")))
     }
 
     pub fn list_history(&self) -> Result<Vec<HistoryEntry>, HistoryError> {

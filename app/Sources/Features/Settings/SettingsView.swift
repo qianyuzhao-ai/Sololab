@@ -59,6 +59,7 @@ struct SettingsView: View {
     @State private var probingAgents: Set<Agent> = []
     @State private var reloadNotices: [Agent: String] = [:]
     @State private var copiedCommand: String?
+    @State private var modelPanelAgent: Agent?
     @State private var showingDesignLab = false
 
     var body: some View {
@@ -463,12 +464,12 @@ struct SettingsView: View {
             if agent.isACPIntegrated {
                 defaultModelRow(for: agent)
 
-                if shouldShowDefaultThoughtLevelRow(for: agent) {
+                if store.agentCatalogs[agent]?.usesModelPanel(for: agent) != true && shouldShowDefaultThoughtLevelRow(for: agent) {
                     rowDivider
                     defaultThoughtLevelRow(for: agent)
                 }
 
-                if shouldShowDefaultSpeedRow(for: agent) {
+                if store.agentCatalogs[agent]?.usesModelPanel(for: agent) != true && shouldShowDefaultSpeedRow(for: agent) {
                     rowDivider
                     defaultSpeedRow(for: agent)
                 }
@@ -558,6 +559,23 @@ struct SettingsView: View {
                 Text("待加载")
                     .font(DS.Typography.caption)
                     .foregroundStyle(DS.Color.contentTertiary)
+            } else if let catalog, catalog.usesModelPanel(for: agent) {
+                let selected = models.first { $0.id == selectionBinding.wrappedValue }
+                Button {
+                    modelPanelAgent = agent
+                } label: {
+                    Label(selected.map { ModelEntry($0).title } ?? "跟随 CLI 默认", systemImage: "chevron.up.chevron.down")
+                        .font(DS.Typography.controlMedium)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .help(selected?.id ?? "跟随 CLI 默认")
+                .popover(isPresented: Binding(
+                    get: { modelPanelAgent == agent },
+                    set: { if !$0 && modelPanelAgent == agent { modelPanelAgent = nil } }
+                )) {
+                    ModelPanel(agent: agent, catalog: catalog, engine: engine, settings: settings, target: .defaults(store))
+                }
             } else {
                 Picker("默认模型", selection: selectionBinding) {
                     Text("跟随 CLI 默认").tag("")

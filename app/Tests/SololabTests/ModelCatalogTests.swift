@@ -276,7 +276,11 @@ import Testing
         #expect(codexAfter.effort(for: "gpt-6-luna", agent: .codex).levels.map(\.value) == ["low", "high"])
 
         let piCatalog = try #require(store.agentCatalogs[.pi])
-        #expect(piCatalog.effort(for: "deepseek/deepseek-flash", agent: .pi).levels.map(\.value) == ["off", "low", "high"])
+        #expect(piCatalog.effort(for: "deepseek/deepseek-flash", agent: .pi).levels.isEmpty)
+        #expect(piCatalog.thoughtLevels.map(\.name) == ["off", "high"])
+        let flash = try await engine.resolveModel("deepseek/deepseek-flash", for: .pi)
+        #expect(flash.effort?.levels.map(\.value) == ["off", "low", "high"])
+        #expect(store.agentCatalogs[.pi]?.models.first?.effort == flash.effort)
         #expect(piCatalog.effort(for: "deepseek/deepseek-v4-pro", agent: .pi).levels.map(\.value) == ["off", "high"])
     }
 

@@ -133,6 +133,9 @@ private struct MenuAnchorView: NSViewRepresentable {
 struct ModelEffortPicker: View {
     let chat: Conversation
     let catalog: SessionCatalog?
+    let engine: any CoreEngineClient
+    @Environment(AppSettings.self) private var settings: AppSettings?
+    @State private var showingPanel = false
     @State private var hovered = false
     @State private var anchorView: NSView?
     @Environment(\.isEnabled) private var isEnabled
@@ -172,23 +175,33 @@ struct ModelEffortPicker: View {
     }
 
     private var summaryTitle: String {
+        let compactName = ModelEntry(ModelOption(id: chat.modelId ?? chat.model, name: chat.model)).title
         let thought = activeThoughtLabel.flatMap { t in
-            (!t.isEmpty && !chat.model.localizedCaseInsensitiveContains(t)) ? t : nil
+            (!t.isEmpty && !compactName.localizedCaseInsensitiveContains(t)) ? t : nil
         }
         let speed = activeNonDefaultSpeedLabel
         if chat.agent == .codex {
             let parts = [thought, speed].compactMap { $0 }
-            return parts.isEmpty ? chat.model : "\(chat.model) (\(parts.joined(separator: " · ")))"
+            return parts.isEmpty ? compactName : "\(compactName) (\(parts.joined(separator: " · ")))"
         }
-        var result = chat.model
+        var result = compactName
         if let thought { result += " " + thought }
         if let speed { result += " · " + speed }
         return result
     }
 
+    private var fullLabel: String {
+        [chat.modelId ?? chat.model, activeThoughtLabel, activeNonDefaultSpeedLabel]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+
     var body: some View {
         Button {
-            presentMenu()
+            if let catalog, !catalog.models.isEmpty, catalog.usesModelPanel(for: chat.agent), settings != nil {
+                showingPanel = true
+            } else {
+                presentMenu()
+            }
         } label: {
             Text(summaryTitle)
                 .font(DS.Typography.controlMedium)
@@ -208,8 +221,13 @@ struct ModelEffortPicker: View {
         .fixedSize(horizontal: false, vertical: true)
         .opacity(isEnabled ? 1.0 : 0.55)
         .onHover { hovered = $0 }
-        .help("模型与思考强度：\(summaryTitle)")
-        .accessibilityLabel("选择模型和思考强度，当前为 \(summaryTitle)")
+        .help("模型与思考强度：\(fullLabel)")
+        .accessibilityLabel("模型与思考强度：\(fullLabel)")
+        .popover(isPresented: $showingPanel, arrowEdge: .top) {
+            if let catalog, let settings {
+                ModelPanel(agent: chat.agent, catalog: catalog, engine: engine, settings: settings, target: .conversation(chat))
+            }
+        }
     }
 
     static func buildMenu(

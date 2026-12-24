@@ -58,6 +58,33 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn large_pi_catalog_only_probes_requested_models() {
+    let f = Fixture::new();
+    fs::write(f.root.join("many"), "").unwrap();
+    let catalog = f.engine.discover_catalog().unwrap();
+    assert_eq!(catalog.models.len(), 60);
+    assert_eq!(catalog.thought_levels[0].name, "high");
+    assert!(catalog.current_mode_id.is_none());
+    assert_eq!(
+        catalog.models.iter().filter(|m| m.effort.is_some()).count(),
+        1
+    );
+    assert_eq!(f.log(), "initialize\nnew\nclose\n");
+    let selected = f.engine.discover_model("beta/1".into()).unwrap();
+    let effort = selected.effort.unwrap();
+    assert_eq!(effort.levels[0].name, "low");
+    assert_eq!(effort.levels[0].value, "low");
+    assert_eq!(f.log().matches("set_config_option").count(), 1);
+    let plain = f.engine.discover_model("alpha/3".into()).unwrap();
+    assert!(plain.effort.unwrap().levels.is_empty());
+    for id in ["beta/4", "gamma/2", "invalid"] {
+        assert!(f.engine.discover_model(id.into()).is_err());
+    }
+    assert_eq!(f.log().matches("set_config_option").count(), 4);
+    assert_eq!(f.log().matches("close").count(), 6);
+}
+
+#[test]
 fn warm_pi_rolls_stats_and_recovers_from_counter_reset() {
     let f = Fixture::new();
     let first = f.turn("one", None);
@@ -349,4 +376,38 @@ fn managed_pi_roundtrip() {
     if let Err(error) = check {
         std::panic::resume_unwind(error);
     }
+}
+
+#[test]
+#[ignore = "requires a configured managed pi-acp; does not submit a prompt"]
+fn managed_pi_catalog() {
+    let engine = Engine::new(None, Provider::Pi);
+    let start = Instant::now();
+    let catalog = engine.discover_catalog().expect("Pi ACP catalog");
+    let elapsed = start.elapsed();
+    engine.shutdown();
+    let providers = catalog
+        .models
+        .iter()
+        .filter_map(|model| model.id.split_once('/').map(|(provider, _)| provider))
+        .collect::<HashSet<_>>();
+    eprintln!(
+        "Pi ACP: {} models, {} providers, {} active levels, {:?}",
+        catalog.models.len(),
+        providers.len(),
+        catalog.thought_levels.len(),
+        elapsed
+    );
+    assert!(!catalog.models.is_empty());
+    assert_eq!(
+        catalog.models.iter().filter(|m| m.effort.is_some()).count(),
+        1
+    );
+    assert!(
+        catalog
+            .thought_levels
+            .iter()
+            .all(|item| !item.name.starts_with("Thinking: "))
+    );
+    assert!(catalog.modes.is_empty() && catalog.current_mode_id.is_none());
 }

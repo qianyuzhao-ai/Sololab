@@ -352,6 +352,8 @@ roles:
     screenshot-swatch-dot: 16
     translation-card-width: 360
     translation-card-max-height: 320
+    model-popover-width: 384
+    model-popover-height: 448
     summary-popover-width: 368
     summary-popover-max-height: 480
     summary-process-list-max-height: 172
@@ -527,6 +529,8 @@ The menu bar and camera housing share a dark surface from **notch-top** to **not
 Screen capture freezes all displays behind **capture-scrim** outside the active selection, framing the crop with **capture-selection-border** and rendering live pixel dimensions and the 8x loupe HUD on **capture-hud-bg** with **capture-hud-ink**. Floating annotation toolbars and DeepSeek Flash translation cards use `DS.Glass.floating` with **screenshot-toolbar-height**, **screenshot-loupe-size**, **screenshot-handle-size**, **screenshot-swatch-dot**, **translation-card-width**, and **translation-card-max-height**.
 
 ## Session Summary Popover
+
+Model selection in the composer and settings shares a **model-popover-width** by **model-popover-height** panel. Keep search and provider filters above the scrolling results, with independent reasoning and speed controls on a fixed `surface-sunken` footer.
 
 The top-right toolbar summary button anchors a compact popover sized with **summary-popover-width** and **summary-popover-max-height**, bounding active background process rows inside **summary-process-list-max-height**. Group workspace/Git status, session usage/context meters, and managed background processes on borderless `surface-sunken` cards without nested frames.
 
