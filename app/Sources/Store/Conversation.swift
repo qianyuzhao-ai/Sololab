@@ -601,6 +601,19 @@ struct EphemeralCommandOutput: Equatable, Sendable {
     var isError: Bool = false
 }
 
+enum DraftAction {
+    case send, enqueue, interject
+}
+
+struct PiAttachmentConfirmation: Identifiable {
+    let id: UUID
+    let connectionID: UUID
+    let draft: String
+    let files: [String]
+    let action: DraftAction
+    let review: PiAttachmentReview
+}
+
 struct QueuedPrompt: Identifiable, Equatable, Sendable {
     let id: UUID
     var text: String
@@ -662,6 +675,9 @@ struct QueuedPrompt: Identifiable, Equatable, Sendable {
     var syncError: String?
     var isExternallyLocked = false
     var isComposerLocked: Bool { isExternallyLocked || syncError != nil }
+    var attachmentCheckID: UUID?
+    var attachmentConfirmation: PiAttachmentConfirmation?
+    var composerNotice: String?
     var piEnvironment: String?
     var contextUsage: ContextUsage?
     var availableCommands: [SlashCommandItem] = []

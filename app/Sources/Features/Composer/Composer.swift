@@ -27,7 +27,7 @@ struct Composer: View {
     private var canAttach: Bool { isEnabled && chat.canAttachFiles }
     private var hasQueueTray: Bool { chat.pendingInterjection != nil || !chat.queuedPrompts.isEmpty }
     private var disabled: Bool {
-        chat.requestingBrowser || chat.syncing || chat.syncError != nil || (!busy && !hasInput)
+        chat.requestingBrowser || chat.syncing || chat.syncError != nil || (!busy && (!hasInput || chat.attachmentCheckID != nil))
     }
 
     private var queueShortcutHint: String {
@@ -100,6 +100,22 @@ struct Composer: View {
                     .font(DS.Typography.caption)
                     .foregroundStyle(DS.Color.contentSecondary)
                     .lineLimit(2)
+            }
+
+            if let notice = chat.composerNotice {
+                HStack(spacing: DS.Space.sm) {
+                    Text(notice)
+                        .font(DS.Typography.control)
+                        .foregroundStyle(DS.Color.contentPrimary)
+                        .lineLimit(3)
+                        .help(notice)
+                    Spacer(minLength: DS.Space.xs)
+                    IconButton("xmark", label: "关闭发送提示") { chat.composerNotice = nil }
+                }
+            } else if chat.attachmentCheckID != nil {
+                Text("正在检查附件与 Pi 适配器能力…")
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Color.contentSecondary)
             }
 
             if let fallbackNotice = chat.modelFallbackPrompt, !busy {
@@ -347,7 +363,7 @@ struct Composer: View {
                     .help(
                         engine.canSteer(for: chat)
                             ? "无损插话：在当前工具完成后注入补充指令  \(interjectShortcutHint)"
-                            : "停止当前回复并立即发送  \(interjectShortcutHint)"
+                            : chat.agent == .pi ? "在本轮结束后优先发送" : "停止当前回复并立即发送  \(interjectShortcutHint)"
                     )
 
                     ActionButton("排队", systemImage: "text.append", variant: .primary, size: .compact) {
@@ -429,6 +445,13 @@ struct Composer: View {
         }
         .onDropSessionUpdated { session in
             isDropTargeted = session.phase == .entering || session.phase == .active
+        }
+        .sheet(item: $chat.attachmentConfirmation) { confirmation in
+            PiAttachmentPreview(confirmation: confirmation) {
+                chat.attachmentConfirmation = nil
+            } confirm: {
+                engine.confirmPiAttachments(confirmation, in: chat)
+            }
         }
         .alert("无法添加部分附件", isPresented: Binding(
             get: { !skippedFiles.isEmpty },

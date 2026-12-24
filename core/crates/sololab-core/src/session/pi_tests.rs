@@ -167,13 +167,32 @@ fn managed_pi_roundtrip() {
     let engine = Engine::new(Some(exe.to_string_lossy().into_owned()), Provider::Pi);
     let program = engine.program.as_ref().unwrap();
     let mut sessions = Vec::new();
+    let mut saved = Vec::new();
+    let steering = "Continue without tools. Reply only alpha.";
     let check = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let probe = engine.probe_endpoint();
         assert_eq!(probe.agent_name.as_deref(), Some("pi-acp"));
         assert_eq!(probe.agent_version.as_deref(), Some("0.0.36"));
         assert_eq!(probe.health, EndpointHealth::Ready);
         eprintln!("pi-acp 0.0.36 · {}", probe.capabilities.join(" · "));
+        assert!(probe.capabilities.iter().any(|cap| cap == "内嵌上下文"));
         for label in ["alpha", "beta"] {
+            let source = if label == "alpha" {
+                "example.swift"
+            } else {
+                "notes.md"
+            };
+            let path = root.join(source);
+            fs::write(
+                &path,
+                if label == "alpha" {
+                    "let example = 42\n"
+                } else {
+                    "# Example\n"
+                },
+            )
+            .unwrap();
+            let files = vec![path.to_string_lossy().into_owned()];
             let input = format!("Do not use tools. Respond with just the word {label}.");
             let mut target = None;
             for text in [&input[..], "/name Sololab-ACP-test"] {
@@ -183,7 +202,7 @@ fn managed_pi_roundtrip() {
                         label.into(),
                         Some(root.to_string_lossy().into_owned()),
                         text.into(),
-                        vec![],
+                        if text == input { files.clone() } else { vec![] },
                         target.clone(),
                         vec![],
                         None
@@ -191,6 +210,7 @@ fn managed_pi_roundtrip() {
                     None
                 );
                 let mut environment = false;
+                let mut steered = false;
                 let view = loop {
                     assert!(start.elapsed() < Duration::from_secs(60), "turn timeout");
                     if let Some(view) = engine.take_update(label.into()) {
@@ -202,6 +222,15 @@ fn managed_pi_roundtrip() {
                             sessions.push(native.clone());
                         }
                         environment |= view.pi_environment.is_some();
+                        if !steered
+                            && view.running
+                            && view.submitted
+                            && text == input
+                            && label == "alpha"
+                        {
+                            steered = engine.steer(label.into(), steering.into(), vec![]);
+                        }
+                        assert!(view.uninjected_steers.is_empty());
                         assert!(view.decision.is_none(), "unexpected permission request");
                         if !view.running {
                             break view;
@@ -218,6 +247,31 @@ fn managed_pi_roundtrip() {
                 );
                 assert!(view.submitted && engine.has_warm_link(label.into()));
                 if text == input {
+                    assert!(
+                        view.turn_cursor
+                            .as_ref()
+                            .and_then(|c| c.pi_replay_digest.as_ref())
+                            .is_some()
+                    );
+                    if label == "alpha" {
+                        assert!(steered);
+                        assert_eq!(
+                            view.blocks
+                                .iter()
+                                .filter(
+                                    |b| matches!(b, Output::Prompt {text, ..} if text == steering)
+                                )
+                                .count(),
+                            1
+                        );
+                    }
+                    saved.push(Output::Prompt {
+                        text: text.into(),
+                        files: vec![source.into()],
+                        local_paths: files.clone(),
+                        cursor: view.turn_cursor.clone(),
+                    });
+                    fs::remove_file(&path).unwrap();
                     assert!(
                         matches!(&view.blocks.last(), Some(Output::Text {text}) if text.trim().to_lowercase().contains(label))
                     );
@@ -245,7 +299,7 @@ fn managed_pi_roundtrip() {
             .block_on(client.entries(root.to_str()))
             .unwrap();
         engine.runtime.block_on(client.close());
-        for (target, label) in sessions.iter().zip(["alpha", "beta"]) {
+        for ((target, label), local) in sessions.iter().zip(["alpha", "beta"]).zip(saved) {
             assert!(
                 entries
                     .iter()
@@ -253,6 +307,19 @@ fn managed_pi_roundtrip() {
                         && e.title == "Sololab-ACP-test")
             );
             let replay = engine.read_history(target.clone()).unwrap();
+            if label == "alpha" {
+                assert_eq!(
+                    replay
+                        .blocks
+                        .iter()
+                        .filter(|b| matches!(b, Output::Prompt {text, ..} if text == steering))
+                        .count(),
+                    1
+                );
+            }
+            let merged =
+                history::reconcile_history(vec![local.clone()], replay.blocks.clone()).unwrap();
+            assert_eq!(merged.first(), Some(&local));
             assert!(
                 matches!(replay.blocks.first(), Some(Output::Prompt { text, .. }) if text.contains(label))
             );

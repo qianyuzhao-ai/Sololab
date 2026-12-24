@@ -555,11 +555,14 @@ fn prompt_matches(saved: &Output, replay: &str) -> bool {
         text,
         files,
         local_paths,
-        ..
+        cursor,
     } = saved
     else {
         return false;
     };
+    if let Some(expected) = cursor.as_ref().and_then(|c| c.pi_replay_digest.as_deref()) {
+        return session::pi::replay_digest(replay) == expected;
+    }
     let Some(mut suffix) = replay.strip_prefix(text.trim()) else {
         return false;
     };

@@ -15,6 +15,8 @@ tmp="$(mktemp "$base/bin/.pi-acp.XXXXXX")"
 trap 'unlink "$tmp" 2>/dev/null || true' EXIT
 {
   echo '#!/bin/bash'
+  echo 'export PI_ACP_ENABLE_EMBEDDED_CONTEXT=true'
+  echo 'export PI_SKIP_VERSION_CHECK=1'
   printf 'export PATH=%q:%q:"$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"\n' "$(dirname "$pi_path")" "$(dirname "$node_path")"
   printf 'exec %q %q "$@"\n' "$node_path" "$entry"
 } > "$tmp"

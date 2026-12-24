@@ -5,6 +5,7 @@ mod history;
 pub use history::*;
 mod prompt;
 mod session;
+pub use session::pi::PiAttachmentReview;
 mod usage;
 pub use usage::*;
 mod workspace;
@@ -180,6 +181,9 @@ pub struct DecisionChoice {
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct UninjectedSteer {
+    #[serde(default)]
+    #[uniffi(default = false)]
+    pub retry_when_idle: bool,
     pub text: String,
     #[serde(default)]
     #[uniffi(default = [])]
@@ -192,6 +196,9 @@ pub struct UninjectedSteer {
 pub struct PromptCursor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[uniffi(default = None)]
+    pub pi_replay_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[uniffi(default = None)]
     pub rewind_cursor_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[uniffi(default = None)]
@@ -200,7 +207,7 @@ pub struct PromptCursor {
 
 impl PromptCursor {
     pub fn is_empty(&self) -> bool {
-        self.rewind_cursor_id.is_none() && self.fork_cursor_id.is_none()
+        self.rewind_cursor_id.is_none() && self.fork_cursor_id.is_none() && self.pi_replay_digest.is_none()
     }
 }
 
@@ -807,7 +814,7 @@ impl Engine {
         if !state.view.running || state.cancel_requested || !state.can_steer {
             return false;
         }
-        drop(state);
+        // Pair with the receiver closing the steering window under the same lock.
         s.commands.try_send(Command::Steer(text, files)).is_ok()
     }
 

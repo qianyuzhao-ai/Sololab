@@ -1,3 +1,5 @@
+pub(crate) mod pi;
+mod steering;
 use super::history::HistoryError;
 use super::{
     AcpBackgroundTask, Command, ConfigOptionChoice, ContextUsage, Decision, DecisionCategory,
@@ -314,9 +316,7 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
                     apply_catalog_to_state(&state, cat);
                 }
                 let bound = state.lock().unwrap().bound.clone();
-                let steer_supported = client.can_steer;
                 let fork_supported = client.can_fork_session;
-                set_can_steer(&state, steer_supported);
                 set_can_fork(&state, fork_supported);
                 if let Some(target) = bound {
                     update(&state, |view| view.native = Some(target));
@@ -350,10 +350,8 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
                     session_id: client.session.clone(),
                     cwd: cwd.to_string_lossy().into_owned(),
                 };
-                let steer_supported = client.can_steer;
                 let fork_supported = client.can_fork_session;
                 state.lock().unwrap().bound = Some(target.clone());
-                set_can_steer(&state, steer_supported);
                 set_can_fork(&state, fork_supported);
                 let merged = if native.is_some() {
                     Some(history::reconcile_history(cached, replay)?)
@@ -407,6 +405,15 @@ pub async fn run(program: Program, mut rx: Receiver<Command>, state: Shared) {
         let result = client
             .prompt(blocks, before, &mut rx, &state, &mut token)
             .await;
+        // No new Send is accepted before finish(). A Steer already placed in
+        // the channel just as the reply arrived was never sent to the adapter.
+        while let Ok(command) = rx.try_recv() {
+            if let Command::Steer(text, files) = command {
+                update(&state, |v| v.uninjected_steers.push(super::UninjectedSteer {
+                    text, files, retry_when_idle: result == Ok(None),
+                }));
+            }
+        }
         let stderr_diag = if result.is_err() {
             client
                 .io
@@ -476,10 +483,16 @@ impl Link {
             (Provider::Grok, _) => &["agent", "stdio"],
             (Provider::Codex | Provider::Pi, _) => &[],
         };
-        let env: &[(&str, &str)] = if program.provider == Provider::Pi {
-            &[("PI_SKIP_VERSION_CHECK", "1")]
-        } else {
+        // Apply the managed defaults even for launchers installed before V2.
+        // A custom entry point must declare its own embeddedContext capability.
+        let env: &[(&str, &str)] = if program.provider != Provider::Pi {
             &[]
+        } else if std::env::var_os("HOME").is_some_and(|home| {
+            program.path == PathBuf::from(home).join(".local/share/sololab/bin/pi-acp")
+        }) {
+            &[("PI_SKIP_VERSION_CHECK", "1"), ("PI_ACP_ENABLE_EMBEDDED_CONTEXT", "true")]
+        } else {
+            &[("PI_SKIP_VERSION_CHECK", "1")]
         };
         let io = Connection::spawn_with_env(&program.path, args, cwd, env)?;
         Ok(Self {
@@ -979,6 +992,9 @@ impl Link {
     }
 
     fn validate_prompt(&self, blocks: &[Value]) -> Result<()> {
+        if self.provider == Provider::Pi {
+            pi::validate_files(blocks, self.images)?;
+        }
         for block in blocks {
             match block["type"].as_str() {
                 Some("image") if !self.images => {
@@ -1328,22 +1344,26 @@ impl Link {
 
     async fn prompt(
         &mut self,
-        blocks: Vec<Value>,
+        mut blocks: Vec<Value>,
         before: Option<super::usage::PiTokens>,
         rx: &mut Receiver<Command>,
         state: &Shared,
         token: &mut u64,
     ) -> Result<Option<String>> {
+        let cursor = pi::prepare_cursor(self.provider, &mut blocks);
         self.send(
             "session/prompt",
             json!({"sessionId":self.session,"prompt":blocks}),
         )?;
         let prompt_req_id = self.request;
-        let mut pending_steers: HashMap<u64, (String, Vec<String>)> = HashMap::new();
+        let mut steering = steering::Steering::new(state, self.can_steer);
         let mut pending_task_stops: HashMap<u64, (String, tokio::sync::oneshot::Sender<bool>)> =
             HashMap::new();
         state.lock().unwrap().session_cost = None;
-        update(state, |v| v.submitted = true);
+        update(state, |v| {
+            v.submitted = true;
+            v.turn_cursor = cursor;
+        });
         let start_idx = state.lock().unwrap().view.blocks.len();
         let mut turn = Turn::new(start_idx);
         turn.provider = Some(self.provider);
@@ -1355,51 +1375,13 @@ impl Link {
                     closing = cmd.is_none();
                     match cmd {
                         Some(Command::Answer(key, choice)) => turn.answer(self, state, key, &choice)?,
-                        Some(Command::Steer(steer_text, steer_files)) => {
-                            if !self.can_steer || turn.cancel_deadline.is_some() {
-                                update(state, |v| {
-                                    v.uninjected_steers.push(super::UninjectedSteer {
-                                        text: steer_text,
-                                        files: steer_files,
-                                    });
-                                });
+                        Some(Command::Steer(text, files)) => {
+                            if self.can_steer && turn.cancel_deadline.is_none() {
+                                steering.send(self, text, files).await?;
                             } else {
-                                match prompt::prepare(steer_text.clone(), steer_files.clone()).await {
-                                    Ok(steer_blocks) => {
-                                        if let Err(err) = self.validate_prompt(&steer_blocks) {
-                                            update(state, |v| {
-                                                v.blocks.push(Output::Note { text: err });
-                                                v.uninjected_steers.push(super::UninjectedSteer {
-                                                    text: steer_text,
-                                                    files: steer_files,
-                                                });
-                                            });
-                                        } else {
-                                            self.send(
-                                                "_session/steering",
-                                                json!({
-                                                    "sessionId": self.session,
-                                                    "prompt": steer_blocks,
-                                                    "_meta": {
-                                                        "steering": {
-                                                            "idleBehavior": "promptRequired"
-                                                        }
-                                                    }
-                                                }),
-                                            )?;
-                                            pending_steers.insert(self.request, (steer_text, steer_files));
-                                        }
-                                    }
-                                    Err(err) => {
-                                        update(state, |v| {
-                                            v.blocks.push(Output::Note { text: err });
-                                            v.uninjected_steers.push(super::UninjectedSteer {
-                                                text: steer_text,
-                                                files: steer_files,
-                                            });
-                                        });
-                                    }
-                                }
+                                update(state, |v| v.uninjected_steers.push(super::UninjectedSteer {
+                                    text, files, retry_when_idle: false,
+                                }));
                             }
                         }
                         Some(Command::CancelSubagent(child_id)) => {
@@ -1531,76 +1513,14 @@ impl Link {
                     });
                 }
                 let _ = reply_tx.send(stopped);
-            } else if let Some(req_id) = frame["id"].as_u64()
-                && let Some((steer_text, steer_files)) = pending_steers.remove(&req_id)
-            {
-                if frame["error"].is_null() && frame["result"]["outcome"] == "injected" {
-                    let trimmed = steer_text.trim().to_owned();
-                    let names: Vec<String> = steer_files
-                        .iter()
-                        .map(|p| {
-                            Path::new(p)
-                                .file_name()
-                                .map(|n| n.to_string_lossy().into_owned())
-                                .unwrap_or_else(|| p.clone())
-                        })
-                        .collect();
-                    let mut next_turn_floor = None;
-                    update(state, |v| {
-                        let already_echoed = matches!(
-                            v.blocks.last(),
-                            Some(Output::Prompt { text, local_paths, .. })
-                                if text.trim() == trimmed && local_paths.is_empty()
-                        );
-                        if already_echoed {
-                            if let Some(Output::Prompt {
-                                files,
-                                local_paths,
-                                ..
-                            }) = v.blocks.last_mut()
-                            {
-                                *files = names;
-                                *local_paths = steer_files;
-                            }
-                        } else {
-                            v.blocks.push(Output::Prompt {
-                                text: trimmed,
-                                files: names,
-                                local_paths: steer_files,
-                                cursor: None,
-                            });
-                        }
-                        next_turn_floor = Some(v.blocks.len());
-                    });
-                    if let Some(floor) = next_turn_floor {
-                        turn.turn_start = floor;
-                        turn.last_user_msg_id = None;
-                        turn.last_agent_msg_id = None;
-                    }
-                } else {
-                    update(state, |v| {
-                        v.uninjected_steers.push(super::UninjectedSteer {
-                            text: steer_text,
-                            files: steer_files,
-                        });
-                    });
-                }
+            } else if steering.handle(&frame, &mut turn) {
+                continue;
             } else if frame["id"] == prompt_req_id {
                 self.pi_startup_echo = None;
                 for (_, (_, reply_tx)) in pending_task_stops.drain() {
                     let _ = reply_tx.send(false);
                 }
-                if !pending_steers.is_empty() {
-                    let leftover: Vec<_> = pending_steers.drain().map(|(_, v)| v).collect();
-                    update(state, |v| {
-                        for (steer_text, steer_files) in leftover {
-                            v.uninjected_steers.push(super::UninjectedSteer {
-                                text: steer_text,
-                                files: steer_files,
-                            });
-                        }
-                    });
-                }
+                steering.settle(self, &mut turn).await;
                 let current = state.lock().unwrap().session_cost.take();
                 let cost = current
                     .as_ref()
@@ -1613,7 +1533,7 @@ impl Link {
                     let result = &frame["result"];
                     let usage = super::usage::response_usage(self.provider, result);
                     // The stats exchange is isolated from visible blocks and persisted history.
-                    let delta = if !usage.is_object()
+                    let delta = if !self.discard_after_turn && !usage.is_object()
                         && result["stopReason"] == "end_turn"
                         && turn.cancel_deadline.is_none()
                     {

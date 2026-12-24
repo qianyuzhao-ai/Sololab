@@ -33,7 +33,12 @@ import SololabCore
         }
         clients = connections
         browser = BrowserAccess(store: store, engines: connections.mapValues { $0.core })
-        store.onChangingAgent = { [weak browser] chat in browser?.revoke(chat) }
+        store.onChangingAgent = { [weak browser] chat in
+            chat.attachmentCheckID = nil
+            chat.attachmentConfirmation = nil
+            chat.composerNotice = nil
+            browser?.revoke(chat)
+        }
         for connection in connections.values {
             wireCallbacks(for: connection)
         }
@@ -203,7 +208,21 @@ import SololabCore
         return (probe, false)
     }
 
-    func send(_ chat: Conversation) { clients[chat.agent]?.send(chat) }
+    func send(_ chat: Conversation) { clients[chat.agent]?.handleDraft(.send, in: chat) }
+    func confirmPiAttachments(_ confirmation: PiAttachmentConfirmation, in chat: Conversation) {
+        guard chat.attachmentConfirmation?.id == confirmation.id else { return }
+        chat.attachmentConfirmation = nil
+        guard chat.agent == .pi, let client = clients[.pi], client.id == confirmation.connectionID,
+              chat.draft == confirmation.draft, chat.files == confirmation.files,
+              !chat.isComposerLocked, !chat.syncing, !chat.requestingBrowser else {
+            chat.composerNotice = "草稿或连接已变化，请重新确认附件。"
+            return
+        }
+        // Send the exact preview. Never read text files again after consent.
+        chat.draft = confirmation.review.text
+        chat.files = confirmation.review.imagePaths
+        client.performDraft(confirmation.action, in: chat)
+    }
     func submitAnswers(_ text: String, in chat: Conversation) {
         guard let connection = clients[chat.agent] else {
             chat.blocks.append(.note("当前会话没有可用的 ACP 连接。"))
@@ -211,8 +230,8 @@ import SololabCore
         }
         connection.submitAnswers(text, in: chat)
     }
-    func enqueue(_ chat: Conversation) { clients[chat.agent]?.enqueue(chat) }
-    func interject(_ chat: Conversation) { clients[chat.agent]?.interject(chat) }
+    func enqueue(_ chat: Conversation) { clients[chat.agent]?.handleDraft(.enqueue, in: chat) }
+    func interject(_ chat: Conversation) { clients[chat.agent]?.handleDraft(.interject, in: chat) }
     func interjectQueued(_ promptID: UUID, in chat: Conversation) {
         clients[chat.agent]?.interjectQueued(promptID, in: chat)
     }
@@ -321,6 +340,7 @@ import SololabCore
 
 /// The provider owns its ACP catalog, revision cache, turn observers and approval tokens.
 @MainActor private final class AgentConnection {
+    let id = UUID()
     private let agent: Agent
     private var refreshing = false
     let core: Engine
@@ -500,6 +520,47 @@ import SololabCore
         }
     }
 
+    func handleDraft(_ action: DraftAction, in chat: Conversation) {
+        guard !closed, !chat.syncing, !chat.isComposerLocked, chat.agent == agent,
+              chat.attachmentCheckID == nil, chat.attachmentConfirmation == nil else { return }
+        chat.composerNotice = nil
+        guard agent == .pi, !chat.files.isEmpty else {
+            performDraft(action, in: chat)
+            return
+        }
+        let check = UUID()
+        let draft = chat.draft
+        let files = chat.files
+        chat.attachmentCheckID = check
+        Task { [weak self, weak chat, core] in
+            let result = await Task.detached(priority: .userInitiated) {
+                Result { try core.reviewPiAttachments(text: draft, files: files) }
+            }.value
+            guard let chat, chat.attachmentCheckID == check else { return }
+            chat.attachmentCheckID = nil
+            guard let self, !closed, chat.agent == agent, store?.chats.contains(where: { $0 === chat }) == true,
+                  chat.draft == draft, chat.files == files else { return }
+            switch result {
+            case .success(.none):
+                performDraft(action, in: chat)
+            case .success(.some(let review)):
+                chat.attachmentConfirmation = PiAttachmentConfirmation(
+                    id: check, connectionID: id, draft: draft, files: files, action: action, review: review
+                )
+            case .failure(let error):
+                chat.composerNotice = Self.historyFailureReason(error)
+            }
+        }
+    }
+
+    func performDraft(_ action: DraftAction, in chat: Conversation) {
+        switch action {
+        case .send: send(chat)
+        case .enqueue: enqueue(chat)
+        case .interject: interject(chat)
+        }
+    }
+
     func send(_ chat: Conversation) {
         guard !chat.syncing, !chat.isComposerLocked, chat.agent == agent else { return }
         if chat.running || chat.waiting {
@@ -592,8 +653,10 @@ import SololabCore
         stoppedByUser.remove(chat.id)
         chat.bumpRevision()
         store?.persist(chat)
-        if chat.running {
+        if chat.running && agent != .pi {
             core.cancel(id: chat.id.uuidString)
+        } else if chat.running {
+            chat.composerNotice = "当前无法注入插话，已安排在本轮结束后发送。"
         }
     }
 
@@ -726,6 +789,7 @@ import SololabCore
         observers[id] = Task { [weak self, weak chat] in
             var checkpoint = Date.distantPast
             var submitted = false
+            var holdQueue = false
             while !Task.isCancelled, let self, let chat {
                 if let view = core.takeUpdate(id: id.uuidString) {
                     let changed = view.native != nil && chat.native == nil || submitted != view.submitted
@@ -788,6 +852,12 @@ import SololabCore
                     if !view.uninjectedSteers.isEmpty {
                         for uninjected in view.uninjectedSteers.reversed() {
                             let fallbackItem = QueuedPrompt(text: uninjected.text, files: uninjected.files)
+                            if !uninjected.retryWhenIdle || stoppedByUser.contains(id) {
+                                holdQueue = true
+                                chat.queuedPrompts.insert(fallbackItem, at: 0)
+                                chat.composerNotice = "未能确认插话是否送达，已暂停队列。请核对回复后再发送。"
+                                continue
+                            }
                             if let existing = chat.pendingInterjection {
                                 chat.queuedPrompts.insert(existing, at: 0)
                             }
@@ -948,7 +1018,7 @@ import SololabCore
                         var continuedToNextTurn = false
                         if let interjection = chat.pendingInterjection {
                             chat.pendingInterjection = nil
-                            if !closed && !chat.isExternallyLocked && !view.sessionInUse {
+                            if !closed && !wasStoppedByUser && !holdQueue && !chat.isExternallyLocked && !view.sessionInUse {
                                 if submit(text: interjection.text, rawDraft: interjection.text, files: interjection.files, in: chat, clearsDraft: false) {
                                     continuedToNextTurn = true
                                 } else {
@@ -957,7 +1027,7 @@ import SololabCore
                             } else {
                                 chat.queuedPrompts.insert(interjection, at: 0)
                             }
-                        } else if !wasStoppedByUser && completedNormally && !closed && !chat.queuedPrompts.isEmpty {
+                        } else if !holdQueue && !wasStoppedByUser && completedNormally && !closed && !chat.queuedPrompts.isEmpty {
                             let next = chat.queuedPrompts.removeFirst()
                             if submit(text: next.text, rawDraft: next.text, files: next.files, in: chat, clearsDraft: false) {
                                 continuedToNextTurn = true
@@ -1037,6 +1107,8 @@ import SololabCore
     }
 
     func stop(_ chat: Conversation) {
+        chat.attachmentCheckID = nil
+        chat.attachmentConfirmation = nil
         if let interjection = chat.pendingInterjection {
             chat.pendingInterjection = nil
             chat.queuedPrompts.insert(interjection, at: 0)

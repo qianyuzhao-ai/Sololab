@@ -3,6 +3,7 @@ import Foundation
 @MainActor protocol CoreEngineClient: AnyObject, Sendable {
     var browser: BrowserAccess { get }
     func sync(_ chat: Conversation, checkAccess: Bool) async
+    func confirmPiAttachments(_ confirmation: PiAttachmentConfirmation, in chat: Conversation)
     func send(_ chat: Conversation)
     func submitAnswers(_ text: String, in chat: Conversation)
     func enqueue(_ chat: Conversation)
@@ -24,6 +25,7 @@ import Foundation
 }
 
 extension CoreEngineClient {
+    func confirmPiAttachments(_ confirmation: PiAttachmentConfirmation, in chat: Conversation) {}
     func canSteer(for chat: Conversation) -> Bool { false }
     func cancelSubagent(_ childSessionID: String, in chat: Conversation) {}
     func rewindAndEdit(fromPromptBlockAt blockIndex: Int, cursorID: String, in chat: Conversation) async -> String? {

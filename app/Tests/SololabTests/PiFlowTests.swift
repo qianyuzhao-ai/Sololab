@@ -1,0 +1,161 @@
+import Foundation
+import SololabCore
+import Testing
+@testable import Sololab
+
+@MainActor
+final class PiWorkspace {
+    let root: URL
+    let store: WorkbenchStore
+    let engine: RustCoreEngineClient
+    var chat: Conversation { store.current }
+
+    init() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        self.root = root
+        let fixture = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("core/crates/sololab-core/src/session/pi_fixture.py")
+        let endpoint = root.appendingPathComponent("pi-acp")
+        try FileManager.default.copyItem(at: fixture, to: endpoint)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: endpoint.path)
+        let project = WorkspaceProject(name: "Test", path: root.path)
+        store = WorkbenchStore(chats: [Conversation("测试", .pi, project: project.name)], projects: [project])
+        engine = RustCoreEngineClient(store: store, endpoints: [.pi: endpoint])
+    }
+
+    func close() {
+        engine.shutdown()
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    @discardableResult
+    func write(_ name: String, _ text: String = "") throws -> String {
+        let url = root.appendingPathComponent(name)
+        try text.write(to: url, atomically: true, encoding: .utf8)
+        return url.path
+    }
+
+    var trace: String { (try? String(contentsOf: root.appendingPathComponent("trace"), encoding: .utf8)) ?? "" }
+
+    func wait(until complete: () -> Bool) async throws {
+        for _ in 0..<600 {
+            if complete() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(complete())
+    }
+}
+
+@MainActor struct PiFlowTests {
+    @Test func conversionRequiresConsentAndSendsOnlyWhatWasPreviewed() async throws {
+        let workspace = try PiWorkspace()
+        defer { workspace.close() }
+        let chat = workspace.chat
+        let path = try workspace.write("demo.swift", "let a = 1")
+        let picture = try workspace.write("image.png", "mock png")
+        chat.draft = "  看一下 "
+        chat.files = [path, picture]
+        workspace.engine.send(chat)
+        try await workspace.wait { chat.attachmentConfirmation != nil }
+        #expect(!chat.running && chat.blocks.isEmpty && !workspace.trace.contains("new"))
+        chat.attachmentConfirmation = nil
+        #expect(chat.files == [path, picture] && chat.draft == "  看一下 ")
+        workspace.engine.send(chat)
+        try await workspace.wait { chat.attachmentConfirmation != nil }
+        let confirmation = try #require(chat.attachmentConfirmation)
+        #expect(confirmation.review.textFiles == ["demo.swift"] && confirmation.review.imagePaths == [picture])
+        #expect(confirmation.review.text.contains("let a = 1"))
+        try workspace.write("demo.swift", "changed after preview")
+        workspace.engine.confirmPiAttachments(confirmation, in: chat)
+        try await workspace.wait { !chat.running }
+        #expect(workspace.trace.contains(confirmation.review.text))
+        #expect(!workspace.trace.contains("changed after preview"))
+        #expect(chat.blocks.first == .prompt(confirmation.review.text, ["image.png"], localPaths: [picture]))
+        #expect(chat.draft.isEmpty && chat.files.isEmpty)
+    }
+
+    @Test func mixedResourcesReplayOnlyMatchesTheSentSnapshot() async throws {
+        let workspace = try PiWorkspace()
+        defer { workspace.close() }
+        try workspace.write("resources")
+        let chat = workspace.chat
+        let files = try [workspace.write("测试 file.swift", "let a = 1\r\n"), workspace.write("image.png", "image"),
+                         workspace.write("more.md", "[Embedded Context] not a path\n")]
+        chat.draft = "inspect"
+        chat.files = files
+        workspace.engine.send(chat)
+        try await workspace.wait { chat.attachmentCheckID == nil && !chat.running }
+        let native = try #require(chat.native)
+        let original = try #require(chat.blocks.first)
+        #expect(chat.attachmentConfirmation == nil)
+        try FileManager.default.removeItem(atPath: files[0])
+        try workspace.write("more.md", "changed")
+        workspace.engine.releaseSession(chat)
+        await workspace.engine.sync(chat)
+        #expect(chat.syncError == nil && chat.blocks.first == original && chat.native == native)
+        let replay = workspace.root.appendingPathComponent("replay")
+        let sent = try String(contentsOf: replay, encoding: .utf8)
+        try workspace.write("replay", sent.replacingOccurrences(of: "let a = 1", with: "let a = 2"))
+        chat.draft = "保留"
+        await workspace.engine.sync(chat)
+        #expect(chat.syncError != nil && chat.blocks.first == original && chat.draft == "保留")
+    }
+
+    @Test(arguments: ["demo.mp3", "archive.bin", "large.txt", "test.png"])
+    func unsupportedInputsAreNamedAndKept(file: String) async throws {
+        let workspace = try PiWorkspace()
+        defer { workspace.close() }
+        try workspace.write("no-image")
+        let content = file == "large.txt" ? String(repeating: "x", count: 262145) : "x\0"
+        let path = try workspace.write(file, content)
+        let chat = workspace.chat
+        chat.draft = "check"
+        chat.files = [path]
+        workspace.engine.send(chat)
+        try await workspace.wait { chat.attachmentCheckID == nil }
+        #expect(chat.composerNotice?.contains(file) == true)
+        #expect(chat.files == [path] && chat.draft == "check" && !chat.running && chat.blocks.isEmpty)
+        #expect(!workspace.trace.contains("new"))
+    }
+
+    @Test(arguments: ["injected", "late", "promptRequired", "failed"])
+    func piSteeringNeverCancelsOrDuplicates(outcome: String) async throws {
+        let workspace = try PiWorkspace()
+        defer { workspace.close() }
+        let chat = workspace.chat
+        chat.draft = "hold"
+        workspace.engine.send(chat)
+        try await workspace.wait { chat.blocks.contains(.prose("working")) }
+        #expect(workspace.engine.canSteer(for: chat))
+        chat.draft = outcome
+        workspace.engine.interject(chat)
+        try await workspace.wait { !chat.running }
+        let frames = workspace.trace.components(separatedBy: "\n")
+        #expect(!frames.contains("cancel"))
+        #expect(frames.filter { $0 == "initialize" }.count == 1)
+        #expect(frames.filter { $0 == "steering" }.count == 1)
+        #expect(frames.filter { $0 == outcome }.count == (outcome == "promptRequired" ? 1 : 0))
+        if outcome == "failed" {
+            #expect(chat.queuedPrompts.map(\.text) == ["failed"])
+        } else {
+            #expect(chat.blocks.filter { $0 == .prompt(outcome, []) }.count == 1)
+        }
+    }
+
+    @Test func explicitStopKeepsTheQueue() async throws {
+        let workspace = try PiWorkspace()
+        defer { workspace.close() }
+        let chat = workspace.chat
+        chat.draft = "hold"
+        workspace.engine.send(chat)
+        try await workspace.wait { chat.blocks.contains(.prose("working")) }
+        chat.draft = "next"
+        workspace.engine.enqueue(chat)
+        workspace.engine.stop(chat)
+        try await workspace.wait { !chat.running }
+        #expect(chat.queuedPrompts.map(\.text) == ["next"])
+        #expect(workspace.trace.contains("cancel") && !workspace.trace.contains("next"))
+    }
+}
