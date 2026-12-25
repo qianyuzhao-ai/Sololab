@@ -174,6 +174,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Sendable {
     case translateScreenshot
     case newUngroupedChat
     case toggleSidebar
+    case toggleRightSidebar
     case toggleSessionSummary
     case openDesignLab
 
@@ -185,7 +186,8 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Sendable {
         case .captureScreenshot: "区域截图与标注"
         case .translateScreenshot: "截图即翻译"
         case .newUngroupedChat: "新建无项目分组聊天"
-        case .toggleSidebar: "折叠 / 展开侧边栏"
+        case .toggleSidebar: "折叠 / 展开左侧栏"
+        case .toggleRightSidebar: "显示 / 隐藏右侧栏"
         case .toggleSessionSummary: "打开 / 关闭会话摘要"
         case .openDesignLab: "打开设计系统规范总览"
         }
@@ -198,6 +200,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Sendable {
         case .translateScreenshot: "框选松手后立即撤除遮罩并弹出 DeepSeek Flash 悬浮快译卡片"
         case .newUngroupedChat: "在顶部无项目分组中快速新建空白会话"
         case .toggleSidebar: "切换左侧项目与历史会话栏的显示状态"
+        case .toggleRightSidebar: "查看会话改动、项目文件与对话大纲"
         case .toggleSessionSummary: "在顶栏下方展开或收起当前会话的工作区、用量与活跃后台进程摘要"
         case .openDesignLab: "查看 DESIGN.md 语义令牌、Liquid Glass 材质与组件状态矩阵"
         }
@@ -215,6 +218,8 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Sendable {
             ShortcutBinding(key: "n", keyCode: UInt16(kVK_ANSI_N), modifiers: [.command])
         case .toggleSidebar:
             ShortcutBinding(key: "s", keyCode: UInt16(kVK_ANSI_S), modifiers: [.command, .control])
+        case .toggleRightSidebar:
+            ShortcutBinding(key: "i", keyCode: UInt16(kVK_ANSI_I), modifiers: [.option, .command])
         case .toggleSessionSummary:
             ShortcutBinding(key: "i", keyCode: UInt16(kVK_ANSI_I), modifiers: [.option])
         case .openDesignLab:

@@ -122,6 +122,10 @@ extension Agent {
     private enum Key {
         static let appearance = "settings.appearance.v1"
         static let defaultAgent = "settings.defaultAgent.v1"
+        static let rightPresented = "settings.rightSidebar.presented.v1"
+        static let rightWidth = "settings.rightSidebar.width.v1"
+        static let rightTab = "settings.rightSidebar.tab.v1"
+        static let showHiddenFiles = "settings.rightSidebar.showHidden.v1"
         static let autoFollowOutput = "settings.autoFollowOutput.v1"
         static let sendShortcut = "settings.sendShortcut.v1"
         static let autoRefreshHistory = "settings.autoRefreshHistory.v1"
@@ -175,6 +179,27 @@ extension Agent {
                 defaults.set(defaultAgent.rawValue, forKey: Key.defaultAgent)
             }
         }
+    }
+
+    var isRightSidebarPresented: Bool {
+        didSet { defaults.set(isRightSidebarPresented, forKey: Key.rightPresented) }
+    }
+
+    private var storedRightWidth: CGFloat
+    var rightSidebarWidth: CGFloat {
+        get { storedRightWidth }
+        set {
+            storedRightWidth = RightSidebarLayout.clampedWidth(newValue)
+            defaults.set(Double(storedRightWidth), forKey: Key.rightWidth)
+        }
+    }
+
+    var rightSidebarTab: RightSidebarTab {
+        didSet { defaults.set(rightSidebarTab.rawValue, forKey: Key.rightTab) }
+    }
+
+    var showHiddenWorkspaceFiles: Bool {
+        didSet { defaults.set(showHiddenWorkspaceFiles, forKey: Key.showHiddenFiles) }
     }
 
     var autoFollowOutput: Bool {
@@ -340,6 +365,12 @@ extension Agent {
         self.appearance = defaults.string(forKey: Key.appearance).flatMap(AppearanceMode.init(rawValue:)) ?? .system
         let savedAgent = defaults.string(forKey: Key.defaultAgent).flatMap(Agent.init(rawValue:))
         self.defaultAgent = (savedAgent?.isACPIntegrated == true ? savedAgent : nil) ?? .agy
+        self.isRightSidebarPresented = defaults.bool(forKey: Key.rightPresented)
+        self.storedRightWidth = RightSidebarLayout.clampedWidth(
+            defaults.object(forKey: Key.rightWidth) as? Double ?? DS.Size.rightSidebarWidth
+        )
+        self.rightSidebarTab = defaults.string(forKey: Key.rightTab).flatMap(RightSidebarTab.init(rawValue:)) ?? .changes
+        self.showHiddenWorkspaceFiles = defaults.bool(forKey: Key.showHiddenFiles)
         self.autoFollowOutput = defaults.object(forKey: Key.autoFollowOutput) as? Bool ?? true
         self.sendShortcut = defaults.string(forKey: Key.sendShortcut).flatMap(SendShortcut.init(rawValue:)) ?? .returnKey
         self.autoRefreshHistory = defaults.object(forKey: Key.autoRefreshHistory) as? Bool ?? true
