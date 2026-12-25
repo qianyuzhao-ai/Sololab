@@ -339,18 +339,21 @@ roles:
     sidebar-min-width: 200
     sidebar-max-width: 360
     resize-handle-width: 6
-    right-sidebar-width: 280
-    right-sidebar-min-width: 240
-    right-sidebar-max-width: 420
-    right-sidebar-overlay-threshold: 760
-    dual-sidebar-min-width: 1040
+    four-column-min-width: 1440
+    embedded-tree-auto-collapse-width: 960
+    right-panel-maximize-threshold: 720
+    conversation-split-default-width: 404
+    conversation-split-min-width: 320
+    conversation-split-max-width: 580
+    right-panel-min-width: 394
+    embedded-tree-width: 248
+    embedded-tree-min-width: 200
+    embedded-tree-max-width: 340
+    workbench-tabbar-height: 40
+    workbench-subheader-height: 38
+    launchpad-max-width: 560
     inspector-reading-min-width: 520
-    right-sidebar-overlay-inset: 64
-    right-sidebar-inline-preview-height: 220
-    right-sidebar-preview-min-height: 112
     right-sidebar-indicator: 6
-    workspace-preview-sheet-width: 860
-    workspace-preview-sheet-height: 600
     workspace-preview-line-height: 20
     workspace-preview-gutter-width: 56
     workspace-preview-find-width: 240
@@ -589,9 +592,9 @@ Screen capture freezes all displays behind **capture-scrim** outside the active 
 
 ## Workspace Inspector
 
-The inspector uses **right-sidebar-width** between **right-sidebar-min-width** and **right-sidebar-max-width**. At **dual-sidebar-min-width** the two sidebars can coexist. Preserve **inspector-reading-min-width** for the transcript where possible. Below **right-sidebar-overlay-threshold** float the inspector with **glass-floating**, **shadow-popover** and **right-sidebar-overlay-inset** of exposed canvas.
+The docked multi-tab right workbench splits beside the conversation column, sizing the left conversation pane at **conversation-split-default-width** between **conversation-split-min-width** and **conversation-split-max-width** while preserving at least **right-panel-min-width** for the right workbench (and **inspector-reading-min-width** when the right workbench is closed). At **four-column-min-width** the left session sidebar, conversation pane, active tab stage, and embedded workspace tree can coexist; below **embedded-tree-auto-collapse-width** the embedded tree folds first, and below **right-panel-maximize-threshold** an open right workbench expands inline without floating scrims.
 
-Use **right-sidebar-indicator** for quiet activity dots and **status-permission** for a pending approval. Size compact previews with **right-sidebar-inline-preview-height** and **right-sidebar-preview-min-height**. The wide reader uses **workspace-preview-sheet-width** and **workspace-preview-sheet-height**, with **workspace-preview-line-height** and **workspace-preview-gutter-width** for aligned source and diff rows. Use **workspace-preview-find-width** for the inline source search field.
+Size the right workbench header strip with **workbench-tabbar-height** and secondary breadcrumb/mode bars with **workbench-subheader-height**, centering the browser-style new-tab launchpad within **launchpad-max-width** and sizing the collapsible file tree at **embedded-tree-width** (**embedded-tree-min-width** to **embedded-tree-max-width**). Use **right-sidebar-indicator** for quiet activity and Git status dots, **status-permission** for pending approvals, **workspace-preview-line-height** and **workspace-preview-gutter-width** for aligned source and diff rows, and **workspace-preview-find-width** for the inline source search field.
 
 ## Session Summary Popover
 

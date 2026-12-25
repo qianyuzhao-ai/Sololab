@@ -123,8 +123,9 @@ extension Agent {
         static let appearance = "settings.appearance.v1"
         static let defaultAgent = "settings.defaultAgent.v1"
         static let rightPresented = "settings.rightSidebar.presented.v1"
-        static let rightWidth = "settings.rightSidebar.width.v1"
-        static let rightTab = "settings.rightSidebar.tab.v1"
+        static let conversationSplitWidth = "settings.rightWorkbench.chatWidth.v1"
+        static let embeddedTreeWidth = "settings.rightWorkbench.treeWidth.v1"
+        static let embeddedTreePresented = "settings.rightWorkbench.treePresented.v1"
         static let showHiddenFiles = "settings.rightSidebar.showHidden.v1"
         static let autoFollowOutput = "settings.autoFollowOutput.v1"
         static let sendShortcut = "settings.sendShortcut.v1"
@@ -185,17 +186,26 @@ extension Agent {
         didSet { defaults.set(isRightSidebarPresented, forKey: Key.rightPresented) }
     }
 
-    private var storedRightWidth: CGFloat
-    var rightSidebarWidth: CGFloat {
-        get { storedRightWidth }
+    private var storedConversationSplitWidth: CGFloat
+    var conversationSplitWidth: CGFloat {
+        get { storedConversationSplitWidth }
         set {
-            storedRightWidth = RightSidebarLayout.clampedWidth(newValue)
-            defaults.set(Double(storedRightWidth), forKey: Key.rightWidth)
+            storedConversationSplitWidth = RightSidebarLayout.clampedConversationWidth(newValue)
+            defaults.set(Double(storedConversationSplitWidth), forKey: Key.conversationSplitWidth)
         }
     }
 
-    var rightSidebarTab: RightSidebarTab {
-        didSet { defaults.set(rightSidebarTab.rawValue, forKey: Key.rightTab) }
+    private var storedEmbeddedTreeWidth: CGFloat
+    var embeddedTreeWidth: CGFloat {
+        get { storedEmbeddedTreeWidth }
+        set {
+            storedEmbeddedTreeWidth = RightSidebarLayout.clampedEmbeddedTreeWidth(newValue)
+            defaults.set(Double(storedEmbeddedTreeWidth), forKey: Key.embeddedTreeWidth)
+        }
+    }
+
+    var isEmbeddedTreePresented: Bool {
+        didSet { defaults.set(isEmbeddedTreePresented, forKey: Key.embeddedTreePresented) }
     }
 
     var showHiddenWorkspaceFiles: Bool {
@@ -366,10 +376,13 @@ extension Agent {
         let savedAgent = defaults.string(forKey: Key.defaultAgent).flatMap(Agent.init(rawValue:))
         self.defaultAgent = (savedAgent?.isACPIntegrated == true ? savedAgent : nil) ?? .agy
         self.isRightSidebarPresented = defaults.bool(forKey: Key.rightPresented)
-        self.storedRightWidth = RightSidebarLayout.clampedWidth(
-            defaults.object(forKey: Key.rightWidth) as? Double ?? DS.Size.rightSidebarWidth
+        self.storedConversationSplitWidth = RightSidebarLayout.clampedConversationWidth(
+            defaults.object(forKey: Key.conversationSplitWidth) as? Double ?? DS.Size.conversationSplitDefaultWidth
         )
-        self.rightSidebarTab = defaults.string(forKey: Key.rightTab).flatMap(RightSidebarTab.init(rawValue:)) ?? .changes
+        self.storedEmbeddedTreeWidth = RightSidebarLayout.clampedEmbeddedTreeWidth(
+            defaults.object(forKey: Key.embeddedTreeWidth) as? Double ?? DS.Size.embeddedTreeWidth
+        )
+        self.isEmbeddedTreePresented = defaults.object(forKey: Key.embeddedTreePresented) as? Bool ?? true
         self.showHiddenWorkspaceFiles = defaults.bool(forKey: Key.showHiddenFiles)
         self.autoFollowOutput = defaults.object(forKey: Key.autoFollowOutput) as? Bool ?? true
         self.sendShortcut = defaults.string(forKey: Key.sendShortcut).flatMap(SendShortcut.init(rawValue:)) ?? .returnKey
