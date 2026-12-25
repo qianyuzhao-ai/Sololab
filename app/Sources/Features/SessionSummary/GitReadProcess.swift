@@ -69,9 +69,21 @@ final class GitReadProcess: @unchecked Sendable {
         }
     }
 
+    /// Foundation Pipe descriptors have no close-on-exec flag by default. A concurrent
+    /// long-lived ACP process must not keep Git's stdin or stdout open after our copy closes.
+    /// Process duplicates the requested descriptors onto standard input/output for Git.
+    static func isolatedPipe() throws -> Pipe {
+        let pipe = Pipe()
+        for end in [pipe.fileHandleForWriting, pipe.fileHandleForReading] {
+            guard fcntl(end.fileDescriptor, F_SETFD, FD_CLOEXEC) == 0 else { throw Failure.unavailable }
+        }
+        return pipe
+    }
+
     private func execute(_ request: Request, directory: String, timeout: TimeInterval) throws -> Output {
-        let output = Pipe()
-        let input = Pipe()
+        let output = try Self.isolatedPipe()
+        let input: Pipe?
+        if case .ignored = request { input = try Self.isolatedPipe() } else { input = nil }
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
         process.arguments = ["--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false",
                              "-c", "core.untrackedCache=false", "-c", "submodule.recurse=false",
@@ -86,7 +98,7 @@ final class GitReadProcess: @unchecked Sendable {
         process.environment = environment
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
-        if case .ignored = request { process.standardInput = input }
+        if let input { process.standardInput = input }
         else { process.standardInput = FileHandle.nullDevice }
 
         try lock.withLock {
@@ -101,7 +113,7 @@ final class GitReadProcess: @unchecked Sendable {
             timer.cancel()
             lock.withLock { finished = true }
         }
-        if case let .ignored(paths) = request {
+        if case let .ignored(paths) = request, let input {
             let writer = input.fileHandleForWriting
             DispatchQueue.global(qos: .utility).async {
                 defer { try? writer.close() }

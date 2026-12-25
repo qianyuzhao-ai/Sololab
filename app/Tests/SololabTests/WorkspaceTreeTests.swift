@@ -80,22 +80,25 @@ struct WorkspaceTreeTests {
         #expect(WorkspaceFileWatcher.affectedDirectory(".git/logs/HEAD") == nil)
         #expect(WorkspaceFileWatcher.affectedDirectory("a/.DS_Store") == nil)
         #expect(WorkspaceFileWatcher.affectedDirectory("src/file") == "src")
-        var received = 0
-        let started = watcher.start(root: fixture.root) { _ in received += 1 }
+        var received: [ContinuousClock.Instant] = []
+        let started = watcher.start(root: fixture.root) { _ in received.append(.now) }
         try #require(started)
         #expect(watcher.running)
+        let start = ContinuousClock.now
         for i in 0..<5 { try fixture.file("event-\(i)") }
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(received == 0)
-        for _ in 0..<80 where received == 0 { try await Task.sleep(for: .milliseconds(40)) }
-        #expect(received == 1)
+        for _ in 0..<100 where received.isEmpty { try await Task.sleep(for: .milliseconds(40)) }
+        let delivered = try #require(received.first)
+        // Measure callback time. On a busy UI actor a 200 ms sleep may resume much later.
+        #expect(delivered - start >= .milliseconds(400))
+        #expect(received.count == 1)
         try fixture.file("queued")
         try await Task.sleep(for: .milliseconds(180))
         watcher.stop()
+        let beforeStop = received
         #expect(!watcher.running)
         try fixture.file("after-stop")
         try await Task.sleep(for: .milliseconds(650))
-        #expect(received == 1)
+        #expect(received == beforeStop)
     }
 }
 

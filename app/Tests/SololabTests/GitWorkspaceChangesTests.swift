@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 @testable import Sololab
@@ -117,6 +118,14 @@ struct GitWorkspaceChangesTests {
 }
 
 extension GitWorkspaceChangesTests {
+    @Test func unrelatedProcessesCannotInheritGitPipes() throws {
+        let pipe = try GitReadProcess.isolatedPipe()
+        for handle in [pipe.fileHandleForReading, pipe.fileHandleForWriting] {
+            let flags = fcntl(handle.fileDescriptor, F_GETFD)
+            #expect(flags >= 0 && flags & FD_CLOEXEC != 0)
+        }
+    }
+
     @Test func timedOutIgnorePipeDoesNotPreventTheNextRead() async throws {
         let fixture = try InspectorFixture()
         defer { fixture.remove() }
