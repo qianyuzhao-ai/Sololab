@@ -89,9 +89,17 @@ extension GitWorkspaceInspector {
 
     static func ignored(_ paths: [String], in root: URL) async throws -> Set<String> {
         guard !paths.isEmpty else { return [] }
-        let result = try await GitReadProcess.run(.ignored(paths), directory: root.path)
+        // check-ignore parses a leading colon as pathspec magic even on NUL-delimited
+        // stdin. A relative prefix keeps every name literal, including ":!" and ":(glob)".
+        let literal = paths.map { $0.hasPrefix(":") ? "./" + $0 : $0 }
+        let result = try await GitReadProcess.run(.ignored(literal), directory: root.path)
         guard result.status == 0 || result.status == 1 else { throw GitReadProcess.Failure.unavailable }
-        return Set(result.text.split(separator: "\0").map { String($0.hasSuffix("/") ? $0.dropLast() : $0) })
+        return Set(result.text.split(separator: "\0").map { item in
+            var name = item
+            if name.hasPrefix("./") { name = name.dropFirst(2) }
+            if name.hasSuffix("/") { name = name.dropLast() }
+            return String(name)
+        })
     }
 
     private struct Numstat {

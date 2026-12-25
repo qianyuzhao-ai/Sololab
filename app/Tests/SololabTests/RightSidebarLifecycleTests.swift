@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 @testable import Sololab
@@ -144,5 +145,69 @@ extension RightSidebarLifecycleTests {
         #expect(!controller.watcher.running)
         controller.setActive(true)
         try await waitUntil { controller.tree.matches.first?.name == "code.txt" }
+    }
+}
+
+extension RightSidebarLifecycleTests {
+    // Inspect only this test process's direct Git children, scoped to this test's own
+    // temporary repository. Other tests may be running independent queries concurrently.
+    nonisolated private static func gitChildren(in root: URL) -> Set<pid_t> {
+        var children = [pid_t](repeating: 0, count: 128)
+        let count = children.withUnsafeMutableBytes { proc_listchildpids(getpid(), $0.baseAddress, Int32($0.count)) }
+        guard count > 0 else { return [] }
+        return Set(children.prefix(Int(count)).filter { pid in
+            var name = [UInt8](repeating: 0, count: 64)
+            let length = name.withUnsafeMutableBytes { proc_name(pid, $0.baseAddress, UInt32($0.count)) }
+            guard length > 0, String(decoding: name.prefix(Int(length)), as: UTF8.self) == "git" else { return false }
+            var info = proc_vnodepathinfo()
+            let size = Int32(MemoryLayout.size(ofValue: info))
+            guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return false }
+            let cwd = withUnsafeBytes(of: &info.pvi_cdir.vip_path) {
+                String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self)
+            }
+            return URL(fileURLWithPath: cwd).standardizedFileURL.path == root.standardizedFileURL.path
+        })
+    }
+
+    nonisolated private static func populate(_ fixture: InspectorFixture) async throws {
+        try fixture.repository()
+        for n in 0..<4_000 {
+            try Data().write(to: fixture.root.appendingPathComponent("untracked-\(n)"))
+        }
+    }
+
+    @Test func closingWithALiveGitChildStopsQueriesAndFurtherFileEvents() async throws {
+        let fixture = try InspectorFixture()
+        defer { fixture.remove() }
+        try await Self.populate(fixture)
+        let controller = RightSidebarController()
+        defer { controller.close() }
+        controller.bind(.init(chatID: UUID(), path: fixture.root.path, missing: false),
+                        tab: .changes, hidden: false, active: true)
+        controller.setScope(.git)
+        var observed = Set<pid_t>()
+        for _ in 0..<6 where observed.isEmpty {
+            for _ in 0..<200 {
+                observed = Self.gitChildren(in: fixture.root)
+                if !observed.isEmpty { break }
+                try await Task.sleep(for: .milliseconds(1))
+            }
+            if observed.isEmpty { controller.refresh() }
+        }
+        try #require(!observed.isEmpty)
+        #expect(controller.watcher.running)
+        controller.close()
+        #expect(!controller.watcher.running)
+        try await waitUntil { Self.gitChildren(in: fixture.root).isEmpty }
+        try fixture.file("after-close.swift")
+        var residual = Set<pid_t>()
+        let until = ContinuousClock.now + .milliseconds(2_200)
+        while ContinuousClock.now < until {
+            residual.formUnion(Self.gitChildren(in: fixture.root))
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(residual.isEmpty)
+        #expect(controller.git == .idle)
+        #expect(!controller.watcher.running)
     }
 }

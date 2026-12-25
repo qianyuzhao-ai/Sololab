@@ -115,3 +115,33 @@ struct GitWorkspaceChangesTests {
         await #expect(throws: CancellationError.self) { _ = try await task.value }
     }
 }
+
+extension GitWorkspaceChangesTests {
+    @Test func timedOutIgnorePipeDoesNotPreventTheNextRead() async throws {
+        let fixture = try InspectorFixture()
+        defer { fixture.remove() }
+        try fixture.repository()
+        try fixture.file(".gitignore", "generated/\n")
+        let requests = (0..<12_000).map { "generated/\($0)" }
+        do {
+            _ = try await GitReadProcess.run(.ignored(requests), directory: fixture.root.path, timeout: 0)
+            Issue.record("超时读取应及时终止")
+        } catch GitReadProcess.Failure.timeout {}
+        let next = try await GitWorkspaceInspector.ignored(["generated/", "code.txt"], in: fixture.root)
+        #expect(next == ["generated"])
+    }
+
+    @Test func gitIgnoreAcceptsLiteralPunctuationAndLineBreaks() async throws {
+        let fixture = try InspectorFixture()
+        defer { fixture.remove() }
+        try fixture.repository()
+        try fixture.file(".gitignore", "*.tmp\n")
+        for name in [":(glob)literal.txt", ":!example.tmp", "two\nlines.tmp", "name?[1].txt"] {
+            try fixture.file(name)
+        }
+        let reader = try #require(WorkspaceDirectoryReader(path: fixture.root.path))
+        let files = try await reader.children(of: [""])[""] ?? []
+        #expect(Set(files.filter(\.ignored).map(\.name)) == [":!example.tmp", "two\nlines.tmp"])
+        #expect(files.contains { $0.name == ":(glob)literal.txt" })
+    }
+}
