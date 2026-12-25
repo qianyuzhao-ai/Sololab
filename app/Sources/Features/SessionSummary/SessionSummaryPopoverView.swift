@@ -196,6 +196,8 @@ struct SessionSummaryPopoverView: View {
                 .buttonStyle(.plain)
                 .fixedSize()
                 .help("在右侧栏查看 Git 未提交改动")
+                .accessibilityLabel("查看 \(status.dirtyFileCount) 个未提交改动")
+                .accessibilityIdentifier("summary-git-changes")
             }
         case let .unavailable(reason):
             Text("Git 不可用")

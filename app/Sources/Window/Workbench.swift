@@ -171,10 +171,11 @@ struct Workbench: View {
                                 controller: sessionSummary,
                                 engine: engine,
                                 showGitChanges: {
-                                    sessionSummary.setPresented(false, chat: current, workspacePath: store.resolvedWorkspacePath(for: current))
-                                    settings.rightSidebarTab = .changes
-                                    inspector.setScope(.git)
-                                    presentInspector(true)
+                                    withAnimation(DS.Motion.resolved(DS.Motion.panel, reduceMotion: reduced)) {
+                                        inspector.showGitChanges(from: sessionSummary, chat: current,
+                                                                 path: store.resolvedWorkspacePath(for: current),
+                                                                 settings: settings)
+                                    }
                                 }
                             )
                         }
@@ -310,13 +311,16 @@ struct Workbench: View {
                     .padding(.trailing, presented && !drawer ? width : 0)
 
                 if drawer && presented {
-                    Rectangle()
-                        .fill(DS.Color.surfaceHover)
-                        .contentShape(Rectangle())
-                        .onTapGesture { presentInspector(false) }
-                        .accessibilityLabel("关闭右侧栏")
-                        .accessibilityAddTraits(.isButton)
-                        .transition(.opacity)
+                    Button {
+                        presentInspector(false)
+                    } label: {
+                        Rectangle()
+                            .fill(DS.Color.surfaceHover)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("关闭右侧栏")
+                    .transition(.opacity)
                 }
 
                 if presented {

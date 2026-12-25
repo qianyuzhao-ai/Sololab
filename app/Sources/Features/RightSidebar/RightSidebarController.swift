@@ -116,6 +116,18 @@ struct InspectorSelection: Equatable, Sendable {
         refreshTab()
     }
 
+    func showGitChanges(from summary: SessionSummaryController, chat: Conversation,
+                        path: String?, settings: AppSettings) {
+        summary.setPresented(false, chat: chat, workspacePath: path)
+        settings.rightSidebarTab = .changes
+        if scope == .git && tab == .changes {
+            refreshTab()
+        } else {
+            setScope(.git)
+        }
+        settings.isRightSidebarPresented = true
+    }
+
     func setScope(_ next: InspectorScope) {
         guard scope != next else { return }
         scope = next

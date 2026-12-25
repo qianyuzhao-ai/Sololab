@@ -60,6 +60,14 @@ import Testing
             try await Task.sleep(for: .milliseconds(480))
             host.layoutSubtreeIfNeeded()
         }
+        func shortcut(_ characters: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = []) throws -> Bool {
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                                                     timestamp: ProcessInfo.processInfo.systemUptime,
+                                                     windowNumber: window.windowNumber, context: nil,
+                                                     characters: characters, charactersIgnoringModifiers: characters,
+                                                     isARepeat: false, keyCode: keyCode))
+            return window.performKeyEquivalent(with: event)
+        }
         func snapshot(_ name: String) throws {
             guard let path = ProcessInfo.processInfo.environment["SOLOLAB_TEST_SNAPSHOTS"] else { return }
             let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
@@ -106,6 +114,92 @@ import Testing
                 #expect(frame.maxX < size.width - DS.Size.rightSidebarMinWidth, "内嵌侧栏不能遮挡输入框")
             }
         }
+        func click(_ view: NSView, at point: NSPoint) throws {
+            let hostWindow = try #require(view.window)
+            try #require(view.hitTest(view.convert(point, to: view.superview)) != nil)
+            let location = view.convert(point, to: nil)
+            func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
+                try #require(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                                                timestamp: ProcessInfo.processInfo.systemUptime,
+                                                windowNumber: hostWindow.windowNumber, context: nil,
+                                                eventNumber: 1, clickCount: 1, pressure: 1))
+            }
+            hostWindow.sendEvent(try mouse(.leftMouseDown))
+            hostWindow.sendEvent(try mouse(.leftMouseUp))
+        }
+        // SwiftUI gesture recognizers need an ordered window to dispatch mouse events.
+        // Keep it transparent and offscreen, and never activate the test application.
+        func prepare(_ window: NSWindow) {
+            window.alphaValue = 0
+            window.setFrameOrigin(NSPoint(x: -12000, y: -12000))
+            window.orderFront(nil)
+        }
+        prepare(window)
+        defer { window.orderOut(nil) }
+        try await settle()
+        let toolbar = try #require(window.toolbar)
+        #expect(toolbar.items.contains { $0.toolTip == "隐藏右侧栏  ⌥⌘I" })
+        let toggle = try shortcut("i", keyCode: 34, modifiers: [.option, .command])
+        try await settle()
+        #expect(toggle && !settings.isRightSidebarPresented)
+        #expect(inspector.workspace == nil && !inspector.watcher.running)
+        let buttonView = try #require(toolbar.items.first { $0.label == "显示右侧栏" }?.view)
+        try click(buttonView, at: NSPoint(x: buttonView.bounds.midX, y: buttonView.bounds.midY))
+        try await settle()
+        #expect(settings.isRightSidebarPresented)
+        window.setContentSize(NSSize(width: 660, height: 680))
+        try await settle()
+        let escape = try shortcut("\u{1b}", keyCode: 53)
+        try await settle()
+        #expect(escape && !settings.isRightSidebarPresented)
+        let custom = ShortcutBinding(key: "i", keyCode: 34, modifiers: [.command, .shift])
+        try settings.shortcuts.setBinding(custom, for: .toggleRightSidebar).get()
+        try await settle()
+        #expect(toolbar.items.contains { $0.toolTip == "显示右侧栏  ⇧⌘I" })
+        let rebound = try shortcut("i", keyCode: 34, modifiers: [.shift, .command])
+        try await settle()
+        #expect(rebound && settings.isRightSidebarPresented)
+        try click(host, at: NSPoint(x: DS.Space.lg, y: host.bounds.midY))
+        try await settle()
+        #expect(!settings.isRightSidebarPresented)
+        window.setContentSize(NSSize(width: 840, height: 680))
+        settings.isRightSidebarPresented = true
+        try await settle()
+        let left = try shortcut("s", keyCode: 1, modifiers: [.command, .control])
+        try await settle()
+        #expect(left && !settings.isRightSidebarPresented)
+        let popover = SessionSummaryController()
+        defer { popover.shutdown() }
+        popover.setPresented(true, chat: chat, workspacePath: fixture.root.path)
+        let content = SessionSummaryPopoverView(chat: chat, store: store, projectInfo: store.workspaceProjects.first,
+                                                controller: popover, showGitChanges: {
+            inspector.showGitChanges(from: popover, chat: chat, path: fixture.root.path, settings: settings)
+        })
+        let popoverHost = NSHostingView(rootView: content)
+        let popoverWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 410, height: 620),
+                                     styleMask: .borderless, backing: .buffered, defer: false)
+        popoverWindow.contentView = popoverHost
+        prepare(popoverWindow)
+        defer { popoverWindow.orderOut(nil); popoverWindow.contentView = nil }
+        try await settle()
+        popoverHost.layoutSubtreeIfNeeded()
+        guard case let .repository(status) = popover.gitState else {
+            Issue.record("摘要未载入测试仓库")
+            return
+        }
+        #expect(status.dirtyFileCount == 3)
+        // Center of the count in this fixture's two-line workspace card.
+        try click(popoverHost, at: NSPoint(x: popoverHost.bounds.width - 44,
+                                            y: popoverHost.isFlipped ? 126 : popoverHost.bounds.height - 126))
+        try await settle()
+        #expect(!popover.isPresented)
+        #expect(settings.isRightSidebarPresented && settings.rightSidebarTab == .changes)
+        #expect(inspector.scope == .git)
+        inspector.setActive(true)
+        try await settle()
+        #expect(inspector.git.files.count == 3)
+        settings.rightSidebarTab = .files
+        try await settle()
         store.current = second
         try await settle()
         #expect(settings.isRightSidebarPresented)
