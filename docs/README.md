@@ -40,6 +40,7 @@
 | [Google Antigravity（反重力）深度适配计划书](./V2/antigravity-adaptation.md) | 目录软链接对齐、热连接驻留与权限无缝切换、Neon/Carbon/Orchestrator 模型分组、同工具分步审批、`/grill-me` 问卷及 GFM Alerts / Carousel / `file://` 渲染规划 |
 | [Pi 深度适配计划书](./V2/pi-adaptation.md) | 本地历史同步保留与热驻留 `/session` 低开销统计、启动提速与 Startup Info 收纳、API 多模型可搜索 Popover 与按需思考探测、`embeddedContext` 与 `_session/steering`、TypeScript 扩展生态兼容与漂移防护规划 |
 | [右侧栏内容、交互与验收](./V2/right-sidebar.md) | 原生 Inspector 三档窄窗自适应（兼容 `480×460`）、「变更 · 文件 · 大纲」三标签交互、与顶栏摘要轻联动、模态宽幅阅读 Sheet（Unified/Split Diff 与选行引用）及展开期按需 `FSEvents` 刷新与回归验收 |
+| [内置浏览器方案](./V2/built-in-browser.md) | 参考 Antigravity 桌面 App，规划对话旁的多标签浏览、截图标注与引用、Agent 专属任务页、登录接管，以及与既有 Chrome 授权的共存方式 |
 
 ---
 
