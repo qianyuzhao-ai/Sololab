@@ -5,84 +5,99 @@ import Testing
 
 @MainActor struct RightSidebarLifecycleTests {
     private func waitUntil(_ ready: () -> Bool) async throws {
-        for _ in 0..<120 where !ready() { try await Task.sleep(for: .milliseconds(25)) }
+        for _ in 0..<140 where !ready() { try await Task.sleep(for: .milliseconds(25)) }
         try #require(ready())
     }
 
-    @Test func inspectorRefreshesOnlyActiveTabAndStopsOnCloseOrBackground() async throws {
+    @Test func workbenchRefreshesTreeGitDotsAndOpenTabsThenStopsOnCloseOrBackground() async throws {
         let fixture = try InspectorFixture()
         defer { fixture.remove() }
         try fixture.repository()
         let controller = RightSidebarController()
         defer { controller.close() }
         let context = InspectorWorkspace(chatID: UUID(), path: fixture.root.path, missing: false)
-        controller.bind(context, tab: .outline, hidden: false, active: true)
-        try await waitUntil { controller.watcher.running }
-        #expect(controller.git == .idle)
-        #expect(controller.tree.nodes.isEmpty)
+        controller.bind(context, hidden: false, treeVisible: true, active: true)
+        controller.openOutline()
+        try await waitUntil { controller.watcher.running && controller.tree.nodes.count == 1 && controller.git.files.count == 1 }
         #expect(controller.navigation.tracksViewport)
-        controller.selectTab(.files)
-        try await waitUntil { controller.tree.nodes.count == 1 }
-        try fixture.file("new.swift")
-        try await waitUntil { controller.tree.nodes.count == 2 }
-        #expect(controller.git == .idle)
-        controller.setScope(.git)
-        controller.selectTab(.changes)
-        try await waitUntil { controller.git.files.count == 2 }
-        try fixture.file("another.swift")
-        try await waitUntil { controller.git.files.count == 3 }
-        #expect(controller.tree.nodes.count == 2)
-        controller.select(.init(path: "code.txt", source: .git))
-        try await waitUntil { controller.preview != nil }
-        #expect(controller.preview?.startLine == 1)
+        #expect(controller.gitStatuses["code.txt"] == .modified)
+
+        try fixture.file("nested/sub/new.swift")
+        try await waitUntil { controller.git.files.count == 2 && controller.tree.nodes.count == 2 }
+        #expect(controller.gitStatuses["nested/sub/new.swift"] == .untracked)
+        #expect(controller.dirtyFolders.contains("nested"))
+        #expect(controller.dirtyFolders.contains("nested/sub"))
+
+        controller.openChanges(scope: .git, selecting: "code.txt")
+        #expect(!controller.navigation.tracksViewport)
+        try await waitUntil { controller.changesPreview != nil }
+        #expect(controller.changesPreview?.startLine == 1)
+
         controller.setActive(false)
         #expect(!controller.watcher.running)
         #expect(!controller.refreshingGit)
         try fixture.file("inactive.md")
         try await Task.sleep(for: .milliseconds(650))
-        #expect(controller.git.files.count == 3)
+        #expect(controller.git.files.count == 2)
+
         controller.setActive(true)
-        try await waitUntil { controller.git.files.count == 4 }
-        controller.refresh()
+        try await waitUntil { controller.git.files.count == 3 }
         controller.close()
         #expect(!controller.watcher.running)
         #expect(controller.git == .idle)
-        #expect(controller.selection == nil)
+        #expect(controller.gitStatuses.isEmpty)
+        #expect(controller.dirtyFolders.isEmpty)
+        #expect(controller.tabs.tabs.isEmpty)
         #expect(!controller.refreshingGit)
         #expect(controller.tree.nodes.isEmpty)
         #expect(controller.tree.loading.isEmpty)
         #expect(!controller.tree.searching)
     }
 
-    @Test func staleWorkspaceResultsNeverReplaceIndependentChatOrHistory() async throws {
+    @Test func sameWorkspaceKeepsFileTabsWhileDifferentOrUnboundWorkspaceClearsThem() async throws {
         let fixture = try InspectorFixture()
-        defer { fixture.remove() }
+        let secondFixture = try InspectorFixture()
+        defer { fixture.remove(); secondFixture.remove() }
         try fixture.repository()
+        try secondFixture.file("other.md", "# Other")
+
         let controller = RightSidebarController()
-        let prior = InspectorWorkspace(chatID: UUID(), path: fixture.root.path, missing: false)
-        controller.bind(prior, tab: .changes, hidden: false, active: true)
-        controller.setScope(.git)
+        defer { controller.close() }
+        let chatA = UUID()
+        let chatB = UUID()
+        controller.bind(.init(chatID: chatA, path: fixture.root.path, missing: false), hidden: false, active: true)
         try await waitUntil { controller.git.files.count == 1 }
-        controller.select(.init(path: "code.txt", source: .git))
-        controller.refresh()
-        let chat = Conversation("旧记录", .pi, [
+        controller.openFile("code.txt", pin: true)
+        controller.openOutline()
+        #expect(controller.tabs.tabs.count == 2)
+
+        // Switching to another chat in the SAME workspace directory keeps open file tabs
+        controller.bind(.init(chatID: chatB, path: fixture.root.path, missing: false), hidden: false, active: true)
+        #expect(controller.tabs.tabs.contains { $0.filePath == "code.txt" })
+
+        // Switching to a different workspace directory drops previous workspace file tabs
+        controller.bind(.init(chatID: UUID(), path: secondFixture.root.path, missing: false), hidden: false, active: true)
+        #expect(!controller.tabs.tabs.contains { $0.filePath == "code.txt" })
+        #expect(controller.tabs.tabs.map(\.kind) == [.outline])
+
+        // Switching to an unbound standalone chat stops watcher and clears local state while keeping ACP history
+        let standalone = Conversation("旧记录", .pi, [
             .prompt("文件仍可审阅", []),
             .tool(ToolItem(title: "编辑", diffs: [.init(path: "old.swift", newText: "内容")]))
         ], project: nil)
-        controller.bind(.init(chatID: chat.id, path: nil, missing: false), tab: .changes, hidden: false, active: true)
-        await controller.updateSession(chat, key: .init(chat: chat, root: nil))
+        controller.bind(.init(chatID: standalone.id, path: nil, missing: false), hidden: false, active: true)
+        await controller.updateSession(standalone, key: .init(chat: standalone, root: nil))
         try await Task.sleep(for: .milliseconds(200))
         #expect(!controller.watcher.running)
-        #expect(controller.preview == nil)
         #expect(controller.git == .idle)
         #expect(controller.session.changes.map(\.path) == ["old.swift"])
-        controller.bind(.init(chatID: chat.id, path: fixture.root.path, missing: true), tab: .changes, hidden: false, active: true)
-        await controller.updateSession(chat, key: .init(chat: chat, root: fixture.root.path))
+
+        controller.bind(.init(chatID: standalone.id, path: fixture.root.path, missing: true), hidden: false, active: true)
+        await controller.updateSession(standalone, key: .init(chat: standalone, root: fixture.root.path))
         #expect(controller.root == nil)
         #expect(controller.missing)
         #expect(!controller.watcher.running)
         #expect(controller.session.outline.turns.count == 1)
-        controller.close()
     }
 }
 
@@ -98,29 +113,32 @@ extension RightSidebarLifecycleTests {
         let context = InspectorWorkspace(chatID: chat.id, path: fixture.root.path, missing: false)
         let controller = RightSidebarController()
         defer { controller.close() }
-        controller.bind(context, tab: .files, hidden: false, active: true)
+        controller.bind(context, hidden: false, active: true)
         await controller.updateSession(chat, key: .init(chat: chat, root: context.path))
         try await waitUntil { controller.tree.nodes.count == 1 }
         let history = controller.session.id
-        controller.select(.init(path: "before.swift", source: .files))
-        try await waitUntil { controller.preview != nil }
+        controller.openFile("before.swift", pin: true)
+        try await waitUntil { controller.filePreviews["before.swift"]?.preview != nil }
+
         fixture.remove()
         try await waitUntil { controller.missing }
         #expect(!controller.watcher.running)
-        #expect(controller.selection == nil)
+        #expect(controller.tabs.tabs.isEmpty)
         #expect(controller.tree.nodes.isEmpty)
         #expect(controller.session.id == history)
+
         try fixture.file("after.swift")
         controller.refresh()
         try await waitUntil { controller.tree.nodes.first?.path == "after.swift" }
         #expect(!controller.missing)
         #expect(controller.watcher.running)
-        controller.bind(.init(chatID: chat.id, path: context.path, missing: true), tab: .files,
-                        hidden: false, active: true)
+
+        controller.bind(.init(chatID: chat.id, path: context.path, missing: true), hidden: false, active: true)
         #expect(controller.root == nil)
         #expect(controller.missing)
         #expect(controller.session.id == history)
-        controller.bind(context, tab: .files, hidden: false, active: true)
+
+        controller.bind(context, hidden: false, active: true)
         try await waitUntil { controller.tree.nodes.first?.path == "after.swift" }
         #expect(controller.session.outline.turns.count == 1)
         #expect(controller.session.changes.first?.path == "before.swift")
@@ -133,8 +151,7 @@ extension RightSidebarLifecycleTests {
         try fixture.file("generated/test.txt")
         let controller = RightSidebarController()
         defer { controller.close() }
-        controller.bind(.init(chatID: UUID(), path: fixture.root.path, missing: false),
-                        tab: .files, hidden: false, active: true)
+        controller.bind(.init(chatID: UUID(), path: fixture.root.path, missing: false), hidden: false, active: true)
         try await waitUntil { controller.tree.nodes.contains { $0.name == "generated" } }
         try fixture.repository()
         try await waitUntil { controller.tree.nodes.map(\.name) == [".gitignore", "code.txt"] }
@@ -149,8 +166,6 @@ extension RightSidebarLifecycleTests {
 }
 
 extension RightSidebarLifecycleTests {
-    // Inspect only this test process's direct Git children, scoped to this test's own
-    // temporary repository. Other tests may be running independent queries concurrently.
     nonisolated private static func gitChildren(in root: URL) -> Set<pid_t> {
         var children = [pid_t](repeating: 0, count: 128)
         let count = children.withUnsafeMutableBytes { proc_listchildpids(getpid(), $0.baseAddress, Int32($0.count)) }
@@ -182,9 +197,7 @@ extension RightSidebarLifecycleTests {
         try await Self.populate(fixture)
         let controller = RightSidebarController()
         defer { controller.close() }
-        controller.bind(.init(chatID: UUID(), path: fixture.root.path, missing: false),
-                        tab: .changes, hidden: false, active: true)
-        controller.setScope(.git)
+        controller.bind(.init(chatID: UUID(), path: fixture.root.path, missing: false), hidden: false, active: true)
         var observed = Set<pid_t>()
         for _ in 0..<6 where observed.isEmpty {
             for _ in 0..<200 {
@@ -213,45 +226,46 @@ extension RightSidebarLifecycleTests {
 }
 
 extension RightSidebarLifecycleTests {
-    @Test func unrelatedWritesDoNotResetTheReaderButRealEditsReloadIt() async throws {
+    @Test func unrelatedWritesDoNotResetOpenFileOrChangesTabButRealEditsReloadIt() async throws {
         let fixture = try InspectorFixture()
         defer { fixture.remove() }
         try fixture.repository()
         let controller = RightSidebarController()
         defer { controller.close() }
-        controller.bind(.init(chatID: UUID(), path: fixture.root.path, missing: false),
-                        tab: .files, hidden: false, active: true)
+        controller.bind(.init(chatID: UUID(), path: fixture.root.path, missing: false), hidden: false, active: true)
         try await waitUntil { controller.tree.nodes.count == 1 }
-        let source = InspectorSelection(path: "code.txt", source: .files)
-        controller.select(source, wide: true)
-        try await waitUntil { controller.preview != nil }
-        let opened = controller.previewID
+
+        controller.openFile("code.txt", pin: true)
+        try await waitUntil { controller.filePreviews["code.txt"]?.preview != nil }
+        let openedID = controller.filePreviews["code.txt"]?.id
+
         try fixture.file("unrelated.swift")
         try await waitUntil { controller.tree.nodes.count == 2 }
-        #expect(controller.previewID == opened)
-        #expect(controller.showingReader)
+        #expect(controller.filePreviews["code.txt"]?.id == openedID)
+
         try fixture.file("code.txt", "updated\n")
-        try await waitUntil { controller.previewID != opened && controller.preview != nil }
-        guard case let .source(lines) = controller.preview else {
-            Issue.record("文件发生改动后应重载源码")
+        try await waitUntil {
+            controller.filePreviews["code.txt"]?.id != openedID
+                && controller.filePreviews["code.txt"]?.preview != nil
+        }
+        guard case let .source(lines) = controller.filePreviews["code.txt"]?.preview else {
+            Issue.record("文件发生改动后应重载源码标签")
             return
         }
         #expect(lines == ["updated"])
-        controller.setScope(.git)
-        controller.selectTab(.changes)
-        try await waitUntil { controller.git.files.count == 2 }
-        controller.select(.init(path: "code.txt", source: .git), wide: true)
-        try await waitUntil { controller.preview != nil }
-        let diff = controller.previewID
+
+        controller.openChanges(scope: .git, selecting: "code.txt")
+        try await waitUntil { controller.changesPreview != nil }
+        let diffID = controller.changesPreviewID
         try fixture.file("another.swift")
         try await waitUntil { controller.git.files.count == 3 }
         try await Task.sleep(for: .milliseconds(150))
-        #expect(controller.previewID == diff)
-        #expect(controller.showingReader)
+        #expect(controller.changesPreviewID == diffID)
+
         try fixture.file("code.txt", "new text\n")
-        try await waitUntil { controller.previewID != diff && controller.preview != nil }
-        guard case let .diff(sections) = controller.preview else {
-            Issue.record("Git 文件内容变化后应重载差异")
+        try await waitUntil { controller.changesPreviewID != diffID && controller.changesPreview != nil }
+        guard case let .diff(sections) = controller.changesPreview else {
+            Issue.record("Git 文件内容变化后应重载变更对比标签")
             return
         }
         #expect(sections.first?.lines.last?.text == "new text")

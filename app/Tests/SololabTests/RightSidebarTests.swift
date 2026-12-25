@@ -10,60 +10,131 @@ struct RightSidebarTests {
         defer { defaults.removePersistentDomain(forName: name) }
         let settings = AppSettings(defaults: defaults)
         #expect(!settings.isRightSidebarPresented)
-        #expect(settings.rightSidebarTab == .changes)
-        #expect(settings.rightSidebarWidth == 280)
+        #expect(settings.conversationSplitWidth == 404)
+        #expect(settings.embeddedTreeWidth == 248)
+        #expect(settings.isEmbeddedTreePresented)
         #expect(!settings.showHiddenWorkspaceFiles)
         #expect(settings.shortcuts.binding(for: .toggleRightSidebar).displayString == "⌥⌘I")
         #expect(settings.shortcuts.validate(ShortcutAction.toggleSessionSummary.defaultBinding, for: .toggleRightSidebar)
             == .conflictsWithAction(.toggleSessionSummary))
+
         let custom = ShortcutBinding(key: "i", keyCode: 34, modifiers: [.command, .shift])
         try settings.shortcuts.setBinding(custom, for: .toggleRightSidebar).get()
         settings.isRightSidebarPresented = true
-        settings.rightSidebarTab = .outline
+        settings.isEmbeddedTreePresented = false
         settings.showHiddenWorkspaceFiles = true
-        settings.rightSidebarWidth = -100
-        #expect(settings.rightSidebarWidth == 240)
-        settings.rightSidebarWidth = 900
-        #expect(settings.rightSidebarWidth == 420)
-        settings.rightSidebarWidth = 314
+        settings.conversationSplitWidth = 100
+        #expect(settings.conversationSplitWidth == 320)
+        settings.conversationSplitWidth = 900
+        #expect(settings.conversationSplitWidth == 580)
+        settings.conversationSplitWidth = 432
+        settings.embeddedTreeWidth = 80
+        #expect(settings.embeddedTreeWidth == 200)
+        settings.embeddedTreeWidth = 600
+        #expect(settings.embeddedTreeWidth == 340)
+        settings.embeddedTreeWidth = 264
+
         let loaded = AppSettings(defaults: defaults)
         #expect(loaded.isRightSidebarPresented)
-        #expect(loaded.rightSidebarWidth == 314)
-        #expect(loaded.rightSidebarTab == .outline)
+        #expect(loaded.conversationSplitWidth == 432)
+        #expect(loaded.embeddedTreeWidth == 264)
+        #expect(!loaded.isEmbeddedTreePresented)
         #expect(loaded.showHiddenWorkspaceFiles)
         #expect(loaded.shortcuts.binding(for: .toggleRightSidebar) == custom)
     }
 
-    @Test func automaticCollapseRespectsManualIntent() {
+    @Test func fourTierPureDockedLayoutAndManualIntent() {
         var layout = RightSidebarLayout()
-        layout.resize(to: 1040)
-        #expect(layout.mode == .columns)
+        layout.resize(to: 1440)
+        #expect(layout.tier == .fourColumn)
         #expect(layout.leftVisible(rightPresented: true))
-        #expect(layout.panelWidth(preferred: 420, detailWidth: 800) == 280)
-        layout.resize(to: 1039)
-        #expect(layout.mode == .exclusive)
+        #expect(layout.embeddedTreeVisible(preferred: true, rightPresented: true, userMaximized: false, detailWidth: 1200))
+
+        // Conventional desktop (< 1440pt) auto-collapses left history sidebar, keeping Chat + Stage + Tree
+        layout.resize(to: 1280)
+        #expect(layout.tier == .goldenWorkbench)
         #expect(!layout.leftVisible(rightPresented: true))
         #expect(layout.leftVisible(rightPresented: false))
-        layout.resize(to: 760)
-        #expect(layout.mode == .exclusive)
-        #expect(layout.panelWidth(preferred: 420, detailWidth: 760) == 240)
-        let exclusiveRight = layout.setLeft(true, rightPresented: true)
-        #expect(!exclusiveRight)
-        layout.resize(to: 759)
-        #expect(layout.mode == .drawer)
-        #expect(!layout.leftVisible(rightPresented: true))
-        layout.resize(to: 480)
-        #expect(!layout.leftVisible(rightPresented: false))
-        #expect(layout.panelWidth(preferred: 420, detailWidth: 480) == 416)
-        layout.resize(to: 1240)
+        #expect(layout.embeddedTreeVisible(preferred: true, rightPresented: true, userMaximized: false, detailWidth: 1280))
+
+        // Manual left toggle in 960..<1440 keeps right panel docked while temporarily folding embedded tree
+        let keepRight = layout.setLeft(true, rightPresented: true)
+        #expect(keepRight)
         #expect(layout.leftVisible(rightPresented: true))
-        let manualRight = layout.setLeft(false, rightPresented: true)
-        #expect(manualRight)
-        layout.resize(to: 730)
-        layout.resize(to: 1080)
+        #expect(!layout.embeddedTreeVisible(preferred: true, rightPresented: true, userMaximized: false, detailWidth: 1040))
+
+        // Compact split (720..<960) folds both left sidebar and embedded tree, keeping Chat + Active Tab Stage
+        layout.resize(to: 840)
+        #expect(layout.tier == .compactSplit)
         #expect(!layout.leftVisible(rightPresented: true))
-        let wideRight = layout.setLeft(true, rightPresented: true)
-        #expect(wideRight)
+        #expect(!layout.embeddedTreeVisible(preferred: true, rightPresented: true, userMaximized: false, detailWidth: 840))
+        #expect(layout.conversationWidth(preferred: 560, detailWidth: 840, treeVisible: false) == 440)
+
+        // Ultra-narrow (< 720, including 480x460) enters inline maximized panel mode without floating scrims
+        layout.resize(to: 480)
+        #expect(layout.tier == .maximizedPanel)
+        #expect(layout.isPanelMaximized(rightPresented: true, userMaximized: false))
+        #expect(!layout.leftVisible(rightPresented: true))
+
+        // Returning to >= 1440 restores user's original left sidebar preference
+        layout.resize(to: 1480)
+        #expect(layout.leftVisible(rightPresented: true))
+    }
+
+    @Test func multiTabStackAndBrowserLaunchpadReplacement() {
+        var stack = RightWorkbenchTabStack()
+        #expect(stack.tabs.isEmpty && stack.activeTab == nil)
+
+        // Clicking '+' opens a New Tab page; clicking '+' again reuses the active blank New Tab
+        stack.openNewTab()
+        #expect(stack.tabs.count == 1 && stack.activeTab?.isNewTab == true)
+        let firstNewID = stack.activeID
+        stack.openNewTab()
+        #expect(stack.tabs.count == 1 && stack.activeID == firstNewID)
+
+        // Picking a Markdown file on New Tab replaces the New Tab in-place as a pinned rendered tab
+        stack.openFile("CHANGELOG.md", pin: false)
+        #expect(stack.tabs.count == 1)
+        #expect(stack.activeTab?.filePath == "CHANGELOG.md")
+        #expect(stack.activeTab?.isPinned == true)
+        #expect(stack.activeTab?.fileViewMode == .rendered)
+
+        // Single-clicking files in the embedded tree reuses a single transient (unpinned) tab
+        stack.openFile("app/Sources/Window/Workbench.swift", pin: false)
+        #expect(stack.tabs.count == 2)
+        #expect(stack.activeTab?.filePath == "app/Sources/Window/Workbench.swift")
+        #expect(stack.activeTab?.isPinned == false)
+        #expect(stack.activeTab?.fileViewMode == .raw)
+
+        stack.openFile("DESIGN.md", pin: false)
+        #expect(stack.tabs.count == 2)
+        #expect(stack.activeTab?.filePath == "DESIGN.md")
+        #expect(stack.activeTab?.isPinned == false)
+
+        // Double-click pins the transient tab; subsequent single-click creates a new transient tab
+        stack.openFile("DESIGN.md", pin: true)
+        #expect(stack.activeTab?.isPinned == true)
+        stack.openFile("AGENTS.md", pin: false)
+        #expect(stack.tabs.count == 3)
+
+        // Opening functional tabs from a New Tab replaces the New Tab in-place and enforces singletons
+        stack.openNewTab()
+        #expect(stack.tabs.count == 4)
+        stack.openChanges()
+        #expect(stack.tabs.count == 4 && stack.activeTab?.kind == .changes)
+        stack.openNewTab()
+        stack.openChanges()
+        #expect(stack.tabs.count == 4 && stack.activeTab?.kind == .changes)
+        stack.openOutline()
+        #expect(stack.tabs.count == 5 && stack.activeTab?.kind == .outline)
+
+        // Cross-workspace pruning removes file tabs while retaining functional tabs
+        stack.removeFileTabs()
+        #expect(stack.tabs.map(\.kind) == [.changes, .outline])
+
+        // Closing all tabs leaves stack empty for the docked launchpad
+        stack.closeAll()
+        #expect(stack.tabs.isEmpty && stack.activeTab == nil)
     }
 }
 

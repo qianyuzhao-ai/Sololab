@@ -5,6 +5,9 @@ import Testing
 @testable import Sololab
 
 struct WorkspaceReaderTests {
+    private static let readerTestWidth: CGFloat = 860
+    private static let readerTestHeight: CGFloat = 600
+
     @Test func splitPadsUnevenRunsAndNeverBridgesGaps() {
         let patch = """
         @@ -1,4 +1,4 @@
@@ -73,42 +76,44 @@ struct WorkspaceReaderTests {
         #expect(displayed.runs.contains { $0.foregroundColor == DS.Color.codeString })
     }
 
-    @MainActor @Test func adjacentPreviewAndSelectionReturnToSameDraft() async throws {
+    @MainActor @Test func adjacentChangesAndLineReferencesKeepFileTabOpenAndPinned() async throws {
         let fixture = try InspectorFixture()
         defer { fixture.remove() }
         try fixture.file("demo.swift", "one\nnext\n")
-        try fixture.file("README.md", "new\n")
+        try fixture.file("README.md", "# 标题\n\n正文\n")
         let controller = RightSidebarController()
         defer { controller.close() }
         let chat = Conversation("审阅", .codex, [
             .prompt("编辑", []),
             .tool(ToolItem(title: "编辑", diffs: [
                 FileDiff(path: "demo.swift", oldText: "one\ntwo\n", newText: "one\nnext\n"),
-                FileDiff(path: "README.md", oldText: "", newText: "new\n")
+                FileDiff(path: "README.md", oldText: "", newText: "# 标题\n\n正文\n")
             ]))
         ])
         controller.bind(.init(chatID: chat.id, path: fixture.root.path, missing: false),
-                        tab: .changes, hidden: false, active: true)
+                        hidden: false, active: true)
         await controller.updateSession(chat, key: .init(chat: chat, root: fixture.root.path))
         for _ in 0..<100 where controller.root == nil { try await Task.sleep(for: .milliseconds(10)) }
-        let first = InspectorSelection(path: "demo.swift", source: .session)
-        controller.select(first, wide: true)
-        #expect(controller.adjacent(-1) == nil)
-        let next = try #require(controller.adjacent(1))
-        #expect(next.path == "README.md")
-        controller.select(next, wide: true)
-        #expect(controller.adjacent(1) == nil)
-        #expect(controller.adjacent(-1) == first)
+
+        controller.openChanges(scope: .session, selecting: "demo.swift")
+        #expect(controller.adjacentChange(-1) == nil)
+        let next = try #require(controller.adjacentChange(1))
+        #expect(next == "README.md")
+        controller.selectChangeFile(next)
+        #expect(controller.adjacentChange(1) == nil)
+        #expect(controller.adjacentChange(-1) == "demo.swift")
+
+        // Open transient file tab; referencing lines injects into Composer, pins tab, and keeps it open
+        controller.openFile("README.md", pin: false)
+        #expect(controller.tabs.activeTab?.isPinned == false)
         let token = controller.insertionID
         chat.draft = "核对"
-        controller.reference(next, in: chat, lines: 1...1)
-        #expect(!controller.showingReader)
-        controller.readerDismissed(chat: chat)
-        #expect(chat.draft == "核对 README.md:1")
+        controller.reference(.init(path: "README.md", source: .files), in: chat, lines: 1...2)
+        #expect(chat.draft == "核对 README.md:1-2")
         #expect(chat.files.isEmpty)
         #expect(controller.insertionID != token)
-        controller.select(next)
-        #expect(controller.selection == nil)
+        #expect(controller.tabs.activeFilePath == "README.md")
+        #expect(controller.tabs.activeTab?.isPinned == true)
     }
 }
 
@@ -139,7 +144,7 @@ extension WorkspaceReaderTests {
         let sections = [WorkspaceDiffSection(id: 0, lines: lines)]
         var picked: WorkspaceLineSelection?
         let selection = Binding<WorkspaceLineSelection?>(get: { picked }, set: { picked = $0 })
-        let bounds = NSRect(x: 0, y: 0, width: DS.Size.workspacePreviewSheetWidth, height: DS.Size.workspacePreviewSheetHeight)
+        let bounds = NSRect(x: 0, y: 0, width: Self.readerTestWidth, height: Self.readerTestHeight)
         let window = NSWindow(contentRect: bounds, styleMask: [.titled], backing: .buffered, defer: false)
         let host = NSHostingView(rootView: AnyView(EmptyView()))
         window.contentView = host
@@ -165,8 +170,6 @@ extension WorkspaceReaderTests {
                 let event = try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                     context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-                // SwiftPM's offscreen NSWindow is not key. Route the event to the actual
-                // hit-tested native target without taking focus away from the desktop.
                 switch type {
                 case .leftMouseDown: area.mouseDown(with: event)
                 case .leftMouseDragged: area.mouseDragged(with: event)
@@ -192,7 +195,7 @@ extension WorkspaceReaderTests {
 }
 
 extension WorkspaceReaderTests {
-    @MainActor @Test func editorTargetsUnselectedChangesWithoutReplacingThePreview() async throws {
+    @MainActor @Test func editorTargetsUnselectedChangesWithoutReplacingOpenTabs() async throws {
         let fixture = try InspectorFixture()
         defer { fixture.remove() }
         try fixture.repository()
@@ -208,17 +211,20 @@ extension WorkspaceReaderTests {
         let controller = RightSidebarController()
         defer { controller.close() }
         controller.bind(.init(chatID: chat.id, path: fixture.root.path, missing: false),
-                        tab: .changes, hidden: false, active: true)
+                        hidden: false, active: true)
         await controller.updateSession(chat, key: .init(chat: chat, root: fixture.root.path))
         for _ in 0..<100 where controller.root == nil { try await Task.sleep(for: .milliseconds(10)) }
         let fragment = InspectorSelection(path: "fragment.swift", source: .session)
         let other = InspectorSelection(path: "existing.swift", source: .session)
-        controller.select(fragment)
-        let original = controller.previewID
+        controller.openFile(fragment.path, pin: true)
+        for _ in 0..<100 where controller.filePreviews[fragment.path]?.preview == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let original = controller.filePreviews[fragment.path]?.id
         let link = await controller.editorLink(for: other)
         #expect(link?.startLine == 3)
-        #expect(controller.selection == fragment)
-        #expect(controller.previewID == original)
+        #expect(controller.tabs.activeFilePath == fragment.path)
+        #expect(controller.filePreviews[fragment.path]?.id == original)
         let located = await controller.editorLink(for: fragment)
         #expect(located?.startLine == 3)
         let resolved = await WorkspaceLineOrigin.locate("你好 🍃\nnew line", path: fragment.path, root: controller.root)
@@ -229,11 +235,10 @@ extension WorkspaceReaderTests {
         #expect(explicit?.startLine == 1)
         let missing = await controller.editorLink(for: .init(path: "outside.swift", source: .session))
         #expect(missing == nil)
-        controller.setScope(.git)
         for _ in 0..<100 where controller.git.files.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         let git = await controller.editorLink(for: .init(path: "code.txt", source: .git))
         #expect(git?.startLine == 1)
-        #expect(controller.selection == nil)
+        #expect(controller.tabs.activeFilePath == fragment.path)
         controller.setActive(false)
         let inactive = await controller.editorLink(for: other)
         #expect(inactive == nil)
@@ -263,7 +268,7 @@ extension WorkspaceReaderTests {
             UnifiedDiffBuilder.DiffLine(id: index, kind: .added, oldLineNumber: nil, newLineNumber: index + 1,
                                         text: "    let value\(index) = \(index) // 代码审阅")
         }
-        let bounds = NSRect(x: 0, y: 0, width: DS.Size.workspacePreviewSheetWidth, height: DS.Size.workspacePreviewSheetHeight)
+        let bounds = NSRect(x: 0, y: 0, width: Self.readerTestWidth, height: Self.readerTestHeight)
         let window = NSWindow(contentRect: bounds, styleMask: [.titled], backing: .buffered, defer: false)
         let sections = [WorkspaceDiffSection(id: 0, lines: lines)]
         func gutter(_ view: NSView) -> WorkspaceGutterTracker.Area? {
@@ -303,7 +308,7 @@ extension WorkspaceReaderTests {
 extension WorkspaceReaderTests {
     @MainActor @Test func pagingAcrossAHorizontallyScrollablePaneRendersTheLastRows() async throws {
         _ = NSApplication.shared
-        let bounds = NSRect(x: 0, y: 0, width: DS.Size.workspacePreviewSheetWidth, height: DS.Size.workspacePreviewSheetHeight)
+        let bounds = NSRect(x: 0, y: 0, width: Self.readerTestWidth, height: Self.readerTestHeight)
         let count = 20_000
         var appeared: Set<Int> = []
         var scroll: ScrollViewProxy?
