@@ -25,7 +25,7 @@ struct RightSidebarChangesTabView: View {
                 if controller.session.changes.isEmpty {
                     InspectorMessage("本会话暂无文件改动")
                 } else {
-                    let duplicates = InspectorLabel.duplicates(controller.session.changes.map(\.path))
+                    let duplicates = controller.session.index.duplicateNames
                     ScrollView {
                         LazyVStack(spacing: DS.Space.xxs) {
                             ForEach(controller.session.changes) { change in
@@ -85,12 +85,12 @@ struct RightSidebarChangesTabView: View {
         case let .unavailable(message): InspectorMessage(message)
         case let .files(files) where files.isEmpty: InspectorMessage("没有未提交的改动")
         case let .files(files):
-            let duplicates = InspectorLabel.duplicates(files.map(\.path))
-            let sessionPaths = Set(controller.session.changes.map(\.path))
+            let duplicates = controller.gitIndex.duplicateNames
+            let sessionPaths = controller.session.index.positions
             ScrollView {
                 LazyVStack(spacing: DS.Space.xxs) {
                     ForEach(files) { file in
-                        gitRow(file, duplicates: duplicates, inSession: sessionPaths.contains(file.path))
+                        gitRow(file, duplicates: duplicates, inSession: sessionPaths[file.path] != nil)
                     }
                 }
                 .padding(.horizontal, DS.Space.sm)
@@ -125,16 +125,6 @@ struct RightSidebarChangesTabView: View {
 }
 
 enum InspectorLabel {
-    static func duplicates(_ paths: [String]) -> Set<String> {
-        var seen: Set<String> = []
-        var duplicate: Set<String> = []
-        for path in paths {
-            let name = (path as NSString).lastPathComponent
-            if !seen.insert(name).inserted { duplicate.insert(name) }
-        }
-        return duplicate
-    }
-
     static func file(_ value: String, duplicates: Set<String>) -> String {
         let name = (value as NSString).lastPathComponent
         return path(duplicates.contains(name) ? value : name)

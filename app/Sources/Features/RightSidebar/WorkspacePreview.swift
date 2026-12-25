@@ -30,7 +30,8 @@ struct WorkspaceDiffSection: Identifiable, Sendable {
         }
         if let net = change.netDiff, !byEdit { return [section(net, index: 0)] }
         return change.edits.enumerated().map { index, edit in
-            section(edit.diff, index: index, title: "第 \(edit.turn + 1) 轮编辑", step: edit.stepID)
+            section(edit.diff, index: index, title: edit.turn < 0 ? "会话记录" : "第 \(edit.turn + 1) 轮编辑",
+                    step: edit.stepID)
         }
     }
 }

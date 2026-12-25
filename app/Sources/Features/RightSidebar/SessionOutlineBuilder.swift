@@ -53,6 +53,7 @@ struct SessionOutlineBuilder {
         var agentIndices: [String: Int] = [:]
         let turns = TurnGrouping.split(blocks)
         for turn in turns {
+            let ordinal = turn.prompt == nil ? -1 : source.outline.turns.count
             var paths: Set<String> = []
             var permission = false
             var failed = false
@@ -69,7 +70,7 @@ struct SessionOutlineBuilder {
                         diff.path = SessionChangesAggregator.path(diff.path, root: root)
                         guard !diff.path.isEmpty else { continue }
                         paths.insert(diff.path)
-                        source.edits.append(SessionEdit(turn: turn.id, stepID: step, diff: diff))
+                        source.edits.append(SessionEdit(turn: ordinal, stepID: step, diff: diff))
                     }
                     guard let info = tool.subagentInfo else { continue }
                     let sub = tool.subagent
@@ -106,6 +107,7 @@ struct SessionInspectorSnapshot: Sendable {
     let id = UUID()
     var outline = SessionOutline()
     var changes: [SessionFileChange] = []
+    var index = InspectorFileIndex()
 }
 
 /// Serialize snapshot work off the UI actor. Unchanged prose revisions share both the diff
@@ -127,20 +129,50 @@ actor SessionInspectorCache {
         }
     }
 
+    // Compare only fields that can change the inspector. Offsets still count intervening
+    // blocks, so an inserted response before a tool always invalidates its scroll anchor.
+    private enum Input: Equatable {
+        case prompt(Int, String, [String], [String])
+        case plan(PlanSnapshot)
+        case decision(Int)
+        case tool(Int, String, String, ToolStatus, String?, SubagentSnapshot?, [FileDiff])
+
+        init?(index: Int, block: Block) {
+            switch block {
+            case let .prompt(text, files, paths, _): self = .prompt(index, text, files, paths)
+            case let .plan(plan): self = .plan(plan)
+            case .pendingDecision: self = .decision(index)
+            case let .tool(tool):
+                self = .tool(index, tool.id, tool.title, tool.status, tool.rawInputJSON, tool.subagent, tool.diffs)
+            default: return nil
+            }
+        }
+    }
+
+    private var input: [Input] = []
     private var lastKey: Key?
     private var source: SessionOutlineBuilder.Source?
     private var snapshot = SessionInspectorSnapshot()
 
     func read(_ blocks: [Block], key: Key) -> SessionInspectorSnapshot {
-        guard key != lastKey else { return snapshot }
-        let next = SessionOutlineBuilder.build(blocks: blocks, running: key.running, root: key.root)
+        guard key != lastKey, !Task.isCancelled else { return snapshot }
         let sameChat = key.chatID == lastKey?.chatID && key.root == lastKey?.root
+        let fields = blocks.enumerated().compactMap { Input(index: $0.offset, block: $0.element) }
+        if sameChat, key.running == lastKey?.running, fields == input {
+            lastKey = key
+            return snapshot
+        }
+        guard !Task.isCancelled else { return snapshot }
+        let next = SessionOutlineBuilder.build(blocks: blocks, running: key.running, root: key.root)
         if !sameChat || next != source {
-            let changes = sameChat && source?.edits == next.edits ? snapshot.changes
+            let reuse = sameChat && source?.edits == next.edits
+            let changes = reuse ? snapshot.changes
                 : SessionChangesAggregator.aggregate(next.edits, previous: sameChat ? snapshot.changes : [])
-            snapshot = SessionInspectorSnapshot(outline: next.outline, changes: changes)
+            let index = reuse ? snapshot.index : InspectorFileIndex(changes.map(\.path))
+            snapshot = SessionInspectorSnapshot(outline: next.outline, changes: changes, index: index)
             source = next
         }
+        input = fields
         lastKey = key
         return snapshot
     }

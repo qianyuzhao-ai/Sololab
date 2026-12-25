@@ -12,13 +12,39 @@ struct FileLineStats: Equatable, Sendable {
     let removed: Int
 }
 
-struct SessionFileChange: Identifiable, Equatable, Sendable {
+// Unchanged files keep their identity across revisions, including their already computed statistics.
+final class SessionFileChange: Identifiable, Sendable {
     var id: String { path }
     let path: String
     let edits: [SessionEdit]
     let netDiff: FileDiff?
     let stats: FileLineStats?
-    var restored: Bool { netDiff.map { $0.oldText == $0.newText } ?? false }
+    let restored: Bool
+
+    init(path: String, edits: [SessionEdit], netDiff: FileDiff?, stats: FileLineStats?) {
+        self.path = path
+        self.edits = edits
+        self.netDiff = netDiff
+        self.stats = stats
+        restored = netDiff.map { $0.oldText == $0.newText } ?? false
+    }
+}
+
+/// Build once on the worker that produced a list, never while laying out individual rows.
+struct InspectorFileIndex: Sendable {
+    let paths: [String]
+    private(set) var positions: [String: Int] = [:]
+    private(set) var duplicateNames: Set<String> = []
+
+    init(_ paths: [String] = []) {
+        self.paths = paths
+        var names: Set<String> = []
+        for (i, path) in paths.enumerated() {
+            positions[path] = i
+            let name = (path as NSString).lastPathComponent
+            if !names.insert(name).inserted { duplicateNames.insert(name) }
+        }
+    }
 }
 
 enum SessionChangesAggregator {

@@ -144,3 +144,53 @@ extension RightSidebarTests {
         #expect(!cleared.outline.hasActivity)
     }
 }
+
+extension RightSidebarTests {
+    @Test @MainActor func streamingKeepsUnchangedFileResultsAndTracksEveryToolAnchor() async throws {
+        var edit = ToolItem(id: "one", title: "编辑", diffs: [
+            FileDiff(path: "a/common.swift", oldText: "", newText: "a")
+        ])
+        let chat = Conversation("长对话", .codex, [
+            .note("会话前言"), .prompt("第一轮", []), .tool(edit),
+            .prompt("第二轮", []), .tool(ToolItem(id: "two", title: "编辑", diffs: [
+                FileDiff(path: "b/common.swift", oldText: "", newText: "b")
+            ])), .prose("正在输出")
+        ])
+        let cache = SessionInspectorCache()
+        func next() async -> SessionInspectorSnapshot {
+            chat.bumpRevision()
+            return await cache.read(chat.blocks, key: .init(chat: chat, root: nil))
+        }
+        let start = await next()
+        #expect(start.index.duplicateNames == ["common.swift"])
+        #expect(start.index.positions["b/common.swift"] == 1)
+        #expect(WorkspaceDiffSection.session(start.changes[0], byEdit: true).first?.title == "第 1 轮编辑")
+        #expect(WorkspaceDiffSection.session(start.changes[1], byEdit: true).first?.title == "第 2 轮编辑")
+        edit.terminalOutput = "输出变化不影响目录"
+        chat.blocks[2] = .tool(edit)
+        for revision in 0..<16 {
+            chat.blocks[5] = .prose("生成中 \(revision)")
+            let streamed = await next()
+            #expect(streamed.id == start.id)
+        }
+        edit.status = .failed
+        chat.blocks[2] = .tool(edit)
+        let failed = await next()
+        #expect(failed.outline.turns.first?.activity == .failure)
+        #expect(failed.changes[0] === start.changes[0])
+        edit.diffs[0].newText = "new"
+        chat.blocks[2] = .tool(edit)
+        let updated = await next()
+        #expect(updated.changes[0] !== start.changes[0])
+        #expect(updated.changes[1] === start.changes[1])
+        chat.blocks.insert(.prose("插入文字"), at: 2)
+        let moved = await next()
+        #expect(moved.changes.first?.edits.first?.stepID == "turn-1-tool-one-1")
+        chat.blocks[2] = .question("待确认", ["允许"])
+        let pending = await next()
+        #expect(pending.outline.turns.first?.activity == .permission)
+        chat.running = true
+        let running = await next()
+        #expect(running.outline.turns.last?.activity == .running)
+    }
+}

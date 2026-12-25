@@ -23,6 +23,7 @@ struct InspectorSelection: Equatable, Sendable {
     private(set) var workspace: InspectorWorkspace?
     private(set) var scope = InspectorScope.session
     private(set) var git = GitChangesState.idle
+    private(set) var gitIndex = InspectorFileIndex()
     private(set) var refreshingGit = false
     private(set) var missing = false
     private(set) var active = false
@@ -50,8 +51,9 @@ struct InspectorSelection: Equatable, Sendable {
     private var owner: UUID? { workspace?.chatID }
 
     var selectedChange: SessionFileChange? {
-        guard let selection, selection.source == .session else { return nil }
-        return session.changes.first { $0.path == selection.path }
+        guard let selection, selection.source == .session,
+              let index = session.index.positions[selection.path] else { return nil }
+        return session.changes[index]
     }
 
     var count: Int { scope == .session ? session.changes.count : git.files.count }
@@ -142,6 +144,7 @@ struct InspectorSelection: Equatable, Sendable {
         reader = nil
         root = nil
         git = .idle
+        gitIndex = InspectorFileIndex()
         tree.reset()
     }
 
@@ -151,6 +154,11 @@ struct InspectorSelection: Equatable, Sendable {
         if active { setActive(true) }
     }
 
+    nonisolated private static func readGit(_ root: String) async -> (GitChangesState, InspectorFileIndex) {
+        let result = await GitWorkspaceInspector.changes(in: root)
+        return (result, InspectorFileIndex(result.files.map(\.path)))
+    }
+
     private func refreshTab(directories: Set<String>? = nil) {
         guard active, let reader, let root else { return }
         switch tab {
@@ -158,12 +166,13 @@ struct InspectorSelection: Equatable, Sendable {
             gitTask?.cancel()
             refreshingGit = true
             gitTask = Task { [weak self] in
-                let next = await GitWorkspaceInspector.changes(in: root)
+                let (next, index) = await Self.readGit(root)
                 guard !Task.isCancelled, let self else { return }
                 git = next
+                gitIndex = index
                 refreshingGit = false
                 if let selection, selection.source == .git {
-                    if next.files.contains(where: { $0.path == selection.path }) { loadPreview(selection) }
+                    if index.positions[selection.path] != nil { loadPreview(selection) }
                     else { closePreview() }
                 }
             }
@@ -183,7 +192,7 @@ struct InspectorSelection: Equatable, Sendable {
         guard !Task.isCancelled, owner == chat.id, next.id != session.id else { return }
         let previous = selectedChange
         session = next
-        if previous != selectedChange, let selection {
+        if previous !== selectedChange, let selection {
             guard selectedChange != nil else { closePreview(); return }
             loadPreview(selection)
         }
@@ -203,9 +212,9 @@ struct InspectorSelection: Equatable, Sendable {
 
     func adjacent(_ delta: Int) -> InspectorSelection? {
         guard let selection, selection.source != .files else { return nil }
-        let paths = selection.source == .git ? git.files.map(\.path) : session.changes.map(\.path)
-        guard let index = paths.firstIndex(of: selection.path), paths.indices.contains(index + delta) else { return nil }
-        return InspectorSelection(path: paths[index + delta], source: selection.source)
+        let list = selection.source == .git ? gitIndex : session.index
+        guard let index = list.positions[selection.path], list.paths.indices.contains(index + delta) else { return nil }
+        return InspectorSelection(path: list.paths[index + delta], source: selection.source)
     }
 
     func toggleEdits() {
@@ -248,7 +257,7 @@ struct InspectorSelection: Equatable, Sendable {
         preview = nil
         previewID = UUID()
         let change = selectedChange
-        let gitFile = item.source == .git ? git.files.first { $0.path == item.path } : nil
+        let gitFile = item.source == .git ? gitIndex.positions[item.path].map { git.files[$0] } : nil
         previewTask = Task { [weak self, root, byEdit] in
             let result = await Self.load(item, root: root, change: change, gitFile: gitFile, byEdit: byEdit)
             guard !Task.isCancelled, self?.selection == item else { return }

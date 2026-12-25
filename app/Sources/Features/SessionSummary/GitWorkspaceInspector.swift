@@ -76,7 +76,8 @@ enum GitWorkspaceInspector {
         var behind = 0
         var dirtyCount = 0
 
-        let records = output.contains("\0") ? output.components(separatedBy: "\0") : output.components(separatedBy: .newlines)
+        let nulSeparated = output.contains("\0")
+        let records = nulSeparated ? output.components(separatedBy: "\0") : output.components(separatedBy: .newlines)
         var skipRenameSource = false
         for rawLine in records {
             if skipRenameSource {
@@ -100,7 +101,7 @@ enum GitWorkspaceInspector {
                 }
             } else if line.hasPrefix("1 ") || line.hasPrefix("2 ") || line.hasPrefix("u ") || line.hasPrefix("? ") {
                 dirtyCount += 1
-                skipRenameSource = line.hasPrefix("2 ") && output.contains("\0")
+                skipRenameSource = line.hasPrefix("2 ") && nulSeparated
             }
         }
 
