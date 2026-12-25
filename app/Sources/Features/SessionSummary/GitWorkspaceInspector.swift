@@ -1,8 +1,6 @@
 import Foundation
 
 enum GitWorkspaceInspector {
-    private static let gitTimeoutSeconds: TimeInterval = 1.5
-
     static func inspect(directory: String?) async -> GitWorkspaceState {
         guard let raw = directory?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return .noWorkspace
@@ -18,11 +16,12 @@ enum GitWorkspaceInspector {
             return .notARepository
         }
 
-        if let output = await runGitStatusPorcelainV2(in: expanded),
-           let parsed = parsePorcelainV2(output) {
+        if let output = try? await GitReadProcess.run(.status, directory: expanded),
+           output.status == 0, let parsed = parsePorcelainV2(output.text) {
             return .repository(parsed)
         }
 
+        if Task.isCancelled { return .unavailable("已取消 Git 探测") }
         if let headStatus = readHeadFallback(gitDirectory: gitDirURL) {
             return .repository(headStatus)
         }
@@ -77,7 +76,13 @@ enum GitWorkspaceInspector {
         var behind = 0
         var dirtyCount = 0
 
-        for rawLine in output.components(separatedBy: .newlines) {
+        let records = output.contains("\0") ? output.components(separatedBy: "\0") : output.components(separatedBy: .newlines)
+        var skipRenameSource = false
+        for rawLine in records {
+            if skipRenameSource {
+                skipRenameSource = false
+                continue
+            }
             let line = rawLine.trimmingCharacters(in: .newlines)
             guard !line.isEmpty else { continue }
             if line.hasPrefix("# branch.head ") {
@@ -95,6 +100,7 @@ enum GitWorkspaceInspector {
                 }
             } else if line.hasPrefix("1 ") || line.hasPrefix("2 ") || line.hasPrefix("u ") || line.hasPrefix("? ") {
                 dirtyCount += 1
+                skipRenameSource = line.hasPrefix("2 ") && output.contains("\0")
             }
         }
 
@@ -162,44 +168,4 @@ enum GitWorkspaceInspector {
         return parseHeadFileContent(content)
     }
 
-    private static func runGitStatusPorcelainV2(in directory: String) async -> String? {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
-                continuation.resume(returning: runGitStatusSync(in: directory))
-            }
-        }
-    }
-
-    private static func runGitStatusSync(in directory: String) -> String? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        process.arguments = ["-C", directory, "status", "--porcelain=v2", "--branch"]
-        let stdout = Pipe()
-        let stderr = Pipe()
-        process.standardOutput = stdout
-        process.standardError = stderr
-
-        let semaphore = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in
-            semaphore.signal()
-        }
-
-        do {
-            try process.run()
-        } catch {
-            return nil
-        }
-
-        let waitResult = semaphore.wait(timeout: .now() + gitTimeoutSeconds)
-        if waitResult == .timedOut {
-            process.terminate()
-            return nil
-        }
-
-        guard process.terminationStatus == 0 else {
-            return nil
-        }
-        let data = stdout.fileHandleForReading.readDataToEndOfFile()
-        return String(data: data, encoding: .utf8)
-    }
 }
