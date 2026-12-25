@@ -30,7 +30,7 @@
 - **零冷启动热驻留与按需用量策略**　活跃会话采用热连接驻留与空闲自动释放锁，结合无锁历史回放消除连续追问卡顿与终端锁冲突；保留 Codex、反重力与 Pi 现有的本地历史记录归一化计数同步，并与 ACP 实时单轮用量、上下文水位和额度链路协同。
 - **全量配置、精细化审批与无损插话**　按各 CLI 协议能力完整透出模型家族、思考强度、速度档位、权限模式与斜杠命令参数提示；明确区分审批授权的作用域与同工具多步进度，并在支持 `_session/steering` 的连接上实现运行中无损插话。
 - **生态特性与原生阅读画布融合**　深度适配 Codex 的代码审查、子 Agent 与会话回退/分叉，反重力的目录软链接对齐、`/grill-me` 问卷、GFM Alerts / Carousel 与工作区安全 `file://` 行号跳转，以及 Pi 的启动环境收纳、内嵌上下文与扩展生态边界。
-- **原生右侧检视栏与工作区协同**　激活顶栏右侧栏入口，通过「变更 · 文件 · 大纲」三标签集中提供只读代码变更审阅（会话内净改动与 Git 未提交联动）、`.gitignore` 懒加载项目目录树与智能行号引用，以及任务计划、子 Agent 与对话轮次双向导航。
+- **原生右侧多标签固定工作台与目录协同**　激活顶栏右侧栏入口（`⌥⌘I`），以纯内嵌固定分栏承载多标签编码工作台（点 `+` 与关空标签共用浏览器式起始页，同一排标签栏自由并列打开 Markdown/源码文件预览、`± 变更对比` 与 `☰ 会话大纲`，右侧内嵌可折叠的 `.gitignore` 懒加载项目目录树与只读 Git 状态微点，支持选行直接 `@` 引用至左侧输入框）。
 
 ### V2 文档索引
 
@@ -39,7 +39,7 @@
 | [Codex 深度适配计划书](./V2/codex-adaptation.md) | `_session/read` 无锁预览、热连接驻留、Speed 与 Permission Profiles、精细化审批、`_session/steering`、子 Agent 与 `rewind/fork` 规划 |
 | [Google Antigravity（反重力）深度适配计划书](./V2/antigravity-adaptation.md) | 目录软链接对齐、热连接驻留与权限无缝切换、Neon/Carbon/Orchestrator 模型分组、同工具分步审批、`/grill-me` 问卷及 GFM Alerts / Carousel / `file://` 渲染规划 |
 | [Pi 深度适配计划书](./V2/pi-adaptation.md) | 本地历史同步保留与热驻留 `/session` 低开销统计、启动提速与 Startup Info 收纳、API 多模型可搜索 Popover 与按需思考探测、`embeddedContext` 与 `_session/steering`、TypeScript 扩展生态兼容与漂移防护规划 |
-| [右侧栏内容、交互与验收](./V2/right-sidebar.md) | 原生 Inspector 三档窄窗自适应（兼容 `480×460`）、「变更 · 文件 · 大纲」三标签交互、与顶栏摘要轻联动、模态宽幅阅读 Sheet（Unified/Split Diff 与选行引用）及展开期按需 `FSEvents` 刷新与回归验收 |
+| [右侧多标签固定工作台方案](./V2/right-sidebar.md) | 四档纯内嵌窗口自适应（零浮动遮罩抽屉，兼容 `480×460`）、浏览器式起始页与多标签流转（Markdown 富文本/源码预览、`± 变更对比`、`☰ 会话大纲`）、内嵌可折叠项目目录树（语义图标与只读 Git 状态点）及按需 `FSEvents` 刷新方案 |
 | [内置浏览器与浏览器能力重构方案](./V2/built-in-browser.md) | 参考 Antigravity 桌面端，重构浏览器入口、会话授权、页面执行与任务记录，覆盖并排浏览、实时观察、登录接管和现有 Chrome 能力迁移 |
 
 ---

@@ -1,8 +1,32 @@
-# V2 · 右侧栏内容、交互与验收
+# V2 · 右侧多标签固定工作台与浏览器式起始页方案
 
-> 2026-12-25 已完成三个阶段。按 `⌥⌘I` 或点击主窗口右上角的侧栏按钮展开。首次使用默认打开「变更 → 本会话改动」。[验收记录与复测命令](#74-验收记录与复测命令)见文末。
+> **状态（2026-12-25 交互原型拍板定稿，待执行代码重构）**：经 `/emil-prototype` 多轮交互原型对照验证，正式淘汰第一版「`280pt` 窄侧栏 + 栏底 `220pt` 小预览框 + 模态 `.sheet` 遮挡弹窗」方案，确立将**整个右侧栏升级为「内嵌固定停靠的多标签工作台面板（`RightWorkbenchPanel`）」**，采用**「浏览器式起始页（New Tab Launchpad）+ 多标签主舞台 + 内嵌可折叠工作区目录树」**的一体化架构。
 
-**定位**：激活主窗口顶栏右上角的「切换右侧栏」入口（[`Workbench.swift`](../../app/Sources/Window/Workbench.swift)），为 Sololab 提供一套持续伴随编码过程的原生工作区检视栏（Inspector）。在不打断中间 `720pt` 阅读中轴、不违背视觉减法铁律的前提下，集中承载**代码变更审阅**、**项目文件树**与**计划及会话大纲**三大核心能力，解决长对话中翻找多轮改动困难、引用工作区文件繁琐以及跨轮次定位低效的痛点。
+**定位**：激活主窗口顶栏右上角的「切换右侧栏」入口（[`Workbench.swift`](../../app/Sources/Window/Workbench.swift)，默认快捷键 `⌥⌘I`），在左侧「对话阅读画布 + 悬浮 `Composer`」旁停靠一整块全高、固定的多标签编码工作台。开发者可在同一排标签栏中自由并列打开**工作区文件（Markdown 富文本 / 源码）**、**代码变更对比**与**计划及会话大纲**，右侧内嵌可按需折叠的项目目录树，实现边对话、边跨文件审阅与选行 `@` 引用的沉浸协同体验。
+
+---
+
+## 原型探索决策记录（Prototype Decision Record）
+
+> 源自 `proto/right-sidebar` 交互原型实测结论，记录最终采纳参数与明确淘汰的方向，避免后续迭代回退或重复讨论。
+
+### 1. 最终采纳方向：`整体多标签固定面板` + `浏览器式起始页`
+
+- **单一顶层分栏心智**：主窗口 `detail` 区域仅划分为 **`[左：对话区]` ｜ `[右：多标签固定工作台面板]`** 两大常驻区域，由 `⌥⌘I`（或顶栏右上角 `sidebar.right` 按钮）整体控制右侧面板的展开与收起，不再拆分为「中间独立预览栏 + 最右独立侧栏」两套开关。
+- **固定内嵌停靠，零浮动遮罩抽屉**：右侧面板展开期间**始终作为内嵌固定分栏停靠**；关闭全部已打开标签（`×` 或 `⌘W`）**绝不自动收起面板**，而是平稳退回面板内的「浏览器式起始页」，杜绝对话区因开关文件反复跳动。
+- **浏览器式起始页统一 `+` 与空面板体验**：点击标签栏 **`+`** 直接新建并激活一个 `新标签页` Tab，与「关空全部标签」共用同一套全幅起始引导页（内置文件即时检索框、`± 变更对比` 卡片、`☰ 会话大纲` 卡片与常用/最近改动文件列表）；点选任一条目即原地将当前 `新标签页` 替换为目标标签，零额外下拉浮层干扰。
+- **面板内部「主舞台 + 内嵌可折叠目录树」**：右侧面板内部顶置多标签栏，下方由左侧宽幅 `ActiveTabStage`（承载文件预览、变更对比、会话大纲或起始页）与右侧 `EmbeddedWorkspaceTree`（默认宽 `248pt`，可独立折叠与拖拽调宽）组成。
+- **校准尺寸基准**：常规窗口参考宽 `1380pt`，并列态左侧对话区默认宽 `404pt`（可拖拽范围 `320–580pt`），面板内嵌目录树默认宽 `248pt`（可拖拽范围 `200–340pt`），`< 1440pt` 打开右侧面板时自动收起最左侧「历史会话栏」。
+
+### 2. 明确淘汰的方向及原因（Rejected Options）
+
+| 已淘汰方向 | 淘汰原因 |
+| --- | --- |
+| **v1 基线（栏底 `220pt` 小预览框 + 模态 `.sheet`）** | 栏底预览腰斩目录树高度且 `280×220pt` 视野极其局促；点击宽幅查看弹出模态 `.sheet` 会锁死并遮挡背后的对话与输入框，无法边看代码边追问。 |
+| **中预览栏 + 右侧栏双容器分离（关空标签自动收起预览栏）** | 把工作区浏览拆成两套并列容器与两套显隐逻辑，关闭最后一个文件时中间舞台突然塌缩，导致左侧对话区宽度频繁跳变。 |
+| **无标签栏单文档画布（仅靠 `← / →` 历史前进后退）** | 无法一眼平铺展示已打开的多份文件与功能页，跨 3 个以上文件及变更页来回比对时缺乏空间锚点。 |
+| **对话优先浮动覆盖抽屉（Slide-Over 半遮挡层）** | 浮动层遮挡主画布留白且引入「浮动态 vs 固定并列态」双重状态负担，违背固定编码工作台的确定性。 |
+| **点击 `+` 弹出小型下拉菜单（Popover 新建菜单）** | 下拉浮层视野狭窄，且导致「点 `+` 新建」与「关空标签后的空面板」分裂为两套不同交互，不如浏览器式起始页开阔统一。 |
 
 ---
 
@@ -12,253 +36,244 @@
 
 本方案严格遵循 [ACP 连接规则](../V1/acp-compatibility.md#连接规则)：
 
-- **零隐藏推理、零非 ACP CLI 调用**：右侧栏不发起任何 AI 模型请求，不向活跃或后台 CLI 注入任何隐藏 Prompt，也不绕过 ACP 调用任何 CLI 命令或读取 CLI 私有历史与凭据。
+- **零隐藏推理、零非 ACP CLI 调用**：右侧面板不发起任何 AI 模型请求，不向活跃或后台 CLI 注入任何隐藏 Prompt，也不绕过 ACP 调用普通 CLI 命令或读取 CLI 私有历史与凭据。
 - **纯本地工作区只读探测 + 已接收 ACP 快照聚合**：
   - 「本会话改动」「ACP 任务计划」「子 Agent 动态」与「对话轮次大纲」100% 派生自当前 [`Conversation`](../../app/Sources/Store/Conversation.swift) 已收到的标准 ACP 事件快照与本地 SQLite 缓存记录；
-  - 「Git 未提交」与「项目文件树」仅对当前会话绑定的本地工作目录执行**只读**文件系统枚举与只读 Git 查询（`git status` / `git diff` / `git check-ignore`），绝不执行 `git add`、`git checkout/restore`、`git commit` 等任何写操作，避免与正在运行的 Agent 产生并发文件改写或 `.git/index.lock` 锁冲突。
+  - 「工作区文件树」与「Git 状态 / 未提交变更」仅对当前会话绑定的本地工作目录执行**只读**文件系统枚举与只读 Git 查询（`git status` / `git diff` / `git check-ignore`），绝不执行 `git add`、`git checkout/restore`、`git commit` 等任何写操作，避免与活跃 Agent 争抢工作树或触发 `.git/index.lock` 锁冲突。
 
 ### 2. 与顶栏「摘要」Popover 的正交互补与轻联动
 
-右侧栏与紧邻的顶栏「摘要」按钮（[会话摘要按钮与浮层方案](../V1/session-summary.md)）职责正交、互不堆叠重复仪表盘：
-
-| 维度 | 顶栏「摘要」Popover（`⌥I`） | 右侧栏 Inspector（`⌥⌘I`） |
+| 维度 | 顶栏「摘要」Popover（`⌥I`） | 右侧多标签固定工作台（`⌥⌘I`） |
 | --- | --- | --- |
-| **交互姿态** | 瞬时锚定浮层（即看即关，完全不占主窗口布局宽度） | 持续伴随面板（默认收起，按需常驻并列或窄窗浮动抽屉） |
-| **核心内容** | 项目路径与分支胶囊、Agent/模型/权限元信息、上下文水位与本会话 Token 费用、**本对话活跃后台进程识别与一键强制停止** | **变更**（本会话改动 + Git 未提交审阅）、**文件**（懒加载目录树 + 预览 + 智能引用）、**大纲**（任务计划 + 子 Agent + 轮次跳转） |
-| **跨入口轻联动** | 点击板块一分支胶囊右侧的 `· N 改动` 提示时，自动收起摘要 Popover、展开右侧栏并切换至 **`变更 → Git 未提交`** 视图 | 不重复堆放 Token 账单、上下文圆环或进程终止列表，专注代码资产审阅与会话结构导航 |
+| **交互姿态** | 瞬时锚定浮层（即看即关，不占主窗口布局宽度） | 持续伴随固定分栏（默认收起，按 `⌥⌘I` 内嵌停靠展开，不随标签关空自动消失） |
+| **核心内容** | 项目路径与分支胶囊、Agent/模型/权限元信息、上下文水位与 Token 费用、**本对话活跃后台进程识别与一键强制停止** | **浏览器式起始页**、**文件预览标签**（Markdown 富文本 / 源码）、**变更对比标签**（会话净改动 / Git 未提交）、**会话大纲标签** + **内嵌可折叠工作区目录树** |
+| **跨入口轻联动** | 点击分支胶囊右侧的 `· N 改动` 时，自动收起摘要 Popover、展开右侧固定面板，并打开/激活 **`± 变更对比`（定位至 `Git 未提交`）** 标签页 | 不重复堆放 Token 账单、上下文圆环或进程终止列表，专注文件阅读、代码变更审阅与会话结构导航 |
 
 ---
 
-## 一、容器形态、快捷键与窄窗自适应状态机
+## 一、容器拓扑、全局记忆与四档纯内嵌窗口自适应
 
-### 1.1 顶栏触发按钮与快捷键
+### 1.1 整体面板解剖结构
 
-替换 [`Workbench.swift`](../../app/Sources/Window/Workbench.swift) 右上角 `ToolbarItem(placement: .primaryAction)` 中的右侧栏占位回调，遵循 macOS 27 原生 Toolbar Liquid Glass 样式：
+当右侧工作台处于展开态且窗口位于常规桌面宽度（`< 1440pt`）时，最左侧「历史会话栏」自动收起让位，形成左右清晰分舱的固定工作台：
 
-| 状态 | 触发条件 | 视觉反馈 | 交互行为 |
-| --- | --- | --- | --- |
-| **常规收起态** | `isRightSidebarPresented == false` | 系统图标 `sidebar.right`（`DS.Color.contentPrimary`），Tooltip：`显示右侧栏  ⌥⌘I` | 单击或按快捷键以 `DS.Motion.panel` 弹簧展开右侧栏 |
-| **展开激活态** | `isRightSidebarPresented == true` | 图标高亮（`DS.Color.accent` 承载激活反馈），Tooltip：`隐藏右侧栏  ⌥⌘I` | 再次单击或按快捷键平滑收起；窄窗抽屉态下额外支持按 `Esc` 或点击画布遮罩外侧收起 |
+```text
+╭───────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ● ● ●  [◧]  右侧栏方案调整                              [摘要] [◨ 隐藏右侧面板 ⌥⌘I]            │
+├─────────────────────────────┬─────────────────────────────────────────────────────────────────┤
+│                             │ [M↓ CHANGELOG.md ×] [± 变更对比 4 ×] [Sw Workbench.swift ×] [+] [⤢] │
+│                             ├───────────────────────────────────────────┬─────────────────────┤
+│                             │ Sololab-Swift › M↓ CHANGELOG.md           │ 工作区        👁  ↻ │
+│      对话阅读画布            │                     [预览|原始文本] @ ↻ ☵ │ [🔍 筛选文件…     ] │
+│  （自适应阅读宽度 + 留白）   ├───────────────────────────────────────────┤ 📂 Sololab-Swift    │
+│                             │                                           │   📁 .github        │
+│      qianyu，您好！         │   SoloLab 更新日志                         │   📁 app            │
+│      今天想构建什么？        │                                           │   📁 core           │
+│                             │   0.2.3 (2026-12-24)                      │   📁 docs           │
+│                             │   新增                                    │   📁 scripts        │
+│  ╭───────────────────────╮  │   • 刘海栏的额度进度条常驻显示周期…        │   ◆ .gitignore      │
+│  │ 随时提问，@ 可提及…    │  │                                           │   M↓ AGENTS.md      │
+│  │ + Gemini Carbon   [↑] │  │   改进                                    │ ▓ M↓ CHANGELOG.md   │
+│  ╰───────────────────────╯  │   • 右侧剩余额度与左侧 Token 统计对齐…     │   M↓ DESIGN.md    ● │
+│                             │                                           │   {} ds-baseline…   │
+╰─────────────────────────────┴───────────────────────────────────────────┴─────────────────────╯
+   ↑ 左侧：对话区 + Composer     ↑ 右侧整体：多标签固定工作台面板（RightWorkbenchPanel）
+     （默认 404pt，可拖拽调宽）    ├─ 顶部：多标签栏（文件 / 变更对比 / 会话大纲 / 新标签页 + [+] + 最大化）
+                                  ├─ 左主区：当前激活标签舞台（关光标签保留浏览器式起始页，面板不消失）
+                                  └─ 右子栏：内嵌可折叠工作区目录树（点 [☵] 随时收合，默认 248pt）
+```
 
-- **快捷键注册**：在 [`ShortcutRegistry.swift`](../../app/Sources/Store/ShortcutRegistry.swift) 新增 `ShortcutAction.toggleRightSidebar`（默认 `⌥⌘I`，与左侧栏 `⌃⌘S`、会话摘要 `⌥I` 构成统一侧栏/检视快捷键族），支持在「设置 → 快捷键」中自定义并实时同步按钮 Tooltip。
+- **原生顶栏层级协调（杜绝笨重双层框线）**：
+  - 主窗口继续使用 macOS 27 原生 `.windowToolbarStyle(.unified)` Liquid Glass 顶栏承载左侧栏开关、新建无分组聊天、当前会话标题、会话摘要按钮与最右侧的「显示/隐藏右侧栏（`⌥⌘I`）」主开关；
+  - `RightWorkbenchPanel` 顶部标签栏采用无外框的 `DS.Color.surfaceShell` 凹陷底条，激活标签以 `DS.Color.surfaceCanvas` 圆角片与下方阅读舞台自然融为一体，不叠加多余 `1px` 外框。
+- **面板最大化快捷专注态**：
+  - 右侧面板标签栏最右端提供 `IconButton`（「最大化右侧工作台 / 还原分栏」）：开启后临时隐藏左侧对话分栏，让右侧多标签舞台（如 Split 双栏大 Diff 或长篇 Markdown 设计文档）独占全窗口宽度；再次点击或按 `⌥⌘I` 立即还原左右分栏。
 
-### 1.2 全局状态记忆与宽度约束
+### 1.2 全局持久化与跨会话隔离策略
 
-- **全局持久化（[`AppSettings.swift`](../../app/Sources/Store/AppSettings.swift)）**：
-  - 全局记忆右侧栏**展开/收起开关**（首次安装默认收起）、**拖拽宽度**（理想默认宽度 `280pt`，可拖拽范围 `240pt – 420pt`）与**上次选中的标签页**（首次默认 `变更`）。
-  - **跨会话平滑刷新**：在左侧栏切换 `current.id` 时，右侧栏保持当前开关状态与所选标签页不变，仅平滑切换并刷新数据源，杜绝随会话切换反复弹开或收合的视觉闪烁。
+- **全局偏好记忆（[`AppSettings.swift`](../../app/Sources/Store/AppSettings.swift)）**：
+  - `isRightSidebarPresented: Bool`：右侧多标签工作台整体开关（首次安装默认 `false` 收起）；
+  - `conversationSplitWidth: Double`：右侧工作台展开时左侧对话分栏宽度（默认 `404pt`，可拖拽范围 `320pt – 580pt`）；
+  - `embeddedTreeWidth: Double`：面板内嵌工作区目录树宽度（默认 `248pt`，可拖拽范围 `200pt – 340pt`）；
+  - `isEmbeddedTreePresented: Bool`：内嵌工作区目录树显隐偏好（首次默认 `true` 展开）；
+  - `showHiddenWorkspaceFiles: Bool`：显示隐藏点文件与 `.gitignore` 忽略项开关（默认 `false`）。
+- **跨会话平滑切换契约**：
+  - 在左侧栏切换 `current.id` 时，右侧面板保持当前展开/收起状态与分栏比例不变；
+  - **同工作目录会话切换**：保留所有已打开的文件预览标签；若已打开 `± 变更对比` 或 `☰ 会话大纲` 标签，自动无感刷新为新会话的改动与大纲快照；
+  - **跨工作目录（或切往未绑定目录独立对话）**：自动清空属于旧工作目录的文件预览标签（防止跨项目文件误引用），保留功能标签或平滑回落至新会话对应的**浏览器式起始页**。
 
-### 1.3 三档窗口几何自适应状态机（兼容 `480×460` 分屏）
+### 1.3 四档纯内嵌窗口几何自适应状态机（零浮动遮罩抽屉，兼容 `480×460`）
 
-为同时守护 `720pt` 核心阅读中轴与 macOS 原生 `480×460` 最小分屏窗口体验，右侧栏根据窗口实时宽度自动在三种布局姿态间切换：
+为彻底兑现「展开期间始终内嵌固定停靠、不使用浮动遮罩抽屉」的交互原则，同时严守 macOS `480×460` 最小分屏窗口可用性，布局引擎（[`RightSidebarLayout.swift`](../../app/Sources/Features/RightSidebar/RightSidebarLayout.swift)）在右侧面板展开时按窗口宽度执行四档纯内嵌分级折叠：
 
 ```mermaid
 stateDiagram-v2
-    [*] --> 宽屏三栏并列: 窗口宽度 ≥ 1040pt
-    [*] --> 中宽左右栏互斥: 760pt ≤ 窗口宽度 < 1040pt
-    [*] --> 窄窗浮动覆盖抽屉: 480pt ≤ 窗口宽度 < 760pt
+    [*] --> 超宽全展态: windowWidth ≥ 1440pt
+    [*] --> 常规黄金工作台: 960pt ≤ windowWidth < 1440pt
+    [*] --> 紧凑双栏并列态: 720pt ≤ windowWidth < 960pt
+    [*] --> 极窄单舱最大化态: 480pt ≤ windowWidth < 720pt
 
-    宽屏三栏并列 --> 中宽左右栏互斥: 缩窄窗口 < 1040pt（自动收起左栏，保留右栏）
-    中宽左右栏互斥 --> 宽屏三栏并列: 拉宽窗口 ≥ 1040pt（恢复自动收起的左栏）
-    中宽左右栏互斥 --> 窄窗浮动覆盖抽屉: 缩窄窗口 < 760pt（右栏浮于画布右侧之上）
-    窄窗浮动覆盖抽屉 --> 中宽左右栏互斥: 拉宽窗口 ≥ 760pt（退回内嵌并列）
+    超宽全展态 --> 常规黄金工作台: 缩窄 < 1440pt（自动收起最左历史会话栏）
+    常规黄金工作台 --> 超宽全展态: 拉宽 ≥ 1440pt 或收起右侧面板（恢复左历史会话栏偏好）
+    常规黄金工作台 --> 紧凑双栏并列态: 缩窄 < 960pt（自动折叠面板内嵌目录树，保留对话+标签舞台）
+    紧凑双栏并列态 --> 极窄单舱最大化态: 缩窄 < 720pt（右侧面板自动内嵌最大化，一键切回对话）
 ```
 
-1. **宽屏三栏并列态（`windowWidth >= 1040pt`）**
-   - 左侧栏（`240pt`）+ 中间对话画布（可用宽度 `≥ 520pt`，随窗口放大延展至 `720pt` 阅读中轴 + 呼吸留白）+ 右侧栏（`240–420pt`）并列排布，拖拽右侧栏左边缘分隔条（`resize-handle-width: 6pt`）可连续调节宽度。
-2. **中宽左右栏互斥态（`760pt <= windowWidth < 1040pt`）**
-   - 打开右侧栏时自动折叠左侧栏。窗口从 `800pt` 起为阅读区保留至少 `560pt`。在 `760–799pt` 之间，优先保持内嵌断点和右栏 `240pt` 的最小宽度，阅读区可用宽度为 `520–559pt`，使用紧凑排版。拉宽后自动恢复用户偏好。
-   - 若用户在此宽度下手动点击展开左侧栏（或按 `⌃⌘S`），则遵循「最近手动展开优先」原则自动收起右侧栏，反之亦然。
-3. **窄窗浮动覆盖抽屉态（`480pt <= windowWidth < 760pt`）**
-   - 左侧栏保持自动折叠（既有 `sidebar-auto-collapse-width: 680pt` 逻辑）；
-   - 右侧栏不再挤压主画布排版宽度，自动转为贴靠窗口右侧内边缘的浮动抽屉（采用 `DS.Glass.floating` / `DS.Color.surfaceRaised` 与 `DS.Shadow.popover`，宽度限制为 `min(rightSidebarWidth, windowWidth - 64pt)`），支持点击左侧对话区空白处或按 `Esc` 快速收起，确保 `480×460` 极限分屏下对话阅读与底部悬浮 `Composer` 始终完整可用。
+1. **超宽屏全展态（`windowWidth >= 1440pt`）**
+   - `左历史会话栏 (240pt)` + `对话区 (≥ 360pt)` + `右侧工作台［标签主舞台 (≥ 460pt) + 内嵌目录树 (248pt)］` 同时内嵌并存；用户仍可随时按 `⌃⌘S` 手动收起左历史会话栏。
+2. **常规桌面黄金工作台态（`960pt <= windowWidth < 1440pt`）**
+   - 打开右侧面板时**自动临时收起最左侧「历史会话栏」**（待按 `⌥⌘I` 关闭右侧面板或窗口拉宽至 `≥ 1440pt` 时自动恢复用户原本的左栏偏好），呈现 **`[对话区 (320–580pt)] + [标签主舞台 (≥ 380pt)] + [内嵌目录树 (200–340pt)]`** 的标准编码工作台比例；
+   - 若用户在此宽度手动按 `⌃⌘S` 展开左历史会话栏切换会话，面板内部的 `内嵌目录树` 自动临时让位折叠，确保三处可见列均不被压扁。
+3. **紧凑双栏并列态（`720pt <= windowWidth < 960pt`）**
+   - 左历史会话栏与面板内部的 `内嵌目录树` 均自动收起，主窗口保持干净的 **`[左：对话区 (≥ 320pt)] + [右：多标签主舞台 (≥ 394pt)]`** 左右固定分栏；用户可通过标签栏 `+` 起始页的即时文件搜索框打开任意文件，无需目录树常驻占宽。
+4. **极窄单舱内嵌最大化态（`480pt <= windowWidth < 720pt`，兼容 `480×460` 分屏）**
+   - 窗口总宽不足以左右并排容纳对话区与代码阅读器；此时若右侧面板处于开启态，自动进入**内嵌最大化态**（占满 `detail` 区域，无半透明黑底遮罩、无浮动抽屉），标签栏显著展示「切回对话（`⌥⌘I`）」动作按钮，确保 `480×460` 极限窗口下阅读代码与返回对话输入均完整顺畅、零溢出裁切。
 
 ---
 
-## 二、顶部三标签导航与无目录降级策略
+## 二、多标签体系与「浏览器式起始页」核心交互
 
-### 2.1 固定三标签结构（`变更 · 文件 · 大纲`）
+### 2.1 标签页类型与生命周期契约（`RightWorkbenchTab`）
 
-右侧栏顶部采用高 `bar-top (44pt)` 的单行紧凑分段切换条（Segmented Tabs），严格遵守 [设计系统铁律](../V1/design-system-and-ux.md)（不与主窗口顶栏形成笨重双层框线，下方采用柔和滚动渐隐过渡）：
+同一排标签栏（`Tab Strip`）统一调度以下四类标签实体：
+
+| 标签类型 | 图标与标题样式 | 实例规则 | 核心职责 |
+| --- | --- | --- | --- |
+| **浏览器式起始页（`.newTab`）** | `+ 新标签页`（正体） | 点 `+` 新建（若当前已激活空白 `.newTab` 则直接聚焦其搜索框，不重复堆叠空白页） | 聚合文件即时检索、`± 变更对比` 入口卡、`☰ 会话大纲` 入口卡与常用/最近改动文件列表；**选定目标后原地替换为目标标签** |
+| **工作区文件标签（`.file(path)`）** | `[语义文件图标] 文件名`（重名时附父目录区分；**未固定临时预览为斜体 `.italic()`，常驻为正体**） | 单工作区路径唯一（已开则直接激活）；全局最多同时存在 **1 个**斜体临时预览文件标签 | 承载 Markdown 富文本预览/原始文本、源码高亮阅读与页内查找、单文件就地变更对比、图片与元信息查看 |
+| **变更对比标签（`.changes`）** | `± 变更对比` + 改动文件数微标（正体常驻） | 全局单实例（已开则直接激活并切至目标范围） | 宽幅审阅 `本会话改动` 与 `Git 未提交` 文件集合，支持 `Unified / Split` 双栏对照、多轮编辑分段检视与定位对话工具行 |
+| **会话大纲标签（`.outline`）** | `☰ 会话大纲` + 进行中微点或计划进度（正体常驻） | 全局单实例（已开则直接激活） | 宽幅展示最新 ACP 任务计划（含完整 Markdown 计划正文）、子 Agent 实时动态与对话轮次双向滚动定位 |
+
+#### 临时预览（斜体）与常驻固定（正体）流转规则
+
+1. **单击快速扫读不攒垃圾标签**：在内嵌目录树**单击**文件行时，若该文件尚未打开且当前并非停留在 `.newTab`，则原地复用当前唯一的斜体临时预览 `.file` 标签加载新文件（若当前正停留在 `.newTab`，则直接将该 `.newTab` 原地替换为常驻文件标签）。
+2. **四种动作晋升为常驻标签**：① 在内嵌目录树**双击**文件行；② **双击**标签栏上的斜体标签标题；③ 右键标签选择「固定标签页」；④ 在该文件内执行了**行号框选 `@` 引用**或 **`⌘F` 页内查找**。
+3. **标签关闭与空面板守恒**：
+   - 支持点击标签右侧 `×`、快捷键 `⌘W`（当焦点位于右侧工作台内时，或通过标签右键菜单「关闭」「关闭其他标签页」「全部关闭」）关闭标签；
+   - 关闭当前激活标签后自动就近激活右侧或左侧相邻标签；
+   - **当最后一个标签被关闭时，`RightWorkbenchPanel` 保持固定展开，主舞台立即呈现「浏览器式起始页」**。
+
+---
+
+### 2.2 浏览器式起始页（`NewTabLaunchpad`）设计
+
+当用户首次展开右侧工作台、点击标签栏 `+` 按钮或关闭全部标签时，主舞台渲染清爽无压迫感的起始页（最大内容版心 `560pt` 居中）：
 
 ```text
-╭──────────────────────────────────────────╮
-│  [ 变更 3 ]    [ 文件 ]    [ 大纲 ● ]    │  ← 顶部紧凑三段式标签（仅在有数据时显示克制微标）
-├──────────────────────────────────────────┤
-│  （二级控制条：按当前 Tab 需最小化呈现） │  ← 变更页为「本会话 / Git 未提交」；文件页为 SearchField
-│  ──────────────────────────────────────  │
-│  主列表滚动区（复用 SidebarRow 紧凑行）  │
-│  ...                                     │
-├──────────────────────────────────────────┤
-│  栏内紧凑预览区（选中文件时按需展开）    │  ← 顶部附带「宽幅查看」「外部打开」「@ 引用」快捷动作
-╰──────────────────────────────────────────╯
+╭──────────────────────────────────────────────────────────╮
+│  打开功能或文件标签                                      │
+│  在同一排标签栏并列打开代码文档、变更对比或会话大纲      │
+│                                                          │
+│  [ 🔍 输入文件名或路径快速打开标签…                   ]  │
+│                                                          │
+│  ╭────────────────────────╮  ╭────────────────────────╮  │
+│  │ ± 变更对比      4 文件 │  │ ☰ 会话大纲    计划 2/4 │  │
+│  │ 审阅本会话净改动与 Git │  │ 查看 ACP 任务计划、子  │  │
+│  │ 未提交 Unified / Split │  │ Agent 与轮次快速跳转   │  │
+│  ╰────────────────────────╯  ╰────────────────────────╯  │
+│                                                          │
+│  最近改动与常用文件                                      │
+│   Sw  app/Sources/Window/Workbench.swift       +42  −26  │
+│   M↓  CHANGELOG.md                             +18   −4  │
+│   M↓  DESIGN.md                                +14   −8  │
+│   M↓  AGENTS.md                                          │
+╰──────────────────────────────────────────────────────────╯
 ```
 
-- **顺序与默认页**：固定为 **`变更` → `文件` → `大纲`**。首次开启默认选中 `变更`，后续全局记忆用户的 Tab 选择。
-- **克制的动态微提示**：
-  - **`变更`**：仅当当前所选范围（`本会话改动` 或 `Git 未提交`）存在变更文件时，在标签文字右侧以 `DS.Typography.caption` + `.monospacedDigit()` 展示中性次级色数字（如 `变更 3`），无改动时不显示 `0`，严禁使用高饱和红底数字气泡；
-  - **`文件`**：始终保持干净纯文字，不展示文件总数噪音；
-  - **`大纲`**：仅当会话存在 `inProgress` 状态的任务计划步骤或正在运行的子 Agent 时，附加 `6pt` `DS.Color.accent` 静态/呼吸微圆点。
-
-### 2.2 独立对话、非 Git 目录与失效目录降级矩阵
-
-右侧栏在所有会话状态下**均保持可展开**，不因未绑定本地目录而禁用整栏，各数据源独立优雅降级：
-
-| 会话工作目录状态 | `变更 → 本会话改动` | `变更 → Git 未提交` | `文件`（项目目录树） | `大纲`（计划 / 子 Agent / 轮次） |
-| --- | --- | --- | --- | --- |
-| **正常 Git 工作区** | 正常聚合 `ToolItem.diffs` | 正常展示工作树未提交变更 | 正常懒加载目录树 + `.gitignore` 过滤 | 正常展示 |
-| **普通非 Git 本地目录** | 正常聚合 `ToolItem.diffs` | 展示安静空态：`当前目录未初始化 Git 仓库` | 正常懒加载目录树（应用内置常见产物默认过滤集） | 正常展示 |
-| **独立对话（未绑定工作目录）** | 正常聚合 `ToolItem.diffs`（若有） | 展示安静空态 + `ActionButton("绑定项目目录")` 快捷入口 | 展示安静空态：`未绑定工作目录` + `ActionButton("绑定项目目录")` | 正常展示 |
-| **原项目目录不可访问（`directoryMissing`）** | 正常只读展示历史 `ToolItem.diffs` | 展示警告提示：`原项目目录不可访问` + `ActionButton("重新定位目录")` | 展示警告提示：`原项目目录不可访问` + `ActionButton("重新定位目录")` | 正常只读展示历史大纲 |
+1. **即时文件快速检索框（`SearchField`）**：
+   - 点击 `+` 新建标签页时自动聚焦该检索框；
+   - 输入非空关键字时，下方列表实时切换为工作区模糊匹配文件结果（复用 `WorkspaceDirectoryReader` `20,000` 条索引上限与取消机制），按回车或单击任一结果即原地打开该文件标签。
+2. **双功能入口卡（无框 `DS.Color.surfaceSunken` 圆角卡）**：
+   - **`± 变更对比` 卡**：实时展示当前会话改动数或 Git 未提交文件数摘要，单击原地打开/跳转至 `.changes` 标签页；
+   - **`☰ 会话大纲` 卡**：实时展示任务计划完成进度（如 `计划 2/4`）或对话轮次数（如 `6 轮对话`），单击原地打开/跳转至 `.outline` 标签页。
+3. **最近改动与顶层常用文件区**：
+   - 优先列出当前会话产生过编辑（`session.changes`）与 Git 未提交改动（`git.files`）的文件（附 `+added −removed` 统计），不足时补充工作区根目录常用文档（如 `README.md`、`CHANGELOG.md`、`DESIGN.md`、`AGENTS.md`）；
+   - 若当前会话为**未绑定目录的独立对话**或**原目录失效**，此区域优雅替换为安静引导提示与 `ActionButton("绑定项目目录")` / `ActionButton("重新定位目录")`（此时仍可正常点击上方 `☰ 会话大纲` 或查看历史会话内 `ToolItem.diffs`）。
 
 ---
 
-## 三、三大核心板块详细交互与数据契约
+### 2.3 文件预览标签页（Markdown 富文本 / 源码 / 就地 Diff / 选行引用）
 
-### 3.1 板块一：代码变更审阅（`变更`）
+每个文件预览标签顶部设高 `38pt` 的次级工具条：左侧为**层级面包屑**（如 `Sololab-Swift › docs › V2 › M↓ right-sidebar.md`，空间不足时自动折叠中间目录，悬停显示全路径），右侧为**上下文感知模式切换器**与极简动作簇（`@` 引用到对话、在外部编辑器打开、刷新文件、章节目录 TOC、折叠/展开内嵌目录树）：
 
-#### 1) 顶部范围切换：`本会话改动` vs `Git 未提交`
-
-栏顶下方提供轻量二选一范围切换条（右侧配 `IconButton("arrow.clockwise", label: "刷新变更")` 仅在 `Git 未提交` 下按需显露）：
-
-- **`本会话改动`（默认）**：聚焦当前对话在 `Conversation.blocks` 中通过编辑工具产生的变更，即使工作区有数十个历史未提交文件，也能一眼看清「这轮 Agent 到底改了哪几个文件」。
-- **`Git 未提交`**：扫描当前工作区相对 `HEAD` 的全部未提交改动（Staged + Unstaged + Untracked），完整覆盖 Agent 通过 Shell 脚本/代码生成器写入的文件及用户在外部 IDE 的同步修改。当用户从顶栏「摘要」Popover 点击 `· N 改动` 胶囊时，自动跳转并激活此范围。
-
-#### 2) `本会话改动` 的多轮聚合算法（严禁伪造首尾净 Diff）
-
-不同 CLI 在 ACP `tool_call_update` 中上报的 [`FileDiff`](../../core/crates/sololab-core/src/lib.rs) 粒度存在差异（例如 Antigravity 与 Codex 通常上报整文件前后文本，而 Pi 的 `edit` 工具可能仅上报被替换的局部代码片段，或 `oldText == nil`）。聚合层按规范化路径归并同一会话内的多次编辑时，严格区分以下两类情形：
-
-1. **链式全量快照合成（Net Diff）**
-   - 条件：同一路径下的编辑序列 $D_1, D_2, \dots, D_k$ 全部具备非 `nil` 的 `oldText`，且满足链式衔接不变量 $\forall i \in [1, k-1],\ D_i.\text{newText} == D_{i+1}.\text{oldText}$；
-   - 行为：自动合成为单条净变更 `FileDiff(path, oldText: D_1.oldText, newText: D_k.newText)`，用 [`UnifiedDiffBuilder.lineStats`](../../app/Sources/Store/Conversation.swift) 计算净 `+added −removed`（若 $D_1.\text{oldText} == D_k.\text{newText}$，标记为 `已还原` 并置底弱化）；同时保留「按轮次查看（共 $k$ 次编辑）」展开切换。
-2. **局部片段或断链快照诚实分段（Per-Step Hunks）**
-   - 条件：序列中任一编辑 `oldText == nil`，或 $D_i.\text{newText} \neq D_{i+1}.\text{oldText}$；
-   - 行为：**严禁**将 $D_1.\text{oldText}$ 与 $D_k.\text{newText}$ 直接做 LCS 对比（否则会把不同位置的局部片段拼成虚假删除与新增）；文件行右侧显示编辑次数（如 `2 处改动`），展开后按时间顺序分段渲染「第 $m$ 轮编辑」各自的 `UnifiedDiffBuilder` 片段，每段均可一键滚动定位至对话流对应工具行。
-
-#### 3) `Git 未提交` 的只读探测契约
-
-扩展 [`GitWorkspaceInspector.swift`](../../app/Sources/Features/SessionSummary/GitWorkspaceInspector.swift)，分离「轻量文件列表探测」与「按需单文件 Diff 读取」：
-
-- **列表快照**：后台并发执行 `/usr/bin/git -C <dir> status --porcelain=v2 -z` 与 `git diff --numstat HEAD --`（超时上限 `1.5s`，随会话切换或面板关闭立即 `Task.cancel`），解析每个变更文件的相对路径、状态码（`M` 修改 / `A` 新增 / `D` 删除 / `R` 重命名 / `?` 未跟踪 / `U` 冲突）与增删行数；若某路径同时出现在 `本会话改动` 集合中，在文件名旁附带低对比度的 `本对话` 标记或微点以便交叉印证。
-- **按需单文件 Diff**：仅当用户点击选中某个文件时，才异步读取该文件的 Diff 内容：
-  - 已跟踪文件：执行只读 `git diff HEAD -- <relativePath>`（兼容 Staged + Unstaged 对 `HEAD` 的净差异；若 `HEAD` 尚不存在如空仓首次提交前，回退 `git diff --cached` / 工作树对比）；
-  - 未跟踪新文件（`?`）：校验非二进制且文件体积 `≤ 1 MB` 后直接只读加载磁盘文本作为全新增预览；二进制文件或超大文件（`> 1 MB`）显示文件类型与大小摘要，不强行载入内存做行级渲染。
-
-#### 4) 纯只读操作边界与四项协同动作
-
-为彻底避免与活跃 Agent 争抢工作树引发数据损坏，右侧栏**不提供任何修改磁盘或 Git 索引的写操作**。每个变更文件行（基于 [`SidebarRow`](../../app/Sources/DesignSystem/Components/SidebarRow.swift) `density: .compact`）及预览抬头提供四项协同动作：
-
-1. **栏内紧凑预览**：单击文件行在列表下方（或行内手风琴，高度受 `right-sidebar-inline-preview-height: 220pt` 约束）展开紧凑 Unified Diff；再次单击取消选中并收起预览；
-2. **定位对话轮次**（`本会话改动` 专属）：点击定位图标平滑滚动主画布至最近一次修改该文件的工具行并短暂高亮；
-3. **宽幅弹窗查看**：打开模态宽幅阅读 Sheet（支持 Unified / Split 双栏对比与框选行引用，详见第四节）；
-4. **外部编辑器打开 / 引用到输入框**：支持一键复制相对路径、在外部 IDE 打开对应改动起始行，或点击 `@` 按智能分流规则将路径/行号注入 `Composer`。
+1. **Markdown 文档（`.md` / `.markdown` / `.mdx`）**
+   - 次级栏右侧提供 **`[预览 | 原始文本]`**（若该文档存在未提交改动，扩展为 **`[预览 | 原始文本 | 变更对比]`**），**默认选中 `预览`**：
+     - **`预览` 模式**：复用 [`MarkdownStreamView`](../../app/Sources/Features/FocusSession/MarkdownStreamView.swift)（注入 `.environment(\.markdownWorkspaceRoot, controller.root)`），完整渲染多级标题、列表、语法高亮代码块、GFM 表格、Alerts 告警块与 Mermaid 图表；正文中指向当前工作区内其他文件的安全相对链接点击后直接在右侧面板新开/切换对应文件标签；次级栏附带**章节目录（TOC）**弹出按钮，一键平滑滚动至任意 `H1–H3` 标题；
+     - **`原始文本` 模式**：切换至 [`WorkspaceSourceReader`](../../app/Sources/Features/RightSidebar/WorkspaceCodeReader.swift)，提供等宽对齐行号、`⌘F` 页内查找与行号框选引用。
+2. **代码与配置源文件（`.swift` / `.rs` / `.ts` / `.json` / `.toml` / `.yaml` 等）**
+   - 默认以 `WorkspaceSourceReader` 打开（基于 `WorkspaceWindowedRows` 视口窗口化渲染，20,000 行大文件保持满帧滚动，支持关键字/字符串/注释/数字语义着色与 `⌘F` 页内查找）；
+   - 若该文件在当前会话或 Git 工作树中存在改动，次级栏自动显露 **`[原始文本 | 变更对比]`**，无需另开变更页即可就地切 `Unified / Split` 核对差异。
+3. **图片媒体与二进制 / 超 `1 MB` 大文件**
+   - 图片（`.png` / `.jpg` / `.webp` / `.svg` 等）经 ImageIO 方向校准缩略加载，自适应居中展示并显示像素尺寸与体积（遵循 `emil-surfaces` 规范加 `1px` 低透明度内轮廓边）；
+   - 二进制或超 `1 MB` 文件仅展示文件类型、大小与修改时间摘要，提供「在访达中显示」与「在外部应用中打开」。
+4. **并列态连续行号框选 `@` 引用闭环（不关闭当前标签）**
+   - 在 `原始文本` 或 `变更对比`（新文件侧行号）中单击单行行号或通过 AppKit `WorkspaceGutterTracker` 拖拽连续行号（如 `24–38` 行），底部浮现轻巧操作条：
+     - 主操作 `ActionButton("引用选区到对话", systemImage: "at", variant: .primary, size: .compact)`：点击后直接向左侧并列可见的 `Composer` 光标处注入 `app/Sources/Window/Workbench.swift:24-38` 并聚焦输入框，**保持当前预览标签不关闭**，支持边读边连续引用多段代码；
+     - 次操作 `ActionButton("在外部编辑器打开", systemImage: "arrow.up.forward.app", variant: .secondary, size: .compact)`：复用 [`WorkspaceFileLink.swift`](../../app/Sources/Features/FocusSession/WorkspaceFileLink.swift) 安全校验（防软链接逃逸、拦截 `.app`/`.command`/终端启动器黑名单）直达外部 IDE 指定起始行。
 
 ---
 
-### 3.2 板块二：项目文件树（`文件`）
+### 2.4 功能标签页一：`± 变更对比`（宽幅代码审阅）
 
-#### 1) 懒加载层级树与 `.gitignore` 过滤
+将原第一版挤在 `280pt` 窄列表里的变更板块升级为完整的宽幅标签页：
 
-- **按需分层枚举**：初始仅读取工作目录顶层条目（文件夹置顶、同级按本地化自然序排列）；仅当用户点击展开某个子文件夹时才异步读取该子目录内容，内存只保留已展开路径节点，轻松应对大型仓库。
-- **默认降噪过滤**：
-  - 始终隐藏 `.git` 目录与 `.DS_Store`；
-  - Git 仓库下默认通过批量 `git check-ignore -z --stdin` 结果缓存过滤被忽略的构建产物与依赖目录（如 `node_modules`、`app/.build`、`core/target`、`dist`、`.next`）；
-  - 非 Git 普通目录下应用内置常见重型产物默认隐藏集（`node_modules`、`.build`、`target`、`DerivedData`、`__pycache__`、`.venv`）；
-  - 顶部搜索框右侧提供单个 `IconButton("eye" / "eye.slash", label: "显示隐藏与被忽略文件")` 开关：开启后展示点文件（`.env.example`、`.gitignore` 等默认白名单配置文件在默认模式下即直接可见）与被忽略目录，其中被忽略项使用 `DS.Color.contentTertiary` 弱化区分。
-
-#### 2) 顶部即时路径过滤
-
-- 栏顶放置全视图唯一一个 [`SearchField`](../../app/Sources/DesignSystem/Components/SearchField.swift)（占位文案：`过滤文件名或路径`，严格遵守 [`SearchField.meta.swift`](../../app/Sources/DesignSystem/Components/SearchField.meta.swift) `maxLabelChars: 24` 与单视图 `maxPerView: 1` 契约）。
-- 当输入非空过滤词时，列表平滑切换为**扁平相对路径模糊匹配结果**（文件名匹配优先于目录路径匹配，副标题或中间截断展示相对路径）；后台索引采用可取消的异步流式遍历，单工作区文件索引设 `20,000` 条未忽略路径安全上限，超出时温和提示缩小关键字或按目录展开。清空输入即刻恢复原目录树展开状态。
-
-#### 3) 栏内只读源码预览
-
-- 单击普通文本/代码文件时，在右侧栏下半区（`right-sidebar-inline-preview-height: 220pt`，可拖拽分隔条微调比例或一键收起）展示带等宽行号的只读源码预览，顶部操作条同样提供「宽幅弹窗查看」「外部编辑器打开」与「`@` 引用到输入框」；
-- 单击图片媒体文件时，在预览区自适应展示高清缩略图与像素尺寸/文件大小；二进制或超 `1 MB` 文本文件仅展示类型、修改时间与体积元信息，提供「在访达中显示」与「外部打开」。
-
-#### 4) 智能注入 `Composer`（路径引用 vs 完整附件分流）
-
-从「变更」页或「文件」页点击 `@` 引用按钮、在预览面板框选代码行引用或拖拽文件节点进入 [`Composer`](../../app/Sources/Features/Composer/Composer.swift) 时，执行智能分流：
-
-| 目标文件 / 操作方式 | 注入 `Composer` 的具体行为 | 设计原因 |
-| --- | --- | --- |
-| **工作区内代码/文本文档 → 点击 `@` 按钮** | 向 `chat.draft` 当前光标处（或末尾空格后）插入工作区相对路径文本（如 `app/Sources/Window/Workbench.swift`），自动聚焦输入框 | 四大编码 CLI 均具备直接按工作区路径精准读取文件的工具，插入相对路径避免将整份大源码重复塞入 Prompt 浪费上下文或触发 Pi 附件体积拦截 |
-| **Diff / 源码预览中框选连续行 → 点击「引用选区」** | 向 `chat.draft` 插入带精确行号区间的相对路径引用（如 `app/Sources/Window/Workbench.swift:206-212`） | 让 Agent 直接锁定目标函数或变更块，无需粘贴大段易过期的代码片段 |
-| **图片 / PDF / 音视频媒体 → 点击 `@` 或拖拽** | 直接调用 `Conversation.attachFiles(_:)` 加入 `chat.files` 附件预览条 | 多模态视觉/媒体内容需通过 ACP 资源/图片载荷随消息显式发送 |
-| **任意文件 → 右键菜单「作为完整附件添加」或直接拖入输入框** | 调用 `Conversation.attachFiles(_:)` 加入 `chat.files` 附件预览条（当 `chat.canAttachFiles == false` 时置灰并说明原因） | 保留用户显式将整个文件内容作为附件投递的控制权，与从访达拖拽文件进输入框行为一致 |
+1. **次级控制条**：
+   - 左侧切换 **`本会话改动`（默认）** 与 **`Git 未提交`**，旁附刷新按钮；
+   - 右侧切换 **`Unified | Split`** 单双栏对比排版、定位对话工具行按钮，以及「打开完整源文件标签」快捷按钮。
+2. **数据严谨性与文件切换**：
+   - **`本会话改动` 多轮聚合规则**：严格区分**链式全量快照合成（Net Diff）**（全部含非空 `oldText` 且 $D_i.\text{newText} == D_{i+1}.\text{oldText}$ 时合成为净 Diff，支持一键切换「按轮次查看（共 $k$ 次编辑）」；若首尾相同标为 `已还原` 弱化）与**局部片段/断链诚实分段（Per-Step Hunks）**（严禁首尾强行对比伪造 Diff，按编辑轮次分段展示并各自配对话定位锚点）；
+   - **`Git 未提交` 只读探测**：后台并发执行带 `1.5s` 超时与管道隔离的只读 `git status --porcelain=v2 -z` 与 `git diff --numstat HEAD --`，按需读取选中文件的 `git diff HEAD -- <path>`（未跟踪小文本文件按全新增渲染）；
+   - 次级栏下方提供紧凑的**变更文件横向胶囊条**（或自适应左侧紧凑文件列 + 右侧宽幅 `WorkspaceDiffReader`），点击切换不同改动文件，并在下方直接以全宽渲染 Unified 或左右独立横滚的 Split 双栏对比，同样支持新文件侧行号拖选 `@` 引用回左侧 `Composer`。
 
 ---
 
-### 3.3 板块三：计划与会话大纲（`大纲`）
+### 2.5 功能标签页二：`☰ 会话大纲`（计划全文 + 子 Agent + 轮次导航）
 
-大纲页全部派生自内存 `Conversation.blocks`，采用**按需显隐的三段式垂直布局**，无数据的上方分区完全隐藏、不留空白占位框：
+全部派生自内存 `Conversation.blocks`，在宽幅舞台（最大阅读版心 `680pt`）内从容排布按需显隐的三大分区：
 
-```text
-╭──────────────────────────────────────────╮
-│  任务计划                         2 / 4  │  ← 仅当存在 PlanSnapshot 时显示；点击「全文」可开宽幅 Sheet
-│   ✓ 核对现有 V2 文档结构与设计令牌       │
-│   ✓ 梳理三标签与窄窗状态机               │
-│   ● 编写右侧栏规划文档                   │
-│   ○ 更新文档中心索引                     │
-├──────────────────────────────────────────┤
-│  子 Agent 动态 (1 活跃)                  │  ← 仅当本会话触发过子 Agent 时显示；点击跳转对应工具行
-│   ● Codebase Researcher · 正在检索引用   │
-│   ✓ Test Verifier · 已完成               │
-├──────────────────────────────────────────┤
-│  对话轮次 (6)                            │  ← 常驻主滚动区；当前视口所在轮次呈选中高亮态
-│   #1  帮我排查启动时 ACP 握手耗时…       │
-│   #2  把探针改成异步并加上超时保护  +42  │
-│   #3  补充单元测试覆盖断连场景      +86  │
-│  ▸#4  运行全量测试看还有没有警告     ●   │  ← 当前阅读位置 / 正在运行或待审批微标
-╰──────────────────────────────────────────╯
-```
-
-1. **置顶区：最新 ACP 任务计划（无 `.plan` 块时自动隐藏）**
-   - 取 `Conversation.blocks` 中最新一条 `.plan(let snapshot)`（遵循 [CLI 输出与界面适配](../V1/output-and-ui.md) 最新快照覆盖语义；若 `entries` 为空且 `markdown` 为空则自动隐藏）；
-   - 标题行右侧以 `.monospacedDigit()` 显示 `completedCount / entries.count`；各步骤按 `PlanEntry.status` 显示完成勾选、进行中强调点或待办圆环；
-   - 若 `snapshot.markdown` 含完整 Markdown 计划正文，标题栏右侧提供紧凑动作按钮「计划全文」，点击在模态宽幅阅读 Sheet 中舒适通读整篇计划。
-2. **中部区：子 Agent 动态（无子 Agent 工具块时自动隐藏）**
-   - 自动提取 `Conversation.blocks` 中包含 `subagent != nil` 或 `subagentInfo != nil` 的 [`ToolItem`](../../app/Sources/Store/Conversation.swift)，按子会话 / `toolCallId` 聚合展示角色名称（`roleLabel`）、当前执行状态与最新一步摘要（`recentSteps.last` 或 `summary`）；
-   - 运行中子 Agent 显示柔和呼吸状态点；单击任意子 Agent 行平滑滚动主画布定位至该子 Agent 在对话流中的工具调用位置。
-3. **主滚动区：对话轮次大纲（常驻）**
-   - 基于 [`TurnGrouping.split(chat.blocks)`](../../app/Sources/Store/TurnGrouping.swift) 构建轮次目录，每轮渲染一条紧凑 [`SidebarRow`](../../app/Sources/DesignSystem/Components/SidebarRow.swift)：
-     - **主标题**：提取该轮用户 `.prompt` 首行清洗后的摘要文本（无文本仅含附件时展示如 `screenshot.png 等 2 个附件`）；
-     - **右侧微标**：若该轮正在执行显示运行微点；若含未决 `.pendingDecision` 显示 `DS.Color.statusPermission` 待审批提示点；若含失败工具显示 `DS.Color.statusDanger` 微标；已完成且产生代码编辑的轮次展示紧凑净改动统计（如 `+42 −8` 或编辑文件数）。
-   - **主画布双向联动**：
-     - **点击跳转**：单击大纲中第 $k$ 轮时，通知 [`ConversationView`](../../app/Sources/Features/FocusSession/ConversationView.swift) 将 `follow` 置为 `false`（防止流式输出期间瞬间被拉回底部），并以弹簧动画平滑 `scrollTo` 第 $k$ 个 `TranscriptTurn` 顶部；
-     - **随阅读高亮**：`ConversationView` 根据当前滚动视口顶部锚点所在的 `TranscriptTurn.id` 反向同步大纲选中态（空会话尚未产生任何轮次时显示极简静默提示 `发送首条消息后生成会话大纲`）。
+1. **最新 ACP 任务计划区（无有效 `.plan` 块时自动隐藏）**：
+   - 展示最新 `PlanSnapshot` 的完成进度（`completedCount / entries.count`）与各步骤状态图标；
+   - 若 `snapshot.markdown` 含有完整计划正文，直接在卡片下方可展开使用 `MarkdownStreamView` 舒适通读全文（无需再弹模态 Sheet）。
+2. **子 Agent 动态区（无子 Agent 调用时自动隐藏）**：
+   - 聚合含 `subagent` / `subagentInfo` 的工具块，展示子 Agent 角色、运行中柔和呼吸点与最新步骤摘要；单击任意子 Agent 行平滑滚动左侧对话画布并高亮对应工具行。
+3. **对话轮次目录区（常驻）**：
+   - 基于 [`TurnGrouping.split(chat.blocks)`](../../app/Sources/Store/TurnGrouping.swift) 构建轮次列表，展示轮次序号 `#k`、用户提问首行摘要及右侧状态微标（运行中、待审批 `DS.Color.statusPermission`、工具失败 `DS.Color.statusDanger` 或该轮代码改动统计）；
+   - **双向联动**：单击第 $k$ 轮通知左侧 [`ConversationView`](../../app/Sources/Features/FocusSession/ConversationView.swift) 暂停流式自动滚底并平滑滚动至该轮顶部；左侧手动滚动阅读时实时反向高亮大纲中的当前可见轮次（若此时面板处于最大化态，点击跳转轮次时自动退出最大化还原左右分栏，以便立即看到定位后的对话位置）。
 
 ---
 
-## 四、模态宽幅阅读 Sheet 与安全外部跳转
+## 三、面板内嵌可折叠工作区目录树（`EmbeddedWorkspaceTree`）
 
-### 4.1 模态宽幅阅读 Sheet（`WorkspacePreviewSheet`）
+位于 `RightWorkbenchPanel` 下半部右侧，可通过任意标签次级栏最右端的分栏目录图标一键折叠或展开，左边缘配 `6pt` `InspectorResizeHandle` 连续调节宽度：
 
-右侧栏标准宽度（`280pt`）适合快速浏览列表与局部短改动，遇到长代码行、多文件连续审阅或整篇 Markdown 计划时，点击栏内预览条的「宽幅查看」（或选中文件按空格键 `Space`）以主窗口 `.sheet` 弹出宽幅只读阅读面板（默认尺寸 `860 × 600pt`）：
-
-1. **三种内容模式复用同一套克制外壳**
-   - **Diff 审阅模式**：顶栏支持 **Unified（单栏合并） / Split（左右双栏对照）** 一键分段切换，左上角支持在当前变更列表的相邻文件间快速切换（上一文件 / 下一文件），清晰标注 `新建`、`删除`、`无前序快照` 等状态徽标；
-   - **源码阅读模式**：带等宽对齐行号、轻量关键字/注释/字符串语法高亮与栏内文本查找；
-   - **计划全文模式**：复用 [`MarkdownStreamView`](../../app/Sources/Features/FocusSession/MarkdownStreamView.swift)（支持 GFM 表格、代码块、告警块与 Mermaid 图表）渲染 `PlanSnapshot.markdown`。
-2. **框选代码行一键引用闭环**
-   - 在 Diff（新文件侧行号）或源码阅读模式下，单击单行行号或拖拽扫过连续行号（如第 `42` 至 `68` 行），选中行区间以 `DS.Color.surfaceSelected` 高亮，底部随即浮现轻巧工具条：
-     - 主操作 `ActionButton("引用 path:42-68 到对话", systemImage: "at", variant: .primary, size: .compact)`：点击后向 `chat.draft` 注入相对路径与行号区间、自动关闭 Sheet 并将输入焦点交还 `Composer`；
-     - 次操作 `ActionButton("在外部编辑器打开", systemImage: "arrow.up.forward.app", variant: .secondary, size: .compact)`：直达外部 IDE 第 `42` 行；
-   - 按 `Esc` 或点击右上角关闭图标即刻退出 Sheet，不打断当前对话上下文。
-
-### 4.2 外部编辑器跳行与路径安全边界
-
-右侧栏与宽幅 Sheet 中所有「在外部编辑器打开」「在访达中显示」及文件预览读取，**强制复用并共享 [`WorkspaceFileLink.swift`](../../app/Sources/Features/FocusSession/WorkspaceFileLink.swift) 的安全校验基础设施**：
-
-- **防软链接目录逃逸**：所有目标路径必须先经 `resolvingSymlinksInPath().standardizedFileURL` 解析真实物理路径，严格验证其以当前会话绑定的 `canonicalWorkspaceRoot + "/"` 为前缀（拒绝根目录 `/` 及跳出工作区外的软链接文件）；
-- **拦截可执行包与脚本启动器**：保留 `blockedBundleExtensions`（`.app`、`.command`、`.pkg`、`.scpt`、`.workflow` 等）与 `blockedLauncherBundleIDs`（Terminal、iTerm2、Script Editor、Ghostty、Warp 等）黑名单拦截，杜绝点击工作区内的恶意脚本文件意外触发命令执行；
-- **行号定位协同**：当目标带起始行号（如变更首个 hunk 起始行或用户框选起始行）且系统检测到已安装的常用代码编辑器（Cursor / VS Code / Zed / Xcode）作为默认处理程序时，优先按安全的 URL / 参数契约定位至指定行号，否则优雅回退至 `WorkspaceFileLink.openInDefaultEditor()` 系统安全打开流程。
+1. **标题行与即时筛选框**：
+   - 顶部紧凑标题行：左侧 `工作区` 标签，右侧放置 `eye` / `eye.slash`（切换显示隐藏点文件与 `.gitignore` 忽略项）与 `arrow.clockwise`（手动刷新目录树与 Git 状态）；
+   - 下方放置 `SearchField("筛选文件…", text: $tree.query)`：输入非空词时平滑切换为扁平相对路径模糊匹配结果（上限 `20,000` 条未忽略文件，支持异步流式返回与即时取消）；清空即恢复原目录展开态。
+2. **默认展开项目根目录与分层懒加载**：
+   - 顶层展示当前工作区根文件夹节点（如 `📂 Sololab-Swift`，默认展开），其下按「文件夹置顶、同级自然序」按需分层枚举，内存仅保留已展开目录分支；
+   - 默认隐藏 `.git`、`.DS_Store` 及被 `.gitignore` 忽略的构建产物（非 Git 目录套用内置常见产物隐藏集），但默认直接展示 `.gitignore`、`.env.example`、`.editorconfig` 等白名单开发配置文件。
+3. **语义化文件类型图标体系（`WorkspaceFileIcon`）**：
+   - 基于扩展名与特殊文件名渲染高辨识度、低饱和语义微标（全部颜色取自 `DS.Color.*` 动态令牌）：
+     - Markdown（`.md` / `.mdx`）：蓝色 `M↓` 微标（`DS.Color.folderBlue`）；
+     - 配置与数据（`.json` / `.yaml` / `.yml` / `.toml`）：琥珀橙 `{}` 微标（`DS.Color.folderOrange`）；
+     - Git 配置（`.gitignore` / `.gitattributes` / `.gitmodules`）：红色菱形/分支微标（`DS.Color.folderRed`）；
+     - 代码源文件（`.swift` / `.rs` / `.ts` / `.js` / `.py` / `.sh`）：对应语言/代码符号微标；
+     - 图片与媒体：媒体图标（`DS.Color.folderPurple`）；
+     - 文件夹：折叠 `folder` / 展开 `folder.fill`（被忽略项整行降为 `DS.Color.contentTertiary`）。
+4. **文件树内联只读 Git 状态微点**：
+   - 共享后台只读 `GitWorkspaceInspector` 状态字典，在存在未提交变更的文件行尾静默展示 `6pt` 状态微点：
+     - 新增 / 未跟踪（`A` / `?`）：`DS.Color.statusSuccess`；
+     - 已修改 / 重命名（`M` / `R`）：`DS.Color.statusWarning`；
+     - 冲突 / 删除（`U` / `D`）：`DS.Color.statusDanger`；
+     - 当某个**处于折叠状态**的父目录内部包含未提交变更文件时，在该目录行尾显示低对比度汇总微点。
+5. **交互手势与智能注入 `Composer`**：
+   - **单击文件行**：以斜体临时预览标签在左侧主舞台打开（若当前处于 `.newTab` 起始页则原地替换为常驻文件标签）；
+   - **双击文件行**：打开并直接固定为常驻文件标签；
+   - **点击行尾 `@`、右键菜单或拖入左侧 `Composer`**：工作区代码/文本文件插入相对路径文本；图片/PDF/音视频或右键显式选择「作为完整附件添加」则调用 `Conversation.attachFiles(_:)` 加入附件预览条。
 
 ---
 
-## 五、低功耗按需刷新架构
-
-遵循 Sololab「不因辅助面板拖慢主线程或增加后台待机耗电」的工程标准，右侧栏按数据源分设两层刷新策略：
+## 四、低功耗按需刷新生命周期
 
 ```mermaid
 flowchart TB
@@ -267,152 +282,98 @@ flowchart TB
         Stream --> Outline["SessionOutlineBuilder<br/>(PlanSnapshot + 子 Agent + TurnGrouping)"]
     end
 
-    subgraph 本地文件层["本地文件层（仅右侧栏展开期按需激活）"]
-        OpenState{"isRightSidebarPresented<br/>&& 有效工作目录?"}
+    subgraph 本地文件层["本地文件层（仅右侧工作台展开期按需激活）"]
+        OpenState{"isRightSidebarPresented<br/>&& 应用处于前台 && 有效工作目录?"}
         OpenState -->|"是"| FSEvents["WorkspaceFileWatcher<br/>(FSEvents · 400ms 防抖 · 过滤 .git/objects 噪音)"]
         OpenState -->|"否（收起 / 退后台）"| TearDown["立即停止 FSEventStream<br/>取消在途 Git / 目录扫描 Task"]
-        TurnEnd["轮次完成 (running: true → false)<br/>会话切换 / 应用回前台 / 手动刷新"] --> Refresh["异步重扫活跃视图<br/>(Git 未提交列表 / 已展开目录节点)"]
+        TurnEnd["轮次完成 (running: true → false)<br/>会话切换 / 应用回前台 / 手动刷新"] --> Refresh["增量刷新内嵌目录树 + Git 状态字典 + 已打开文件标签"]
         FSEvents --> Refresh
     end
 ```
 
-1. **内存流式层（`本会话改动` 与 `大纲`）**
-   - 直接以 `(chat.id, chat.streamRevision)` 作为缓存键按需增量派生；流式正文 token 滚动但未新增/更新 `.tool`、`.plan` 或 `.prompt` 时跳过重复 Diff 合成，确保 `60/120fps` 流式输出零掉帧。
-2. **本地文件层（`Git 未提交` 与 `项目文件树`）**
-   - **展开期按需挂载 `FSEvents`**：仅当 `isRightSidebarPresented == true` 且当前会话绑定了有效本地目录时，启动针对该工作目录的 `FSEventStream`（事件级过滤 `.git/objects`、`.git/logs`、`.DS_Store` 等内部噪音，并以 **`400ms` 防抖窗口**合并连续文件写入风暴，如 `pnpm install` 或分支切换）；
-   - **按活跃 Tab 懒刷新**：收到防抖事件后，仅立即刷新用户当前正在查看的 Tab（例如当前停留在 `文件` Tab 时仅增量重扫已展开目录节点，切回 `变更 → Git 未提交` 时再刷 `git status`）；
-   - **关键生命周期对齐**：在每轮对话结束（`current.running` 由 `true` 变 `false`）、切换当前会话或应用从后台切回前台（`NSApplication.didBecomeActiveNotification`）且右侧栏处于展开态时触发一次校准刷新；
-   - **收起零开销**：一旦用户收起右侧栏或应用退入后台（`didResignActiveNotification`），立即销毁 `FSEventStream` 并取消所有在途扫描任务，实现**收起期间零文件监听、零 Git 子进程唤醒**。
+1. **内存流式层**：直接以 `(chat.id, chat.streamRevision)` 增量缓存，正文纯文本流式吐字期间跳过重复 Diff 合成，确保流式渲染满帧零卡顿。
+2. **本地文件层**：
+   - 仅当 `isRightSidebarPresented == true`、应用处于前台且当前会话绑定有效本地目录时启动 `400ms` 防抖 `FSEvents`；
+   - 收到变更目录事件后，增量刷新已展开的目录树分支、后台只读 Git 状态字典，并对当前已打开且受影响的文件标签执行无感热刷新（若文件内容未变则保持原滚动位置与行选区不重置）；
+   - 一旦按 `⌥⌘I` 收起右侧工作台或应用退入后台（`didResignActiveNotification`），立即销毁 `FSEventStream` 并取消所有在途 Git 子进程，实现**收起与后台期间零监听、零子进程唤醒**。
 
 ---
 
-## 六、设计系统合规与 `DESIGN.md` 令牌
+## 五、设计系统合规与 `DESIGN.md` 令牌调整
 
-### 6.1 已新增 `DESIGN.md` 尺寸令牌
+### 5.1 `DESIGN.md` 尺寸令牌修订清单
 
-尺寸令牌已在 [`DESIGN.md`](../../DESIGN.md) `roles.size` 中定义。变更主题后执行 `swift scripts/ds-theme.swift` 重新生成 `DesignTokens.generated.swift`。视图代码统一使用生成的令牌。
+清理第一版栏底 `220pt` 预览框与模态 `.sheet` 专属令牌，替换为右侧多标签固定工作台令牌（修改 `DESIGN.md` 后运行 `swift scripts/ds-theme.swift` 重新生成）：
 
-| 令牌名（`DESIGN.md`） | 生成属性（`DS.Size.*`） | 当前值 | 用途说明 |
-| --- | --- | --- | --- |
-| `right-sidebar-width` | `rightSidebarWidth` | `280` | 右侧栏首次展开的默认理想宽度 |
-| `right-sidebar-min-width` | `rightSidebarMinWidth` | `240` | 右侧栏拖拽缩小的最小宽度 |
-| `right-sidebar-max-width` | `rightSidebarMaxWidth` | `420` | 右侧栏拖拽拉宽的最大宽度 |
-| `right-sidebar-overlay-threshold` | `rightSidebarOverlayThreshold` | `760` | 窗口宽度低于该阈值时右侧栏自动转为浮动覆盖抽屉 |
-| `dual-sidebar-min-width` | `dualSidebarMinWidth` | `1040` | 允许左右两侧栏同时并列展开的最小窗口宽度 |
-| `right-sidebar-inline-preview-height` | `rightSidebarInlinePreviewHeight` | `220` | 栏内底部紧凑 Diff / 源码预览区的默认高度 |
-| `workspace-preview-sheet-width` | `workspacePreviewSheetWidth` | `860` | 模态宽幅代码/Diff/计划阅读 Sheet 默认宽度 |
-| `workspace-preview-sheet-height` | `workspacePreviewSheetHeight` | `600` | 模态宽幅代码/Diff/计划阅读 Sheet 默认高度 |
-| `inspector-reading-min-width` | `inspectorReadingMinWidth` | `520` | 三栏布局下对话画布的最小宽度 |
-| `right-sidebar-overlay-inset` | `rightSidebarOverlayInset` | `64` | 浮动抽屉左侧至少保留的画布宽度 |
-| `right-sidebar-preview-min-height` | `rightSidebarPreviewMinHeight` | `112` | 栏内预览的最小高度 |
-| `right-sidebar-indicator` | `rightSidebarIndicator` | `6` | 任务、子 Agent 与轮次状态点的直径 |
-| `workspace-preview-line-height` | `workspacePreviewLineHeight` | `20` | 代码和差异阅读器的行高 |
-| `workspace-preview-gutter-width` | `workspacePreviewGutterWidth` | `56` | 可点选与拖选的行号栏宽度 |
-| `workspace-preview-find-width` | `workspacePreviewFindWidth` | `240` | 源码查找框宽度 |
+| 状态 | 令牌名（`DESIGN.md`） | 生成属性（`DS.Size.*`） | 目标值 | 用途说明 |
+| --- | --- | --- | --- | --- |
+| **移除** | `right-sidebar-inline-preview-height` | `rightSidebarInlinePreviewHeight` | — | 已废弃的栏底 220pt 迷你预览框高度 |
+| **移除** | `right-sidebar-preview-min-height` | `rightSidebarPreviewMinHeight` | — | 已废弃的栏底迷你预览框最小高度 |
+| **移除** | `workspace-preview-sheet-width` | `workspacePreviewSheetWidth` | — | 已废弃的模态宽幅 `.sheet` 宽度 |
+| **移除** | `workspace-preview-sheet-height` | `workspacePreviewSheetHeight` | — | 已废弃的模态宽幅 `.sheet` 高度 |
+| **移除** | `right-sidebar-overlay-threshold` / `right-sidebar-overlay-inset` | `rightSidebarOverlayThreshold` / `rightSidebarOverlayInset` | — | 已废弃的浮动遮罩抽屉断点与留白 |
+| **新增** | `four-column-min-width` | `fourColumnMinWidth` | `1440` | 允许左历史会话栏 + 对话区 + 右侧工作台（含目录树）全展的最小窗口宽度 |
+| **新增** | `embedded-tree-auto-collapse-width` | `embeddedTreeAutoCollapseWidth` | `960` | 窗口低于该宽度时自动折叠右侧工作台内部的内嵌目录树 |
+| **新增** | `right-panel-maximize-threshold` | `rightPanelMaximizeThreshold` | `720` | 窗口低于该宽度（如 `480×460` 分屏）且右侧面板开启时自动进入内嵌最大化态 |
+| **新增** | `conversation-split-default-width` | `conversationSplitDefaultWidth` | `404` | 右侧工作台展开时，左侧对话分栏的默认理想宽度 |
+| **新增** | `conversation-split-min-width` | `conversationSplitMinWidth` | `320` | 右侧工作台展开时，左侧对话分栏（含悬浮 Composer）的最小拖拽宽度 |
+| **新增** | `conversation-split-max-width` | `conversationSplitMaxWidth` | `580` | 右侧工作台展开时，左侧对话分栏的最大拖拽宽度 |
+| **新增** | `right-panel-min-width` | `rightPanelMinWidth` | `394` | 右侧多标签工作台内嵌并列时的最小整体宽度 |
+| **新增** | `embedded-tree-width` | `embeddedTreeWidth` | `248` | 工作台内嵌目录树默认宽度 |
+| **新增** | `embedded-tree-min-width` | `embeddedTreeMinWidth` | `200` | 工作台内嵌目录树最小拖拽宽度 |
+| **新增** | `embedded-tree-max-width` | `embeddedTreeMaxWidth` | `340` | 工作台内嵌目录树最大拖拽宽度 |
+| **新增** | `workbench-tabbar-height` | `workbenchTabbarHeight` | `40` | 右侧工作台顶部多标签栏高度 |
+| **新增** | `workbench-subheader-height` | `workbenchSubheaderHeight` | `38` | 标签页次级面包屑与模式切换栏高度 |
+| **新增** | `launchpad-max-width` | `launchpadMaxWidth` | `560` | 浏览器式起始页居中内容区最大宽度 |
+| **保留** | `right-sidebar-indicator` / `workspace-preview-line-height` / `workspace-preview-gutter-width` / `workspace-preview-find-width` | 同既有定义 | 同既有值 | 状态微圆点直径（`6pt`）及虚拟化代码/Diff 阅读器行高、行号栏与页内查找框宽度 |
 
-### 6.2 组件复用契约与视觉铁律检查表
+### 5.2 组件复用契约与静态门禁检查表
 
 严格遵守 [`AGENTS.md`](../../AGENTS.md) 与 `app/Sources/DesignSystem/Components/*.meta.swift` 静态校验规则：
 
-- **`SidebarRow`**：统一承载变更文件行、目录树节点（直接使用内置 `indentation: Int` 与 `density: .compact`）及对话轮次大纲行，不在 `SidebarRow` 实例外直接附加 `.padding`、`.frame`、`.background`、`.foregroundStyle` 等被禁修饰符；
-- **`SearchField`**：仅在「文件」标签页顶部放置 1 个实例，满足 `maxPerView: 1` 与占位文案 `≤ 24` 字符约束；
-- **`IconButton`**：用于栏内刷新、切换隐藏文件可见性、行尾 `@` 引用、定位对话工具行、打开宽幅查看与外部编辑器，全部补齐中文 `label`（同步生成无障碍标签与 Tooltip）；
-- **`ActionButton`**：用于无目录/目录失效空状态下的「绑定项目目录」「重新定位目录」以及宽幅阅读 Sheet 中「引用选区到对话」等需明确动词文案的操作；
-- **消灭套娃边框与暗黑分支**：栏内分组依靠 `DS.Space.*` 留白与无描边 `DS.Color.surfaceSunken` 微底色区分，不嵌套多重 `1px` 圆角框；所有颜色均取自 `DS.Color.*` AppKit 动态语义色，零 `colorScheme == .dark` 判断；全部动态计数统一使用 `.monospacedDigit()`；动画统一走 `DS.Motion.resolved(..., reduceMotion: reduced)`。
+- **`SidebarRow`**：统一承载内嵌目录树的项目根节点与各级文件/目录行（`density: .compact` + `indentation`）、起始页最近改动文件行及大纲轮次行；绝不在 `SidebarRow` 实例外直接附加 `.padding`、`.frame`、`.background`、`.foregroundStyle` 等被禁修饰符；
+- **`SearchField`**：`EmbeddedWorkspaceTreeView`（`筛选文件…`）、`NewTabLaunchpadView`（`搜索工作区文件…`）与 `WorkspaceSourceReader`（`查找文件内容`）分属各自独立的 `View` 结构体，每视图严格仅含 1 个 `SearchField`，满足 `maxPerView: 1` 与占位文案 `≤ 24` 字符约束；
+- **`IconButton` & `ActionButton`**：所有标签栏、次级栏与目录树纯图标操作均使用带中文无障碍 `label` 的 `IconButton`；空目录绑定与选行引用工具条使用 `ActionButton`（每视图 `.primary` 最多 1 个，标题 `≤ 20` 字符）；
+- **零暗黑硬分支与零套娃边框**：全部色彩走 `DS.Color.*` AppKit 动态语义令牌，零 `colorScheme == .dark` 判断；所有行号、计数、增删统计统一加 `.monospacedDigit()`；动画统一走 `DS.Motion.resolved(..., reduceMotion: reduced)`。
 
 ---
 
-## 七、模块拆分、分阶段交付与验收
+## 六、代码复用盘点、模块拆分与分阶段实施路线
 
-### 7.1 主要实现文件
+### 6.1 既有代码资产复用与重构边界
 
-| 文件 | 职责 |
-| --- | --- |
-| [`DESIGN.md`](../../DESIGN.md) | 设计令牌定义和使用规则，生成 Swift 令牌和离线规范 |
-| [`AppSettings.swift`](../../app/Sources/Store/AppSettings.swift) | 保存开关、宽度、标签页和显示隐藏项的偏好 |
-| [`ShortcutRegistry.swift`](../../app/Sources/Store/ShortcutRegistry.swift) | 注册可改绑的 `⌥⌘I` |
-| [`Workbench.swift`](../../app/Sources/Window/Workbench.swift) | 接入顶栏按钮、快捷键、侧栏和抽屉 |
-| [`RightSidebarLayout.swift`](../../app/Sources/Features/RightSidebar/RightSidebarLayout.swift) | 计算三档布局、有效宽度与左栏的临时收起和恢复 |
-| [`RightSidebarController.swift`](../../app/Sources/Features/RightSidebar/RightSidebarController.swift) | 协调预览、摘要跳转、会话切换及前后台任务 |
-| [`RightSidebarView.swift`](../../app/Sources/Features/RightSidebar/RightSidebarView.swift) | 承载标签栏、快捷键、宽幅面板和生命周期事件 |
-| [`SessionChangesAggregator.swift`](../../app/Sources/Features/RightSidebar/SessionChangesAggregator.swift) | 按文件聚合连续快照，保留分段编辑和工具锚点 |
-| [`SessionOutlineBuilder.swift`](../../app/Sources/Features/RightSidebar/SessionOutlineBuilder.swift) | 派生计划、子 Agent 和轮次，缓存会话快照 |
-| [`TranscriptNavigation.swift`](../../app/Sources/Features/RightSidebar/TranscriptNavigation.swift) | 在会话与大纲间传递定位请求、工具高亮和可见轮次 |
-| [`ConversationView.swift`](../../app/Sources/Features/FocusSession/ConversationView.swift) | 处理定位、暂停跟随并回传视口位置 |
-| [`RightSidebarChangesTabView.swift`](../../app/Sources/Features/RightSidebar/RightSidebarChangesTabView.swift) | 切换会话与 Git 范围、选择文件，提供目录绑定与重新定位操作 |
-| [`RightSidebarOutlineTabView.swift`](../../app/Sources/Features/RightSidebar/RightSidebarOutlineTabView.swift) | 显示计划、子 Agent、轮次状态及当前阅读位置 |
-| [`RightSidebarFilesTabView.swift`](../../app/Sources/Features/RightSidebar/RightSidebarFilesTabView.swift) | 承载文件树、检索、隐藏项开关与拖放 |
-| [`WorkspaceFileTreeModel.swift`](../../app/Sources/Features/RightSidebar/WorkspaceFileTreeModel.swift) | 维护已展开目录缓存、可见行和检索任务 |
-| [`WorkspaceDirectoryReader.swift`](../../app/Sources/Features/RightSidebar/WorkspaceDirectoryReader.swift) | 按层枚举、批量过滤忽略项，按需检索最多 20,000 个文件 |
-| [`WorkspaceFileWatcher.swift`](../../app/Sources/Features/RightSidebar/WorkspaceFileWatcher.swift) | 过滤 FSEvents 噪音并合并 400ms 内的连续写入 |
-| [`GitReadProcess.swift`](../../app/Sources/Features/SessionSummary/GitReadProcess.swift) | 执行可取消、有超时的只读 Git 查询，并隔离进程管道 |
-| [`GitWorkspaceInspector.swift`](../../app/Sources/Features/SessionSummary/GitWorkspaceInspector.swift) | 识别仓库和分支，解析摘要改动数 |
-| [`GitWorkspaceChanges.swift`](../../app/Sources/Features/SessionSummary/GitWorkspaceChanges.swift) | 解析 `status` 和 `numstat` 明细，按需读取单文件差异 |
-| [`SessionSummaryPopoverView.swift`](../../app/Sources/Features/SessionSummary/SessionSummaryPopoverView.swift) | 从摘要改动数跳到「变更 → Git 未提交」 |
-| [`WorkspaceFileLink.swift`](../../app/Sources/Features/FocusSession/WorkspaceFileLink.swift) | 校验工作区、链接与目标程序，构造指定行的编辑器链接 |
-| [`WorkspaceReference.swift`](../../app/Sources/Features/RightSidebar/WorkspaceReference.swift) | 分流路径、行号与附件引用，校准局部片段在磁盘文件中的起始行 |
-| [`WorkspacePreview.swift`](../../app/Sources/Features/RightSidebar/WorkspacePreview.swift) | 限量加载文本、图片缩略图与文件元信息 |
-| [`RightSidebarPreviewView.swift`](../../app/Sources/Features/RightSidebar/RightSidebarPreviewView.swift) | 承载紧凑预览、原生分隔条拖动和文件操作 |
-| [`WorkspaceReaderModel.swift`](../../app/Sources/Features/RightSidebar/WorkspaceReaderModel.swift) | 对齐双栏差异、构造选区、源码着色和查找匹配 |
-| [`WorkspaceCodeReader.swift`](../../app/Sources/Features/RightSidebar/WorkspaceCodeReader.swift) | 按视口绘制代码和差异，处理行号点击及拖选 |
-| [`WorkspacePreviewSheet.swift`](../../app/Sources/Features/RightSidebar/WorkspacePreviewSheet.swift) | 承载宽幅预览、相邻文件切换、计划全文和选区引用 |
+| 处置策略 | 涉及文件 | 具体说明 |
+| --- | --- | --- |
+| **原样保留复用** | [`WorkspaceDirectoryReader.swift`](../../app/Sources/Features/RightSidebar/WorkspaceDirectoryReader.swift)、[`WorkspaceFileWatcher.swift`](../../app/Sources/Features/RightSidebar/WorkspaceFileWatcher.swift)、[`SessionChangesAggregator.swift`](../../app/Sources/Features/RightSidebar/SessionChangesAggregator.swift)、[`SessionOutlineBuilder.swift`](../../app/Sources/Features/RightSidebar/SessionOutlineBuilder.swift)、[`TranscriptNavigation.swift`](../../app/Sources/Features/RightSidebar/TranscriptNavigation.swift)、[`GitReadProcess.swift`](../../app/Sources/Features/SessionSummary/GitReadProcess.swift)、[`GitWorkspaceInspector.swift`](../../app/Sources/Features/SessionSummary/GitWorkspaceInspector.swift)、[`GitWorkspaceChanges.swift`](../../app/Sources/Features/SessionSummary/GitWorkspaceChanges.swift)、[`WorkspaceFileLink.swift`](../../app/Sources/Features/FocusSession/WorkspaceFileLink.swift)、[`WorkspaceReference.swift`](../../app/Sources/Features/RightSidebar/WorkspaceReference.swift)、[`WorkspacePreview.swift`](../../app/Sources/Features/RightSidebar/WorkspacePreview.swift)、[`WorkspaceReaderModel.swift`](../../app/Sources/Features/RightSidebar/WorkspaceReaderModel.swift)、[`WorkspaceCodeReader.swift`](../../app/Sources/Features/RightSidebar/WorkspaceCodeReader.swift) | 第一版已通过并发、路径逃逸安全、20,000 文件大目录与 20,000 行长文件虚拟滚动压测的数据层与代码/Diff 阅读器内核，100% 保留复用 |
+| **新增模块** | `app/Sources/Features/RightSidebar/RightWorkbenchTab.swift` | 定义四类标签模型（`.newTab`、`.file`、`.changes`、`.outline`）、斜体临时预览与双击常驻流转、起始页原地替换逻辑与跨会话清理规则 |
+| **新增模块** | `app/Sources/Features/RightSidebar/NewTabLaunchpadView.swift` | 浏览器式起始页：即时文件检索框、`± 变更对比` / `☰ 会话大纲` 入口卡片、最近改动与常用文件列表及无目录绑定引导 |
+| **新增模块** | `app/Sources/Features/RightSidebar/WorkspaceFilePreviewTabView.swift` | 文件标签页主体：层级面包屑、`[预览 \| 原始文本 \| 变更对比]` 切换、复用 `MarkdownStreamView` 富文本预览与章节 TOC 目录弹出、源码/就地 Diff 与底部连续选行引用条 |
+| **新增模块** | `app/Sources/Features/RightSidebar/WorkspaceFileIcon.swift` | 语义化文件类型微图标（`M↓`、`{}`、Git、Swift/Rust 等）与内联只读 Git 状态微点（含折叠父目录改动汇总计算） |
+| **重构改造** | [`DESIGN.md`](../../DESIGN.md)、[`AppSettings.swift`](../../app/Sources/Store/AppSettings.swift) | 更新分栏与工作台尺寸令牌；新增 `conversationSplitWidth`、`embeddedTreeWidth` 与 `isEmbeddedTreePresented` 持久化 |
+| **重构改造** | [`RightSidebarLayout.swift`](../../app/Sources/Features/RightSidebar/RightSidebarLayout.swift)、[`Workbench.swift`](../../app/Sources/Window/Workbench.swift) | 移除旧浮动抽屉与遮罩层；升级为四档纯内嵌窗口自适应状态机（`< 1440pt` 自动收左会话栏、`< 960pt` 自动收内嵌目录树、`< 720pt` 自动内嵌最大化）；编排 `左对话区 + 分隔条 + RightWorkbenchPanel` |
+| **重构改造** | [`RightSidebarController.swift`](../../app/Sources/Features/RightSidebar/RightSidebarController.swift)、[`RightSidebarView.swift`](../../app/Sources/Features/RightSidebar/RightSidebarView.swift) | 升级为多标签栈控制器与 `RightWorkbenchPanel` 外壳（顶部多标签条 + `+` 按钮 + 面板最大化/收起 + 下方 `ActiveTabStage` 与 `EmbeddedWorkspaceTree` 分栏）；接入顶栏摘要 `· N 改动` 直达 `± 变更对比` 标签 |
+| **重构改造** | [`RightSidebarFilesTabView.swift`](../../app/Sources/Features/RightSidebar/RightSidebarFilesTabView.swift)、[`RightSidebarChangesTabView.swift`](../../app/Sources/Features/RightSidebar/RightSidebarChangesTabView.swift)、[`RightSidebarOutlineTabView.swift`](../../app/Sources/Features/RightSidebar/RightSidebarOutlineTabView.swift) | `Files` 升级为默认展开根目录、带语义图标与 Git 状态点、支持单击临时预览/双击固定的内嵌目录树；`Changes` 与 `Outline` 升级为宽幅功能标签页视图 |
+| **拆解 / 移除** | [`RightSidebarPreviewView.swift`](../../app/Sources/Features/RightSidebar/RightSidebarPreviewView.swift)、[`WorkspacePreviewSheet.swift`](../../app/Sources/Features/RightSidebar/WorkspacePreviewSheet.swift) | 移除旧栏底 `220pt` 小预览框与模态 `.sheet` 外壳；将其中通用的 `InspectorResizeHandle`、`InspectorFileMenu`、`InspectorReferenceButton`、`InspectorMediaView` 提炼至 `InspectorControls.swift` |
 
-### 7.2 分阶段实施路线
+### 6.2 分阶段实施与中文提交计划
 
-1. **Phase 1：容器骨架、窄窗自适应状态机、「大纲」与「本会话改动」闭环**
-   - 更新 `DESIGN.md` 令牌并运行 `swift scripts/ds-theme.swift`；
-   - 完成 `Workbench` 顶栏按钮、`⌥⌘I` 快捷键、全局状态持久化及宽屏并列 / 中宽互斥 / `480×460` 窄窗覆盖抽屉三档几何状态机；
-   - 交付 `大纲` Tab（ACP 任务计划置顶、子 Agent 动态、对话轮次双向滚动跳转）与 `变更 → 本会话改动`（链式净 Diff / 局部片段分段 + 栏内紧凑 Unified Diff 预览 + 跳转对话工具行）。
-2. **Phase 2：「Git 未提交」联动、「文件」懒加载树、按需 FSEvents 与智能引用**
-   - 扩展 `GitWorkspaceInspector` 交付 `变更 → Git 未提交` 审阅，并打通顶栏「摘要」Popover 点击 `· N 改动` 跳转右侧栏的轻联动；
-   - 交付 `文件` Tab（懒加载目录树、`.gitignore` 过滤与隐藏文件开关、顶部 `SearchField` 路径模糊检索、栏内只读源码/缩略图预览）；
-   - 接入右侧栏展开期 `400ms` 防抖 `FSEvents` 监听（收起即销毁）与 `@` 智能分流注入 `Composer`。
-3. **Phase 3：模态宽幅阅读 Sheet、Split 双栏对比与选行引用打磨**
-   - 交付 `WorkspacePreviewSheet`（Unified / Split 双栏 Diff 切换、源码语法着色、完整 Markdown 计划阅读）；
-   - 完成点击/拖拽框选连续行号一键带 `path:start-end` 引用回 `Composer`，以及复用 `WorkspaceFileLink` 安全门禁跳往外部编辑器对应行号。
+按 [`AGENTS.md`](../../AGENTS.md) 规范，每完成一个阶段均执行 `swift scripts/ds-validate.swift && swift build --package-path app` 与单元测试校验，并用中文独立 Commit：
 
-### 7.3 验收标准清单
+1. **阶段一：令牌同步、多标签状态机、四档纯内嵌分栏骨架与浏览器式起始页**
+   - 更新 `DESIGN.md` 并运行 `swift scripts/ds-theme.swift` 重新生成令牌；
+   - 实现 `RightWorkbenchTab` 多标签调度栈、`NewTabLaunchpadView`（点 `+` 新建与关空标签共用的浏览器式起始页）与升级版 `RightSidebarLayout` 四档纯内嵌自适应状态机；
+   - 重构 `Workbench.swift` 与 `RightSidebarView.swift` 为「左对话区 + 右多标签固定工作台面板（含右侧内嵌可折叠目录树）」，拆解移除旧底部 `220pt` 预览框、浮动遮罩抽屉与模态 `.sheet`。
+2. **阶段二：文件标签多模式阅读（Markdown 富文本预览 / 源码 / 就地 Diff）与宽幅功能标签页**
+   - 完成 `WorkspaceFilePreviewTabView`（层级面包屑、`.md` 默认 `MarkdownStreamView` 渲染 + `[预览 | 原始文本 | 变更对比]` 互切 + 章节 TOC 跳转、并列连续行号框选 `@` 引用注入左侧 `Composer`）；
+   - 将 `± 变更对比`（`本会话改动 / Git 未提交` + `Unified / Split` 全宽对照 + 顶栏摘要 `· N 改动` 跳转联动）与 `☰ 会话大纲`（内联展开完整 Markdown 计划、子 Agent 与轮次双向导航）升级为宽幅功能标签页。
+3. **阶段三：内嵌目录树精修（根目录节点、语义图标、内联 Git 状态点）与全量回归验收**
+   - 为内嵌工作区目录树补齐默认展开的项目根目录节点、`WorkspaceFileIcon` 语义文件类型图标体系、内联只读 Git 状态微点（含折叠目录改动汇总提示）及单击斜体临时预览 / 双击固定手势；
+   - 迁移更新 `InspectorWindowTests`、`RightSidebarTests` 等自动化测试套件，覆盖 `1440 / 1200 / 900 / 480×460pt` 四档窗口与前后台零残留进程回归，跑通 Debug / Release 全量测试。
 
-- [x] **开关、持久化与窄窗自适应**　实测顶栏点击、`⌥⌘I`、改绑快捷键和 Tooltip、`Esc`、遮罩点击、左右互斥及自动恢复。重新读取隔离的偏好存储后，开关、宽度、Tab 和隐藏项偏好一致。离屏工作台覆盖 `1040 / 1039 / 840 / 800 / 760 / 759 / 660pt` 和 `480×460pt` 的最小内容区，输入框保持在画布内。
-- [x] **会话差异与 Git 只读**　仅当所有前序文本存在且连续相接时合成净改动。缺失或断链时保留逐次编辑和工具锚点。用临时仓库验证已暂存、未暂存、未跟踪和首个提交前的改动，另用 NUL 分隔的样本验证重命名、删除、冲突与特殊文件名。只读查询前后索引字节和修改时间相同，无残留 `index.lock`。
-- [x] **摘要联动**　点击摘要中分支旁的改动数字后，摘要关闭，侧栏切到「变更 → Git 未提交」。测试仓库的计数与列表均为 3 个文件。
-- [x] **目录树与路径安全**　验证按层加载、自然顺序、忽略规则、隐藏项开关、检索取消、目录移走与重新绑定。工作区外的软链接、磁盘根目录和被禁止的包或脚本均被拒绝。单层 20,001 文件的用例分批返回结果，在 20,000 条处截断。
-- [x] **预览与引用**　验证源码和图片预览、二进制和超限文件元信息、Unified / Split 对齐与行号拖选、带空格的文件拖放、草稿光标处引用及媒体和显式附件分流。对断链或无前序快照的片段，仅在请求引用或跳行时查找当前文件中的唯一匹配。无法唯一定位会提示用户，仍可引用文件路径。
-- [x] **大纲双向导航**　验证空计划隐藏、最新任务与子 Agent 状态、待审批和失败微标、跳转历史提问、展开并高亮工具行、流式输出期间暂停跟随、手动滚动以及切回大纲时同步当前位置。
-- [x] **生命周期与低功耗**　实测 FSEvents 合并写入风暴、应用退到后台停止、回到前台校准及关闭后不再读取。使用 macOS 进程接口采样测试进程在临时仓库内的 Git 子进程，并直接检查 FSEventStream 状态。关闭时已有的查询退出，随后写入文件并采样 2.2 秒，未观察到新的 Git 子进程。
+### 6.3 验收标准清单
 
-### 7.4 验收记录与复测命令
-
-2026-12-25 在 macOS 27.3 上完成主题同步检查、设计系统校验和 Debug、Release 构建。三轮 Debug 常规回归、两轮大目录与长文件回归，以及一轮 Release 回归均通过 40 个套件、213 项测试。Release 构建仍有一条[既有录音接口的弃用警告](../../app/Sources/Features/VoiceInput/AudioCaptureEngine.swift#L227)。
-
-本地使用 macOS 原生离屏窗口、隔离偏好存储、ACP 快照与临时仓库。用窗口事件检查交互，用系统进程接口与监听器状态核验资源释放。外部编辑器验证覆盖路径门禁、目标程序及跳行 URL 构造，未启动用户的 IDE 或真实 Agent 会话。
-
-| 核验范围 | 回归用例 |
-| --- | --- |
-| 窗口、快捷键、拖动和摘要 | [InspectorWindowTests](../../app/Tests/SololabTests/InspectorWindowTests.swift) |
-| 持久化、断点、快照、流式缓存 | [RightSidebarTests](../../app/Tests/SololabTests/RightSidebarTests.swift) |
-| 工具定位和阅读位置 | [InspectorNavigationTests](../../app/Tests/SololabTests/InspectorNavigationTests.swift) |
-| Git、目录树和文件监听 | [GitWorkspaceChangesTests](../../app/Tests/SololabTests/GitWorkspaceChangesTests.swift) · [WorkspaceTreeTests](../../app/Tests/SololabTests/WorkspaceTreeTests.swift) · [RightSidebarLifecycleTests](../../app/Tests/SololabTests/RightSidebarLifecycleTests.swift) |
-| 代码阅读、拖选、附件和路径安全 | [WorkspaceReaderTests](../../app/Tests/SololabTests/WorkspaceReaderTests.swift) · [WorkspaceReferenceTests](../../app/Tests/SololabTests/WorkspaceReferenceTests.swift) |
-
-从仓库根目录执行日常校验和构建。
-
-```sh
-swift scripts/ds-theme.swift --check
-swift scripts/ds-validate.swift && swift build --package-path app
-swift test --package-path app
-swift build --package-path app -c release
-swift test --package-path app -c release
-```
-
-启用大目录与长文件样例，额外检查索引上限和源码、单栏、双栏的初次布局。两项环境变量仅影响测试样例的规模。
-
-```sh
-SOLOLAB_TEST_LARGE_TREE=1 SOLOLAB_TEST_READER_ROWS=20000 swift test --package-path app
-```
-
-单独测量长文件初次布局时，先按上方命令构建测试目标，再运行下方用例，避免其他窗口测试占用主线程。本机一次 Debug 实测中，20,000 行源码、单栏差异和双栏差异的首次布局分别约为 51、61 和 89 毫秒。计时包含离屏窗口挂载与等待行号栏出现，用于同机复测，不设跨设备耗时阈值。
-
-```sh
-SOLOLAB_TEST_READER_ROWS=20000 swift test --package-path app --skip-build --filter longDiffRetainsFullHeightForBothGutters
-```
+- [ ] **整体固定停靠与四档纯内嵌自适应**：按 `⌥⌘I` 或点击顶栏按钮整体展开/收起右侧工作台面板，全程无任何浮动半透明遮罩抽屉；`< 1440pt` 展开时自动收起最左历史会话栏（收起右侧面板或拉宽后自动恢复）；`< 960pt` 自动折叠面板内部目录树保留「左对话 + 右标签舞台」；`< 720pt`（含 `480×460`）自动进入内嵌最大化态并可一键切回对话，所有控件零溢出裁切。
+- [ ] **浏览器式起始页与多标签流转**：点击标签栏 `+` 新建 `新标签页`；关闭全部标签后右侧固定面板不消失，原地展示浏览器式起始页；在起始页搜索框或功能卡点选任意文件、`± 变更对比` 或 `☰ 会话大纲` 时，原地替换 `新标签页` 不留空白废标签；目录树单击复用唯一斜体临时文件标签，双击固定为正体常驻标签。
+- [ ] **Markdown 富文本与源码/Diff 无缝互切**：打开 `CHANGELOG.md`、`DESIGN.md` 等 `.md` 文件默认以富文本排版展示（支持表格、代码块、Alerts、Mermaid 与 TOC 章节目录跳转），可一键切 `原始文本`；含未提交改动的源文件可在文件标签内直接切 `变更对比`（`Unified / Split`）。
+- [ ] **功能标签与摘要/大纲联动**：顶栏「摘要」Popover 点击 `· N 改动` 自动关闭浮层、展开右侧面板并激活 `± 变更对比（Git 未提交）` 标签；`☰ 会话大纲` 标签支持直接阅读完整计划 Markdown、定位子 Agent 工具行及与左侧对话流双向轮次同步。
+- [ ] **内嵌目录树视觉与并列连续引用**：内嵌目录树支持独立折叠与拖拽调宽，顶层默认展开项目根目录，准确显示语义化文件图标与只读 Git 状态微点；在右侧标签内拖选代码行点击引用，`path:start-end` 直接注入左侧可见的 `Composer` 且不关闭当前标签；收起右侧面板或退后台后 `FSEventStream` 立即停止、零残留 Git 子进程。
