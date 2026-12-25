@@ -47,6 +47,10 @@ enum DS {
         static let statusPermission = SwiftUI.Color(nsColor: NSColor.systemOrange)
         static let statusDanger = SwiftUI.Color(nsColor: NSColor.systemRed)
         static let statusSuccess = SwiftUI.Color(nsColor: NSColor.systemGreen)
+        static let codeKeyword = dynamic(light: { NSColor(srgbRed: 0.3451, green: 0.3373, blue: 0.8392, alpha: 1.0000) }, dark: { NSColor(srgbRed: 0.4902, green: 0.4784, blue: 1.0000, alpha: 1.0000) })
+        static let codeString = dynamic(light: { NSColor(srgbRed: 0.1373, green: 0.5020, blue: 0.4314, alpha: 1.0000) }, dark: { NSColor(srgbRed: 0.2039, green: 0.6588, blue: 0.5725, alpha: 1.0000) })
+        static let codeNumber = dynamic(light: { NSColor(srgbRed: 0.7882, green: 0.3922, blue: 0.2588, alpha: 1.0000) }, dark: { NSColor(srgbRed: 0.8784, green: 0.4784, blue: 0.3412, alpha: 1.0000) })
+        static let codeComment = SwiftUI.Color(nsColor: NSColor.secondaryLabelColor)
         static let diffAddedBg = dynamic(light: { NSColor(srgbRed: 0.1176, green: 0.6196, blue: 0.3529, alpha: 0.1020) }, dark: { NSColor(srgbRed: 0.1647, green: 0.7804, blue: 0.4392, alpha: 0.1333) })
         static let diffRemovedBg = dynamic(light: { NSColor(srgbRed: 0.8784, green: 0.2431, blue: 0.2431, alpha: 0.1020) }, dark: { NSColor(srgbRed: 1.0000, green: 0.3098, blue: 0.3098, alpha: 0.1333) })
         static let agentCodex = dynamic(light: { NSColor(srgbRed: 0.1373, green: 0.5020, blue: 0.4314, alpha: 1.0000) }, dark: { NSColor(srgbRed: 0.2039, green: 0.6588, blue: 0.5725, alpha: 1.0000) })
@@ -201,6 +205,7 @@ enum DS {
         static let workspacePreviewSheetHeight: CGFloat = 600
         static let workspacePreviewLineHeight: CGFloat = 20
         static let workspacePreviewGutterWidth: CGFloat = 56
+        static let workspacePreviewFindWidth: CGFloat = 240
         static let readingMaxWidth: CGFloat = 720
         static let conversationBottomBuffer: CGFloat = 140
         static let trafficLightInset: CGFloat = 76

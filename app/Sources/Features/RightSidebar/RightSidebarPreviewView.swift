@@ -189,7 +189,7 @@ struct InspectorMediaView: View {
     }
 }
 
-struct InlineCodeView: View {
+private struct InlineCodeView: View {
     var sections: [WorkspaceDiffSection] = []
     var source: [String]?
     var jump: ((String) -> Void)?

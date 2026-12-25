@@ -181,6 +181,18 @@ roles:
     status-success:
       light: appkit.green
       dark: appkit.green
+    code-keyword:
+      light: iris.light
+      dark: iris.dark
+    code-string:
+      light: pine.light
+      dark: pine.dark
+    code-number:
+      light: terracotta.light
+      dark: terracotta.dark
+    code-comment:
+      light: appkit.secondaryLabel
+      dark: appkit.secondaryLabel
     diff-added-bg:
       light: diff.addedLight
       dark: diff.addedDark
@@ -341,6 +353,7 @@ roles:
     workspace-preview-sheet-height: 600
     workspace-preview-line-height: 20
     workspace-preview-gutter-width: 56
+    workspace-preview-find-width: 240
     reading-max-width: 720
     conversation-bottom-buffer: 140
     traffic-light-inset: 76
@@ -530,6 +543,7 @@ Follow Apple's macOS 27 Liquid Glass layering hierarchy strictly — never stack
 - **status-success**: Completion and addition signal (`NSColor.systemGreen`).
   - Use: Diff addition counts (`+N`) and completed plan checklist markers.
   - Avoid: Body prose text — tint only compact indicators and numeric diff counts.
+- **code-keyword**, **code-string**, **code-number**, **code-comment** distinguish syntax in the wide reader. Keep punctuation and other source text in **content-primary**.
 - **diff-added-bg** / **diff-removed-bg**: Soft low-alpha green and red line washes for unified file diffs.
   - Use: Added (`+`) and removed (`−`) source lines inside recessed `surface-sunken` diff panels while keeping code text in `content-primary`.
 - **agent-codex** / **agent-antigravity** / **agent-grok** / **agent-pi**: Calibrated low-saturation agent identity tints.
@@ -577,7 +591,7 @@ Screen capture freezes all displays behind **capture-scrim** outside the active 
 
 The inspector uses **right-sidebar-width** between **right-sidebar-min-width** and **right-sidebar-max-width**. At **dual-sidebar-min-width** the two sidebars can coexist. Preserve **inspector-reading-min-width** for the transcript where possible. Below **right-sidebar-overlay-threshold** float the inspector with **glass-floating**, **shadow-popover** and **right-sidebar-overlay-inset** of exposed canvas.
 
-Use **right-sidebar-indicator** for quiet activity dots and **status-permission** for a pending approval. Size compact previews with **right-sidebar-inline-preview-height** and **right-sidebar-preview-min-height**. The wide reader uses **workspace-preview-sheet-width** and **workspace-preview-sheet-height**, with **workspace-preview-line-height** and **workspace-preview-gutter-width** for aligned source and diff rows.
+Use **right-sidebar-indicator** for quiet activity dots and **status-permission** for a pending approval. Size compact previews with **right-sidebar-inline-preview-height** and **right-sidebar-preview-min-height**. The wide reader uses **workspace-preview-sheet-width** and **workspace-preview-sheet-height**, with **workspace-preview-line-height** and **workspace-preview-gutter-width** for aligned source and diff rows. Use **workspace-preview-find-width** for the inline source search field.
 
 ## Session Summary Popover
 

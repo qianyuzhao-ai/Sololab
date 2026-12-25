@@ -1,0 +1,192 @@
+import AppKit
+import SololabCore
+import SwiftUI
+import Testing
+@testable import Sololab
+
+struct WorkspaceReaderTests {
+    @Test func splitPadsUnevenRunsAndNeverBridgesGaps() {
+        let patch = """
+        @@ -1,4 +1,4 @@
+         start
+        -old 1
+        -old 2
+        +new 1
+         anchor
+        +after
+        @@ -48 +48 @@
+        -last
+        +final
+        """
+        let lines = GitWorkspaceInspector.parsePatch(patch)
+        let rows = WorkspaceSplitRow.align(lines)
+        #expect(rows.map { $0.before?.text } == ["start", "old 1", "old 2", "anchor", nil, "⋯", "last"])
+        #expect(rows.map { $0.after?.text } == ["start", "new 1", nil, "anchor", "after", "⋯", "final"])
+        let forward = WorkspaceLineSelection.dragging(section: 1, start: 1, end: 4, count: rows.count) {
+            rows[$0].after?.newLineNumber
+        }
+        #expect(forward?.lines == 2...4)
+        #expect(forward?.contains(2, section: 0) == false)
+        #expect(forward?.contains(2, section: 1) == true)
+        let reverse = WorkspaceLineSelection.dragging(section: 1, start: 4, end: 1, count: rows.count) {
+            rows[$0].after?.newLineNumber
+        }
+        #expect(reverse == forward)
+        let empty = WorkspaceLineSelection.dragging(section: 1, start: 2, end: 4, count: rows.count) {
+            rows[$0].after?.newLineNumber
+        }
+        #expect(empty == nil)
+        let one = WorkspaceLineSelection.dragging(section: 1, start: 1, end: 2, count: rows.count) {
+            rows[$0].after?.newLineNumber
+        }
+        #expect(one?.suffix == "2")
+    }
+
+    @Test func partialEditsKeepIndividualTitlesAndMissingBaseline() throws {
+        let blocks: [Block] = [
+            .prompt("一", []), .tool(ToolItem(title: "编辑", diffs: [.init(path: "a", newText: "first")])),
+            .prompt("二", []), .tool(ToolItem(title: "编辑", diffs: [.init(path: "a", oldText: "other", newText: "next")]))
+        ]
+        let source = SessionOutlineBuilder.build(blocks: blocks, running: false, root: nil)
+        let file = try #require(SessionChangesAggregator.aggregate(source.edits).first)
+        let sections = WorkspaceDiffSection.session(file, byEdit: false)
+        #expect(sections.map(\.title) == ["第 1 轮编辑", "第 2 轮编辑"])
+        #expect(sections.first?.badge == "无前序快照")
+        #expect(sections.first?.stepID == "turn-0-b-0")
+        #expect(sections[1].stepID == "turn-1-b-0")
+        let missing = WorkspaceSplitRow.align(sections[0].lines)
+        #expect(missing.first?.before == nil)
+        #expect(missing.first?.after?.kind == .context)
+    }
+
+    @MainActor @Test func findAndSyntaxUseUnicodeSafeOffsets() async throws {
+        let code = #"let 示例 = "🍃 Code // 关键词" + 42 // Code"#
+        let tokens = WorkspaceSyntax.tokens(code)
+        #expect(tokens.map(\.role) == [.keyword, .string, .number, .comment])
+        let hits = try await WorkspaceFindHit.find("code", in: [code, "let CODE = 0"])
+        #expect(hits.map(\.index) == [0, 0, 1])
+        #expect((code as NSString).substring(with: hits[0].range) == "Code")
+        let chinese = try await WorkspaceFindHit.find("关键词", in: [code])
+        let displayed = WorkspaceSourceReader.highlight(code, match: chinese.first?.range)
+        #expect(String(displayed.characters) == code)
+        #expect(displayed.runs.contains { $0.backgroundColor == DS.Color.accent })
+        #expect(displayed.runs.contains { $0.foregroundColor == DS.Color.codeString })
+    }
+
+    @MainActor @Test func adjacentPreviewAndSelectionReturnToSameDraft() async throws {
+        let fixture = try InspectorFixture()
+        defer { fixture.remove() }
+        try fixture.file("demo.swift", "one\nnext\n")
+        try fixture.file("README.md", "new\n")
+        let controller = RightSidebarController()
+        defer { controller.close() }
+        let chat = Conversation("审阅", .codex, [
+            .prompt("编辑", []),
+            .tool(ToolItem(title: "编辑", diffs: [
+                FileDiff(path: "demo.swift", oldText: "one\ntwo\n", newText: "one\nnext\n"),
+                FileDiff(path: "README.md", oldText: "", newText: "new\n")
+            ]))
+        ])
+        controller.bind(.init(chatID: chat.id, path: fixture.root.path, missing: false),
+                        tab: .changes, hidden: false, active: true)
+        await controller.updateSession(chat, key: .init(chat: chat, root: fixture.root.path))
+        for _ in 0..<100 where controller.root == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let first = InspectorSelection(path: "demo.swift", source: .session)
+        controller.select(first, wide: true)
+        #expect(controller.adjacent(-1) == nil)
+        let next = try #require(controller.adjacent(1))
+        #expect(next.path == "README.md")
+        controller.select(next, wide: true)
+        #expect(controller.adjacent(1) == nil)
+        #expect(controller.adjacent(-1) == first)
+        let token = controller.insertionID
+        chat.draft = "核对"
+        controller.reference(next, in: chat, lines: 1...1)
+        #expect(!controller.showingReader)
+        controller.readerDismissed(chat: chat)
+        #expect(chat.draft == "核对 README.md:1")
+        #expect(chat.files.isEmpty)
+        #expect(controller.insertionID != token)
+        controller.select(next)
+        #expect(controller.selection == nil)
+    }
+}
+
+extension WorkspaceReaderTests {
+    @Test @MainActor func mountedCodeGuttersAllowDragSelectionInBothDiffModes() async throws {
+        _ = NSApplication.shared
+        let old = """
+        import SwiftUI
+
+        struct Greeting: View {
+            var body: some View {
+                Text("欢迎使用")
+            }
+        }
+        """
+        let new = """
+        import SwiftUI
+
+        struct Greeting: View {
+            let count: Int = 42
+            var body: some View {
+                // 当前工作区的改动
+                Text("文件变更")
+            }
+        }
+        """
+        let lines = UnifiedDiffBuilder.buildLines(oldText: old, newText: new)
+        let sections = [WorkspaceDiffSection(id: 0, lines: lines)]
+        var picked: WorkspaceLineSelection?
+        let selection = Binding<WorkspaceLineSelection?>(get: { picked }, set: { picked = $0 })
+        let bounds = NSRect(x: 0, y: 0, width: DS.Size.workspacePreviewSheetWidth, height: DS.Size.workspacePreviewSheetHeight)
+        let window = NSWindow(contentRect: bounds, styleMask: [.titled], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: AnyView(EmptyView()))
+        window.contentView = host
+        defer { window.contentView = nil }
+        func draw(_ root: some View, _ name: String) async throws {
+            host.rootView = AnyView(root.frame(width: bounds.width, height: bounds.height).background(DS.Color.surfaceCanvas))
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(300))
+            host.layoutSubtreeIfNeeded()
+            if let directory = ProcessInfo.processInfo.environment["SOLOLAB_TEST_SNAPSHOTS"] {
+                let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: rep)
+                try rep.representation(using: .png, properties: [:])?.write(
+                    to: URL(fileURLWithPath: directory).appendingPathComponent(name + ".png"))
+            }
+        }
+        func drag(x: CGFloat, y: CGFloat, rows: Int) async throws {
+            let h = DS.Size.workspacePreviewLineHeight
+            for (type, dy) in [(NSEvent.EventType.leftMouseDown, 0), (.leftMouseDragged, rows), (.leftMouseUp, rows)] {
+                let yOffset = y + CGFloat(dy) * h
+                let point = NSPoint(x: x, y: bounds.height - yOffset)
+                let area = try #require(host.hitTest(point) as? WorkspaceGutterTracker.Area)
+                let event = try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+                // SwiftPM's offscreen NSWindow is not key. Route the event to the actual
+                // hit-tested native target without taking focus away from the desktop.
+                switch type {
+                case .leftMouseDown: area.mouseDown(with: event)
+                case .leftMouseDragged: area.mouseDragged(with: event)
+                default: area.mouseUp(with: event)
+                }
+                try await Task.sleep(for: .milliseconds(30))
+            }
+        }
+        let gutter = DS.Size.workspacePreviewGutterWidth
+        let h = DS.Size.workspacePreviewLineHeight
+        try await draw(WorkspaceDiffReader(sections: sections, split: false, selection: selection, jump: { _ in }), "unified")
+        try await drag(x: gutter * 1.8, y: h * 0.5, rows: 2)
+        #expect(picked?.lines == 1...3)
+        picked = nil
+        try await draw(WorkspaceDiffReader(sections: sections, split: true, selection: selection, jump: { _ in }), "split")
+        try await drag(x: bounds.width / 2 + gutter / 2, y: h * 3.5, rows: -2)
+        #expect(picked?.lines == 1...3)
+        picked = nil
+        try await draw(WorkspaceSourceReader(lines: UnifiedDiffBuilder.splitLines(new), selection: selection), "source")
+        try await drag(x: gutter / 2, y: DS.Size.controlMd + DS.Space.md + h * 0.5, rows: 4)
+        #expect(picked?.lines == 1...5)
+    }
+}

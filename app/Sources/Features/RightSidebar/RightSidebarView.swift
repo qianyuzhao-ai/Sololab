@@ -64,7 +64,7 @@ struct RightSidebarView: View {
             controller.setActive(false)
         }
         .onDisappear { controller.close() }
-        .sheet(isPresented: $controller.showingReader) {
+        .sheet(isPresented: $controller.showingReader, onDismiss: { controller.readerDismissed(chat: chat) }) {
             WorkspacePreviewSheet(controller: controller, chat: chat)
         }
         .accessibilityIdentifier("workspace-inspector")

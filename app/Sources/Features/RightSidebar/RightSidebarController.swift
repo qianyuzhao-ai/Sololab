@@ -34,6 +34,8 @@ struct InspectorSelection: Equatable, Sendable {
     private(set) var session = SessionInspectorSnapshot()
     private(set) var selection: InspectorSelection?
     private(set) var preview: WorkspacePreview?
+    private(set) var previewID = UUID()
+    @ObservationIgnored private var focusAfterDismissal: UUID?
     private(set) var byEdit = false
     private(set) var root: String?
     private(set) var notice: String?
@@ -173,6 +175,13 @@ struct InspectorSelection: Equatable, Sendable {
         if wide { showingReader = true }
     }
 
+    func adjacent(_ delta: Int) -> InspectorSelection? {
+        guard let selection, selection.source != .files else { return nil }
+        let paths = selection.source == .git ? git.files.map(\.path) : session.changes.map(\.path)
+        guard let index = paths.firstIndex(of: selection.path), paths.indices.contains(index + delta) else { return nil }
+        return InspectorSelection(path: paths[index + delta], source: selection.source)
+    }
+
     func toggleEdits() {
         guard let selection, selection.source == .session else { return }
         byEdit.toggle()
@@ -214,6 +223,7 @@ struct InspectorSelection: Equatable, Sendable {
     private func loadPreview(_ item: InspectorSelection) {
         previewTask?.cancel()
         preview = nil
+        previewID = UUID()
         let change = selectedChange
         let gitFile = item.source == .git ? git.files.first { $0.path == item.path } : nil
         previewTask = Task { [weak self, root, byEdit] in
@@ -245,7 +255,18 @@ struct InspectorSelection: Equatable, Sendable {
             showNotice("无法引用，请检查文件路径和会话状态")
             return
         }
-        showingReader = false
+        if showingReader {
+            focusAfterDismissal = chat.id
+            showingReader = false
+        } else {
+            insertionID = UUID()
+        }
+    }
+
+    func readerDismissed(chat: Conversation) {
+        defer { focusAfterDismissal = nil }
+        guard focusAfterDismissal == chat.id, owner == chat.id else { return }
+        ComposerInsertionCenter.shared.focus(chat)
         insertionID = UUID()
     }
 
