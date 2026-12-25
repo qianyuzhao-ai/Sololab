@@ -201,8 +201,11 @@ enum DS {
         static let embeddedTreeWidth: CGFloat = 248
         static let embeddedTreeMinWidth: CGFloat = 200
         static let embeddedTreeMaxWidth: CGFloat = 340
-        static let workbenchTabbarHeight: CGFloat = 40
+        static let workbenchTabbarHeight: CGFloat = 52
         static let workbenchSubheaderHeight: CGFloat = 38
+        static let collapsedSidebarTitleInset: CGFloat = 136
+        static let fullscreenCollapsedTitleInset: CGFloat = 56
+        static let fileIconWidth: CGFloat = 20
         static let launchpadMaxWidth: CGFloat = 560
         static let inspectorReadingMinWidth: CGFloat = 520
         static let rightSidebarIndicator: CGFloat = 6

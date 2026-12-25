@@ -349,8 +349,11 @@ roles:
     embedded-tree-width: 248
     embedded-tree-min-width: 200
     embedded-tree-max-width: 340
-    workbench-tabbar-height: 40
+    workbench-tabbar-height: 52
     workbench-subheader-height: 38
+    collapsed-sidebar-title-inset: 136
+    fullscreen-collapsed-title-inset: 56
+    file-icon-width: 20
     launchpad-max-width: 560
     inspector-reading-min-width: 520
     right-sidebar-indicator: 6
@@ -594,7 +597,7 @@ Screen capture freezes all displays behind **capture-scrim** outside the active 
 
 The docked multi-tab right workbench splits beside the conversation column, sizing the left conversation pane at **conversation-split-default-width** between **conversation-split-min-width** and **conversation-split-max-width** while preserving at least **right-panel-min-width** for the right workbench (and **inspector-reading-min-width** when the right workbench is closed). At **four-column-min-width** the left session sidebar, conversation pane, active tab stage, and embedded workspace tree can coexist; below **embedded-tree-auto-collapse-width** the embedded tree folds first, and below **right-panel-maximize-threshold** an open right workbench expands inline without floating scrims.
 
-Size the right workbench header strip with **workbench-tabbar-height** and secondary breadcrumb/mode bars with **workbench-subheader-height**, centering the browser-style new-tab launchpad within **launchpad-max-width** and sizing the collapsible file tree at **embedded-tree-width** (**embedded-tree-min-width** to **embedded-tree-max-width**). Use **right-sidebar-indicator** for quiet activity and Git status dots, **status-permission** for pending approvals, **workspace-preview-line-height** and **workspace-preview-gutter-width** for aligned source and diff rows, and **workspace-preview-find-width** for the inline source search field.
+Size the split conversation header and right workbench tab bar with **workbench-tabbar-height** (reserving **collapsed-sidebar-title-inset**, or **fullscreen-collapsed-title-inset** in fullscreen, when the left sidebar is collapsed so controls clear the native window buttons and sidebar toggle) and secondary breadcrumb/mode bars with **workbench-subheader-height**, centering the browser-style new-tab launchpad within **launchpad-max-width** and sizing the collapsible file tree at **embedded-tree-width** (**embedded-tree-min-width** to **embedded-tree-max-width**). Frame semantic file badges with **file-icon-width**, use **right-sidebar-indicator** for quiet activity and Git status dots, **status-permission** for pending approvals, **workspace-preview-line-height** and **workspace-preview-gutter-width** for aligned source and diff rows, and **workspace-preview-find-width** for the inline source search field.
 
 ## Session Summary Popover
 

@@ -50,6 +50,8 @@ struct WorkspaceFileIcon: View {
                 Text(text)
                     .font(DS.Typography.captionMedium)
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(color)
             case let .symbol(systemName, color):
                 Image(systemName: systemName)
@@ -57,7 +59,7 @@ struct WorkspaceFileIcon: View {
                     .foregroundStyle(color)
             }
         }
-        .frame(width: DS.Size.diffGutterWidth, alignment: .center)
+        .frame(width: DS.Size.fileIconWidth, alignment: .center)
         .accessibilityHidden(true)
     }
 }

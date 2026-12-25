@@ -127,9 +127,9 @@ import SwiftUI
                 .windowFullScreenBehavior(.enabled)
                 .windowToolbarFullScreenVisibility(.visible)
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1180, height: 800)
         .windowResizability(.contentMinSize)
-        .windowToolbarStyle(.unified)
 
         Settings {
             SettingsView(

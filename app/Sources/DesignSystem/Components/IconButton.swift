@@ -15,20 +15,22 @@ struct IconButton: View {
     let label: String
     let size: Size
     let style: Style
+    let isActive: Bool
     let action: () -> Void
     @State private var hovered = false
     @Environment(\.isEnabled) private var isEnabled
 
-    init(_ icon: String, label: String, size: Size = .regular, style: Style = .plain, action: @escaping () -> Void) {
+    init(_ icon: String, label: String, size: Size = .regular, style: Style = .plain, isActive: Bool = false, action: @escaping () -> Void) {
         self.icon = icon
         self.label = label
         self.size = size
         self.style = style
+        self.isActive = isActive
         self.action = action
     }
 
-    init(_ icon: String, _ label: String, size: Size = .regular, style: Style = .plain, action: @escaping () -> Void) {
-        self.init(icon, label: label, size: size, style: style, action: action)
+    init(_ icon: String, _ label: String, size: Size = .regular, style: Style = .plain, isActive: Bool = false, action: @escaping () -> Void) {
+        self.init(icon, label: label, size: size, style: style, isActive: isActive, action: action)
     }
 
     private var dimension: CGFloat {
@@ -46,6 +48,7 @@ struct IconButton: View {
 
     private var foreground: Color {
         guard isEnabled else { return DS.Color.contentTertiary }
+        if isActive { return DS.Color.accent }
         if style == .glass {
             return DS.Color.contentPrimary
         }

@@ -155,15 +155,29 @@ import Testing
             window.orderFront(nil)
         }
 
+        func snapshot(_ name: String) throws {
+            guard let path = ProcessInfo.processInfo.environment["SOLOLAB_TEST_SNAPSHOTS"] else { return }
+            let target = window.contentView?.superview ?? host
+            let rep = try #require(target.bitmapImageRepForCachingDisplay(in: target.bounds))
+            target.cacheDisplay(in: target.bounds, to: rep)
+            let data = try #require(rep.representation(using: .png, properties: [:]))
+            try data.write(to: URL(fileURLWithPath: path).appendingPathComponent(name + ".png"))
+        }
+
         prepare(window)
         defer { window.orderOut(nil) }
         window.setContentSize(NSSize(width: 1280, height: 720))
         try await settle()
 
+        // Full-height split verification: titlebar is transparent/hidden and primary divider spans full height to y=0
+        #expect(window.titleVisibility == .hidden && window.titlebarAppearsTransparent)
         let grips = views(host)
             .compactMap { $0 as? InspectorResizeTarget.Grip }
             .sorted { $0.convert($0.bounds, to: host).minX < $1.convert($1.bounds, to: host).minX }
         try #require(grips.count == 2, "应同时存在对话分隔条与内嵌目录树分隔条，实际 \(grips.count)")
+        let primaryDividerRect = grips[0].convert(grips[0].bounds, to: host)
+        #expect(primaryDividerRect.height >= host.bounds.height - 2, "主分屏分隔线应直通窗口顶边，实际 \(primaryDividerRect)")
+        try snapshot("split-workbench-1280")
 
         // Drag primary Conversation <-> RightWorkbench divider rightward by +46pt
         try await dragGrip(grips[0], dx: 46)
@@ -178,26 +192,38 @@ import Testing
         #expect(abs(settings.embeddedTreeWidth - 280) < 2)
         #expect(AppSettings(defaults: defaults).embeddedTreeWidth == settings.embeddedTreeWidth)
 
-        // Toolbar tooltip, ⌥⌘I shortcut, and custom shortcut rebinding
-        let toolbar = try #require(window.toolbar)
-        #expect(toolbar.items.contains { $0.toolTip == "隐藏右侧栏  ⌥⌘I" })
+        // Verify top 52pt band of right panel delivers mouse hit-testing directly to NSHostingView (never blocked by NSToolbarView)
+        let rightTopPoint = NSPoint(x: settings.conversationSplitWidth + 190,
+                                    y: host.isFlipped ? 26 : host.bounds.height - 26)
+        let hitView = try #require(window.contentView?.superview?.hitTest(host.convert(rightTopPoint, to: nil)))
+        #expect(!String(describing: type(of: hitView)).contains("NSToolbar"))
+
+        // ⌥⌘I shortcut, Conversation top-bar toggle button (left of split line!), and custom shortcut rebinding
         let toggle = try shortcut("i", keyCode: 34, modifiers: [.option, .command])
         try await settle()
         #expect(toggle && !settings.isRightSidebarPresented)
         #expect(inspector.workspace == nil && !inspector.watcher.running)
 
-        let buttonView = try #require(toolbar.items.first { $0.label == "显示右侧栏" }?.view)
-        try click(buttonView, at: NSPoint(x: buttonView.bounds.midX, y: buttonView.bounds.midY))
+        // When closed, toggle-right-sidebar sits at the top-right of the full-width conversation top bar
+        let openClickPoint = NSPoint(x: host.bounds.width - 26,
+                                     y: host.isFlipped ? 26 : host.bounds.height - 26)
+        try click(host, at: openClickPoint)
         try await settle()
         #expect(settings.isRightSidebarPresented)
+
+        // When open, toggle-right-sidebar moves to the top-right of the LEFT conversation pane (before the split line!)
+        let closeClickInLeftPane = NSPoint(x: settings.conversationSplitWidth - 26,
+                                           y: host.isFlipped ? 26 : host.bounds.height - 26)
+        try click(host, at: closeClickInLeftPane)
+        try await settle()
+        #expect(!settings.isRightSidebarPresented)
 
         let custom = ShortcutBinding(key: "i", keyCode: 34, modifiers: [.command, .shift])
         try settings.shortcuts.setBinding(custom, for: .toggleRightSidebar).get()
         try await settle()
-        #expect(toolbar.items.contains { $0.toolTip == "隐藏右侧栏  ⇧⌘I" })
         let rebound = try shortcut("i", keyCode: 34, modifiers: [.shift, .command])
         try await settle()
-        #expect(rebound && !settings.isRightSidebarPresented)
+        #expect(rebound && settings.isRightSidebarPresented)
 
         // Session Summary dirty count linkage -> opens Right Workbench directly on ± 变更对比 (Git 未提交)
         let popover = SessionSummaryController()

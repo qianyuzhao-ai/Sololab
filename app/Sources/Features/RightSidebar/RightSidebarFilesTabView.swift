@@ -8,6 +8,7 @@ struct RightSidebarFilesTabView: View {
     let settings: AppSettings
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var rootExpanded = true
+    @State private var hoveredPath: String?
     @State private var lastClick: (path: String, instant: ContinuousClock.Instant)?
 
     private var tree: WorkspaceFileTreeModel { controller.tree }
@@ -171,6 +172,7 @@ struct RightSidebarFilesTabView: View {
     private func fileRow(_ node: WorkspaceNode, flat: Bool) -> some View {
         let item = InspectorSelection(path: node.path, source: .files)
         let isSelected = controller.tabs.activeFilePath == node.path
+        let showReference = isSelected || hoveredPath == node.path
         let gitStatus = controller.gitStatuses[node.path]
         return HStack(spacing: 0) {
             SidebarRow(
@@ -180,13 +182,22 @@ struct RightSidebarFilesTabView: View {
                 density: .compact,
                 indentation: flat ? 0 : node.depth + 1,
                 truncation: .middle,
+                onHoverChange: { hovering in
+                    if hovering {
+                        hoveredPath = node.path
+                    } else if hoveredPath == node.path {
+                        hoveredPath = nil
+                    }
+                },
                 action: { handleFileClick(node.path) }
             ) {
                 WorkspaceFileIcon(name: node.name, isDirectory: false, isExpanded: false,
                                   isSymbolic: node.symbolic, muted: node.ignored)
             } trailing: {
                 HStack(spacing: DS.Space.xxs) {
-                    InspectorReferenceButton(item: item, controller: controller, chat: chat)
+                    if showReference {
+                        InspectorReferenceButton(item: item, controller: controller, chat: chat)
+                    }
                     if let gitStatus {
                         WorkspaceGitStatusDot(status: gitStatus)
                     }

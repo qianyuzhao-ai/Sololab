@@ -1,6 +1,87 @@
 import AppKit
 import SwiftUI
 
+/// Configures the hosting NSWindow for a seamless full-height split titlebar:
+/// removes the full-width NSToolbar overlay while preserving native traffic lights
+/// and `NavigationSplitView`'s sidebar toggle, and tracks fullscreen state.
+struct WorkbenchWindowConfigurator: NSViewRepresentable {
+    @Binding var isFullScreen: Bool
+
+    final class ObserverView: NSView {
+        var onFullScreenChange: ((Bool) -> Void)?
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            NotificationCenter.default.removeObserver(self)
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            configure(window)
+            onFullScreenChange?(window.styleMask.contains(.fullScreen))
+            let center = NotificationCenter.default
+            center.addObserver(self, selector: #selector(enteredFullScreen),
+                               name: NSWindow.didEnterFullScreenNotification, object: window)
+            center.addObserver(self, selector: #selector(exitedFullScreen),
+                               name: NSWindow.didExitFullScreenNotification, object: window)
+        }
+
+        @objc private func enteredFullScreen() {
+            onFullScreenChange?(true)
+        }
+
+        @objc private func exitedFullScreen() {
+            onFullScreenChange?(false)
+        }
+
+        func configure(_ window: NSWindow) {
+            if window.titleVisibility != .hidden { window.titleVisibility = .hidden }
+            if !window.titlebarAppearsTransparent { window.titlebarAppearsTransparent = true }
+        }
+
+        deinit {
+            NotificationCenter.default.removeObserver(self)
+        }
+    }
+
+    func makeNSView(context: Context) -> ObserverView {
+        let view = ObserverView()
+        view.onFullScreenChange = { fullScreen in
+            if isFullScreen != fullScreen { isFullScreen = fullScreen }
+        }
+        return view
+    }
+
+    func updateNSView(_ view: ObserverView, context: Context) {
+        view.onFullScreenChange = { fullScreen in
+            if isFullScreen != fullScreen { isFullScreen = fullScreen }
+        }
+        if let window = view.window {
+            view.configure(window)
+        }
+    }
+}
+
+/// Enables native macOS window dragging and double-click-to-zoom on empty top-bar regions
+/// without stealing clicks from controls layered above it.
+struct WindowTitlebarDragArea: NSViewRepresentable {
+    final class DragView: NSView {
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func mouseDown(with event: NSEvent) {
+            if event.clickCount == 2 {
+                window?.performZoom(nil)
+            } else {
+                window?.performDrag(with: event)
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> DragView { DragView() }
+    func updateNSView(_ nsView: DragView, context: Context) {}
+}
+
 struct InspectorResizeHandle: View {
     let axis: Axis
     let value: CGFloat

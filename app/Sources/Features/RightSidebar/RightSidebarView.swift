@@ -8,6 +8,8 @@ struct RightSidebarView: View {
     @Bindable var controller: RightSidebarController
     let layout: RightSidebarLayout
     var detailWidth: CGFloat? = nil
+    var leftSidebarVisible: Bool = false
+    var isFullScreen: Bool = false
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var lastTabClick: (id: String, instant: ContinuousClock.Instant)?
 
@@ -18,6 +20,15 @@ struct RightSidebarView: View {
             path: store.resolvedWorkspacePath(for: chat),
             missing: folder?.directoryMissing == true
         )
+    }
+
+    private var isMaximized: Bool {
+        layout.isPanelMaximized(rightPresented: true, userMaximized: controller.isPanelMaximized)
+    }
+
+    private var leadingWindowControlsClearance: CGFloat {
+        guard isMaximized && !leftSidebarVisible else { return DS.Space.sm }
+        return isFullScreen ? DS.Size.fullscreenCollapsedTitleInset : DS.Size.collapsedSidebarTitleInset
     }
 
     var body: some View {
@@ -37,8 +48,10 @@ struct RightSidebarView: View {
                 detailWidth: effectiveDetailWidth
             )
             let maxTreeWidth = layout.embeddedTreeMaxWidth(panelWidth: proxy.size.width)
-            let renderedTreeWidth = layout.embeddedTreeWidth(preferred: settings.embeddedTreeWidth,
-                                                             panelWidth: proxy.size.width)
+            let renderedTreeWidth = layout.embeddedTreeWidth(
+                preferred: settings.embeddedTreeWidth,
+                panelWidth: proxy.size.width
+            )
 
             VStack(spacing: 0) {
                 tabBar
@@ -109,22 +122,19 @@ struct RightSidebarView: View {
     private var tabBar: some View {
         let duplicates = controller.tabs.duplicateFileNames
         return HStack(spacing: DS.Space.xs) {
-            ScrollView(.horizontal) {
+            ViewThatFits(in: .horizontal) {
                 HStack(spacing: DS.Space.xxs) {
-                    ForEach(controller.tabs.tabs) { tab in
-                        tabPill(tab, duplicates: duplicates)
-                    }
-                    IconButton("plus", label: "新建标签页", size: .mini) {
-                        withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduced)) {
-                            controller.openNewTab()
-                        }
-                    }
-                    .help("新建标签页")
-                    .accessibilityIdentifier("workbench-new-tab")
+                    tabStripItems(duplicates: duplicates)
+                    Spacer(minLength: 0)
                 }
-                .padding(.horizontal, DS.Space.sm)
+                ScrollView(.horizontal) {
+                    HStack(spacing: DS.Space.xxs) {
+                        tabStripItems(duplicates: duplicates)
+                    }
+                }
+                .scrollIndicators(.hidden)
             }
-            .scrollIndicators(.hidden)
+            .padding(.leading, leadingWindowControlsClearance)
 
             HStack(spacing: DS.Space.xxs) {
                 if layout.tier == .maximizedPanel {
@@ -138,19 +148,47 @@ struct RightSidebarView: View {
                     IconButton(
                         maximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                         label: maximized ? "还原左右分栏" : "最大化右侧工作台",
-                        size: .mini
+                        size: .mini,
+                        isActive: maximized
                     ) {
                         withAnimation(DS.Motion.resolved(DS.Motion.panel, reduceMotion: reduced)) {
                             controller.isPanelMaximized.toggle()
                         }
                     }
                     .help(maximized ? "还原左右分栏" : "最大化右侧工作台")
+
+                    if maximized {
+                        let shortcut = settings.shortcuts.binding(for: .toggleRightSidebar).displayString
+                        IconButton("sidebar.right", label: "隐藏右侧栏  \(shortcut)", size: .mini, isActive: true) {
+                            withAnimation(DS.Motion.resolved(DS.Motion.panel, reduceMotion: reduced)) {
+                                settings.isRightSidebarPresented = false
+                            }
+                        }
+                    }
                 }
             }
-            .padding(.trailing, DS.Space.sm)
+            .padding(.trailing, DS.Space.md)
         }
         .frame(height: DS.Size.workbenchTabbarHeight)
-        .background(DS.Color.surfaceShell)
+        .background {
+            ZStack {
+                DS.Color.surfaceShell
+                WindowTitlebarDragArea()
+            }
+        }
+    }
+
+    @ViewBuilder private func tabStripItems(duplicates: Set<String>) -> some View {
+        ForEach(controller.tabs.tabs) { tab in
+            tabPill(tab, duplicates: duplicates)
+        }
+        IconButton("plus", label: "新建标签页", size: .mini) {
+            withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduced)) {
+                controller.openNewTab()
+            }
+        }
+        .help("新建标签页")
+        .accessibilityIdentifier("workbench-new-tab")
     }
 
     private func tabPill(_ tab: RightWorkbenchTab, duplicates: Set<String>) -> some View {
@@ -171,7 +209,7 @@ struct RightSidebarView: View {
                 }
                 .padding(.leading, DS.Space.sm)
                 .padding(.trailing, DS.Space.xxs)
-                .frame(height: DS.Size.controlSm)
+                .frame(height: DS.Size.controlMd)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

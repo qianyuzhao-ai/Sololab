@@ -9,6 +9,7 @@ struct NewTabLaunchpadView: View {
     let isTreePresented: Bool
     let toggleTree: () -> Void
     @FocusState private var searchFocused: Bool
+    @State private var hoveredPath: String?
 
     private var hasWorkspace: Bool {
         controller.workspace?.path != nil && !controller.missing
@@ -219,10 +220,18 @@ struct NewTabLaunchpadView: View {
                     .padding(.horizontal, DS.Space.xs)
                 ForEach(quickEntries) { entry in
                     let item = InspectorSelection(path: entry.path, source: .files)
+                    let showReference = hoveredPath == entry.path
                     SidebarRow(
                         InspectorLabel.path(entry.path),
                         density: .compact,
                         truncation: .middle,
+                        onHoverChange: { hovering in
+                            if hovering {
+                                hoveredPath = entry.path
+                            } else if hoveredPath == entry.path {
+                                hoveredPath = nil
+                            }
+                        },
                         action: { controller.openFile(entry.path, pin: true) }
                     ) {
                         WorkspaceFileIcon(name: (entry.path as NSString).lastPathComponent,
@@ -234,7 +243,9 @@ struct NewTabLaunchpadView: View {
                             } else if let status = entry.status {
                                 WorkspaceGitStatusDot(status: status)
                             }
-                            InspectorReferenceButton(item: item, controller: controller, chat: chat)
+                            if showReference {
+                                InspectorReferenceButton(item: item, controller: controller, chat: chat)
+                            }
                         }
                     }
                     .help(entry.path)
