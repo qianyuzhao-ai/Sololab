@@ -190,3 +190,66 @@ extension WorkspaceReaderTests {
         #expect(picked?.lines == 1...5)
     }
 }
+
+extension WorkspaceReaderTests {
+    @MainActor @Test func editorTargetsUnselectedChangesWithoutReplacingThePreview() async throws {
+        let fixture = try InspectorFixture()
+        defer { fixture.remove() }
+        try fixture.repository()
+        try fixture.file("existing.swift", "one\ntwo\nreplacement\n")
+        try fixture.file("fragment.swift", "header\r\nsecond\r\n  你好 🍃\r\nnew line\r\nfooter\r\n")
+        let chat = Conversation("审阅", .pi, [
+            .prompt("编辑", []), .tool(ToolItem(title: "编辑", diffs: [
+                FileDiff(path: "existing.swift", oldText: "one\ntwo\nblank\n", newText: "one\ntwo\nreplacement\n"),
+                FileDiff(path: "fragment.swift", newText: "你好 🍃\nnew line"),
+                FileDiff(path: "outside.swift", oldText: "x", newText: "y")
+            ]))
+        ])
+        let controller = RightSidebarController()
+        defer { controller.close() }
+        controller.bind(.init(chatID: chat.id, path: fixture.root.path, missing: false),
+                        tab: .changes, hidden: false, active: true)
+        await controller.updateSession(chat, key: .init(chat: chat, root: fixture.root.path))
+        for _ in 0..<100 where controller.root == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let fragment = InspectorSelection(path: "fragment.swift", source: .session)
+        let other = InspectorSelection(path: "existing.swift", source: .session)
+        controller.select(fragment)
+        let original = controller.previewID
+        let link = await controller.editorLink(for: other)
+        #expect(link?.startLine == 3)
+        #expect(controller.selection == fragment)
+        #expect(controller.previewID == original)
+        let located = await controller.editorLink(for: fragment)
+        #expect(located?.startLine == 3)
+        let resolved = await WorkspaceLineOrigin.locate("你好 🍃\nnew line", path: fragment.path, root: controller.root)
+        #expect(resolved.resolve(1...2) == 3...4)
+        controller.reference(fragment, in: chat, lines: resolved.resolve(1...2))
+        #expect(chat.draft == "fragment.swift:3-4")
+        let explicit = await controller.editorLink(for: other, line: 1)
+        #expect(explicit?.startLine == 1)
+        let missing = await controller.editorLink(for: .init(path: "outside.swift", source: .session))
+        #expect(missing == nil)
+        controller.setScope(.git)
+        for _ in 0..<100 where controller.git.files.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        let git = await controller.editorLink(for: .init(path: "code.txt", source: .git))
+        #expect(git?.startLine == 1)
+        #expect(controller.selection == nil)
+        controller.setActive(false)
+        let inactive = await controller.editorLink(for: other)
+        #expect(inactive == nil)
+    }
+
+    @Test func ambiguousOrUnavailableFragmentsNeverProduceAbsoluteLineNumbers() async throws {
+        let fixture = try InspectorFixture()
+        defer { fixture.remove() }
+        try fixture.file("example.txt", "first\nabc\nabc\nbanana\n")
+        for fragment in ["abc", "ana", "missing line", ""] {
+            let position = await WorkspaceLineOrigin.locate(fragment, path: "example.txt", root: fixture.root.path)
+            #expect(position.resolve(1...1) == nil)
+        }
+        let noRoot = await WorkspaceLineOrigin.locate("first", path: "example.txt", root: nil)
+        #expect(noRoot == .unknown)
+        let unique = await WorkspaceLineOrigin.locate("abc\nabc", path: "example.txt", root: fixture.root.path)
+        #expect(unique.resolve(1...2) == 2...3)
+    }
+}

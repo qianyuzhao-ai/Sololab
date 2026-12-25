@@ -47,13 +47,22 @@ struct InspectorSelection: Equatable, Sendable {
 
     @ObservationIgnored private var cache = SessionInspectorCache()
     @ObservationIgnored private var previewTask: Task<Void, Never>?
+    @ObservationIgnored private var openTask: Task<Void, Never>?
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     private var owner: UUID? { workspace?.chatID }
 
     var selectedChange: SessionFileChange? {
-        guard let selection, selection.source == .session,
-              let index = session.index.positions[selection.path] else { return nil }
+        selection.flatMap(sessionChange)
+    }
+
+    private func sessionChange(_ item: InspectorSelection) -> SessionFileChange? {
+        guard item.source == .session, let index = session.index.positions[item.path] else { return nil }
         return session.changes[index]
+    }
+
+    private func gitChange(_ item: InspectorSelection) -> GitFileChange? {
+        guard item.source == .git, let index = gitIndex.positions[item.path] else { return nil }
+        return git.files[index]
     }
 
     var count: Int { scope == .session ? session.changes.count : git.files.count }
@@ -144,6 +153,8 @@ struct InspectorSelection: Equatable, Sendable {
 
     private func stopScans() {
         tree.suspend()
+        openTask?.cancel()
+        openTask = nil
         gitTask?.cancel()
         gitTask = nil
         refreshingGit = false
@@ -269,7 +280,7 @@ struct InspectorSelection: Equatable, Sendable {
         preview = nil
         previewID = UUID()
         let change = selectedChange
-        let gitFile = item.source == .git ? gitIndex.positions[item.path].map { git.files[$0] } : nil
+        let gitFile = gitChange(item)
         previewTask = Task { [weak self, root, byEdit] in
             let result = await Self.load(item, root: root, change: change, gitFile: gitFile, byEdit: byEdit)
             guard !Task.isCancelled, self?.selection == item else { return }
@@ -314,12 +325,41 @@ struct InspectorSelection: Equatable, Sendable {
         insertionID = UUID()
     }
 
-    func open(_ item: InspectorSelection, line: Int? = nil, reveal: Bool = false) {
-        let start = line ?? (selection == item ? preview?.startLine : nil)
-        guard let link = WorkspaceFileLink.resolveFile(item.path, root: root, lines: start.map { $0...$0 }) else {
-            showNotice("文件不存在或不在可访问的工作区内")
-            return
+    /// Context-menu actions also work on a row that has never been selected. Load only its
+    /// own diff without replacing the inline preview or navigating away from the current file.
+    func editorLink(for item: InspectorSelection, line: Int? = nil, reveal: Bool = false) async -> WorkspaceFileLink? {
+        guard active, let root, let workspace else { return nil }
+        var start = line
+        if !reveal, start == nil, item.source != .files {
+            let change = sessionChange(item)
+            let individual = item == selection && byEdit
+            let content: WorkspacePreview
+            if item == selection, let preview {
+                content = preview
+            } else {
+                content = await Self.load(item, root: root, change: change, gitFile: gitChange(item), byEdit: individual)
+            }
+            start = content.startLine
+            if let fragment = change?.fragment(at: 0, byEdit: individual) {
+                let origin = await WorkspaceLineOrigin.locate(fragment, path: item.path, root: root)
+                let local = start ?? 1
+                start = origin.resolve(local...local)?.lowerBound
+            }
         }
-        if reveal { link.revealInFinder() } else { link.openInDefaultEditor() }
+        guard active, !Task.isCancelled, self.workspace == workspace, self.root == root else { return nil }
+        return WorkspaceFileLink.resolveFile(item.path, root: root, lines: start.map { $0...$0 })
+    }
+
+    func open(_ item: InspectorSelection, line: Int? = nil, reveal: Bool = false) {
+        openTask?.cancel()
+        openTask = Task { [weak self] in
+            let link = await self?.editorLink(for: item, line: line, reveal: reveal)
+            guard !Task.isCancelled else { return }
+            guard let link else {
+                self?.showNotice("文件不存在或不在可访问的工作区内")
+                return
+            }
+            if reveal { link.revealInFinder() } else { link.openInDefaultEditor() }
+        }
     }
 }

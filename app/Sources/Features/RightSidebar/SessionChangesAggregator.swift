@@ -28,6 +28,11 @@ final class SessionFileChange: Identifiable, Sendable {
         self.stats = stats
         restored = netDiff.map { $0.oldText == $0.newText } ?? false
     }
+
+    func fragment(at section: Int, byEdit: Bool) -> String? {
+        guard netDiff == nil || byEdit, edits.indices.contains(section) else { return nil }
+        return edits[section].diff.newText
+    }
 }
 
 /// Build once on the worker that produced a list, never while laying out individual rows.
