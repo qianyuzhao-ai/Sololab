@@ -3,6 +3,7 @@ import SololabCore
 import SwiftUI
 
 struct ProcessGroupView: View {
+    @Environment(TranscriptNavigation.self) private var navigation: TranscriptNavigation?
     let group: ProcessGroup
     var cancelSubagent: ((String) -> Void)? = nil
     @State private var isExpanded = false
@@ -67,6 +68,10 @@ struct ProcessGroupView: View {
                 .transition(.opacity)
             }
         }
+        .onChange(of: navigation?.request) { _, jump in
+            guard case let .tool(id) = jump?.anchor, group.steps.contains(where: { $0.id == id }) else { return }
+            isExpanded = true
+        }
     }
 
     @ViewBuilder
@@ -101,6 +106,17 @@ struct ProcessGroupView: View {
             ThoughtRowView(text: text, isLive: isTrailingLive)
         case let .tool(_, item):
             ToolTimelineRowView(item: item, cancelSubagent: cancelSubagent)
+                .id(TranscriptAnchor.tool(step.id))
+                .background {
+                    if navigation?.revealed?.anchor == .tool(step.id) {
+                        RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
+                            .fill(DS.Color.surfaceSelected)
+                    }
+                }
+                .animation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduceMotion), value: navigation?.revealed)
+                .onChange(of: navigation?.request, initial: true) { _, _ in
+                    navigation?.mounted(step.id)
+                }
         case let .decisionRecord(_, receipt):
             DecisionRecordRowView(receipt: receipt)
         }

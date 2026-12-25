@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ConversationView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(TranscriptNavigation.self) private var navigation: TranscriptNavigation?
     let chat: Conversation
     let engine: any CoreEngineClient
     var catalog: SessionCatalog? = nil
@@ -13,6 +14,7 @@ struct ConversationView: View {
     var showScreenshotButton = false
     var onTriggerScreenshot: (() -> Void)? = nil
     @State private var follow = true
+    @State private var manualScroll = false
     @State private var isNearBottom = true
     @State private var isCompactWidth = false
 
@@ -63,6 +65,7 @@ struct ConversationView: View {
     private var transcript: some View {
         let turns = TurnGrouping.split(chat.blocks)
         let running = chat.running
+        let tracking = navigation?.tracksViewport == true
 
         return ScrollViewReader { proxy in
             ScrollView {
@@ -86,6 +89,15 @@ struct ConversationView: View {
                             engine: engine
                         )
                         .equatable()
+                        .id(TranscriptAnchor.turn(turn.id))
+                        .onGeometryChange(for: Bool.self) { geometry in
+                            guard tracking, turn.prompt != nil else { return false }
+                            let frame = geometry.frame(in: .scrollView(axis: .vertical))
+                            // Include the inter-turn gap, so only one row owns the top reading edge.
+                            return frame.minY <= DS.Space.xl && frame.maxY > DS.Space.xl - DS.Space.xxl
+                        } action: { current in
+                            if current { navigation?.visibleTurn = turn.id }
+                        }
                     }
 
                     if chat.syncError == nil, projectInfo?.directoryMissing == true {
@@ -125,9 +137,29 @@ struct ConversationView: View {
                 isNearBottom = nearBottom
             }
             .onScrollPhaseChange { _, phase, context in
-                if phase == .tracking || phase == .interacting { follow = false }
-                if phase == .idle && !follow {
+                if phase == .tracking || phase == .interacting {
+                    manualScroll = true
+                    follow = false
+                }
+                if phase == .idle && manualScroll {
+                    manualScroll = false
                     follow = Self.nearBottom(context.geometry)
+                }
+            }
+            .onChange(of: navigation?.request) { _, request in
+                guard let request else { return }
+                manualScroll = false
+                follow = false
+                if case .turn = request.anchor {
+                    withAnimation(DS.Motion.resolved(DS.Motion.panel, reduceMotion: reduceMotion)) {
+                        proxy.scrollTo(request.anchor, anchor: .top)
+                    }
+                }
+            }
+            .onChange(of: navigation?.revealed) { _, target in
+                guard let target else { return }
+                withAnimation(DS.Motion.resolved(DS.Motion.panel, reduceMotion: reduceMotion)) {
+                    proxy.scrollTo(target.anchor, anchor: .center)
                 }
             }
             .onChange(of: autoFollowOutput) { _, enabled in
