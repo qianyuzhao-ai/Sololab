@@ -46,5 +46,27 @@ import Testing
         navigation.go(to: .turn(0))
         try await settle()
         #expect(navigation.visibleTurn == 0)
+        func scrollers(_ view: NSView) -> [NSScrollView] {
+            (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrollers)
+        }
+        let transcript = try #require(scrollers(host).max {
+            ($0.documentView?.bounds.height ?? 0) < ($1.documentView?.bounds.height ?? 0)
+        })
+        let document = try #require(transcript.documentView)
+        #expect(document.bounds.height > window.frame.height * 4)
+        transcript.contentView.scroll(to: NSPoint(x: 0, y: document.bounds.height / 2))
+        transcript.reflectScrolledClipView(transcript.contentView)
+        try await settle()
+        #expect([3, 4, 5].contains(navigation.visibleTurn ?? -1))
+        navigation.tracksViewport = false
+        try await settle()
+        let previous = navigation.visibleTurn
+        transcript.contentView.scroll(to: .zero)
+        transcript.reflectScrolledClipView(transcript.contentView)
+        try await settle()
+        #expect(navigation.visibleTurn == previous)
+        navigation.tracksViewport = true
+        try await settle()
+        #expect(navigation.visibleTurn == 0)
     }
 }
