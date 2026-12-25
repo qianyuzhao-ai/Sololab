@@ -7,6 +7,12 @@ enum WorkspaceReference {
         return [.image, .pdf, .audio, .movie, .video].contains { type.conforms(to: $0) }
     }
 
+    @MainActor static func dragProvider(_ path: String, root: String?, chat: Conversation) -> NSItemProvider {
+        guard chat.canAttachFiles, let link = WorkspaceFileLink.resolveFile(path, root: root),
+              link.isStillInWorkspace else { return NSItemProvider() }
+        return NSItemProvider(object: URL(fileURLWithPath: link.canonicalPath) as NSURL)
+    }
+
     @MainActor @discardableResult
     static func insert(_ path: String, root: String?, into chat: Conversation,
                        lines: ClosedRange<Int>? = nil, attach: Bool = false) -> Bool {
@@ -28,7 +34,6 @@ enum WorkspaceReference {
         NSPasteboard.general.setString(path, forType: .string)
     }
 }
-
 
 /// A disconnected edit is numbered within its own ACP fragment. Look up a file position
 /// only when the user requests a citation or editor jump, never during session aggregation.

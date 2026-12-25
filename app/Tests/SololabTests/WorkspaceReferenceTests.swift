@@ -1,5 +1,7 @@
 import AppKit
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 import Testing
 @testable import Sololab
 
@@ -115,5 +117,51 @@ struct WorkspaceReferenceTests {
         }
         #expect(lines == ["one", "two"])
         #expect(sections.first?.lines.map(\.kind) == [.added, .added])
+    }
+}
+
+extension WorkspaceReferenceTests {
+    @MainActor @Test func imagesKeepOriginalDimensionsAndDragAsComposerFileURLs() async throws {
+        let fixture = try InspectorFixture()
+        let external = try InspectorFixture()
+        defer { fixture.remove(); external.remove() }
+        let url = fixture.root.appendingPathComponent("像素 预览.png")
+        let space = CGColorSpaceCreateDeviceGray()
+        let context = try #require(CGContext(data: nil, width: 2400, height: 1200, bitsPerComponent: 8,
+                                             bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        let pixels = try #require(context.makeImage())
+        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, pixels, nil)
+        try #require(CGImageDestinationFinalize(destination))
+        guard case let .image(thumbnail, width, height, info) = WorkspaceFileLoader.read(
+            path: url.lastPathComponent, root: fixture.root.path
+        ) else {
+            Issue.record("未生成图片缩略图")
+            return
+        }
+        #expect(width == 2400 && height == 1200)
+        #expect(thumbnail.width <= 1720 && thumbnail.height * 2 == thumbnail.width)
+        #expect(info.size == (try Data(contentsOf: url)).count)
+        #expect(info.modified != nil)
+        let chat = Conversation("附件", .codex)
+        #expect(WorkspaceReference.insert(url.lastPathComponent, root: fixture.root.path, into: chat))
+        #expect(chat.files == [url.path])
+        #expect(chat.draft.isEmpty)
+        let source = try fixture.file("src/带 空格.swift")
+        let provider = WorkspaceReference.dragProvider("src/带 空格.swift", root: fixture.root.path, chat: chat)
+        #expect(provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier))
+        let transferred: DroppedFile = try await withCheckedThrowingContinuation { continuation in
+            _ = provider.loadTransferable(type: DroppedFile.self) { continuation.resume(with: $0) }
+        }
+        #expect(transferred.url.path == source.path)
+        #expect(chat.attachFiles([transferred.url]).isEmpty)
+        #expect(chat.files == [url.path, source.path])
+        try FileManager.default.createSymbolicLink(at: fixture.root.appendingPathComponent("unsafe"),
+                                                   withDestinationURL: external.file("outside"))
+        let unsafe = WorkspaceReference.dragProvider("unsafe", root: fixture.root.path, chat: chat)
+        #expect(unsafe.registeredTypeIdentifiers.isEmpty)
+        chat.isExternallyLocked = true
+        let locked = WorkspaceReference.dragProvider("src/带 空格.swift", root: fixture.root.path, chat: chat)
+        #expect(locked.registeredTypeIdentifiers.isEmpty)
     }
 }

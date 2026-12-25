@@ -100,13 +100,9 @@ struct RightSidebarFilesTabView: View {
             } trailing: {
                 InspectorReferenceButton(item: item, controller: controller, chat: chat)
             }
-            .help(node.path)
+            .help(chat.canAttachFiles ? node.path : node.path + " · 当前会话暂时无法添加附件")
             .contextMenu { InspectorFileMenu(item: item, controller: controller, chat: chat) }
         }
-        .onDrag {
-            guard let link = WorkspaceFileLink.resolveFile(node.path, root: controller.root),
-                  link.isStillInWorkspace else { return NSItemProvider() }
-            return NSItemProvider(object: URL(fileURLWithPath: link.canonicalPath) as NSURL)
-        }
+        .onDrag { WorkspaceReference.dragProvider(node.path, root: controller.root, chat: chat) }
     }
 }
