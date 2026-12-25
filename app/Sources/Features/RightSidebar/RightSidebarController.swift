@@ -195,7 +195,7 @@ struct InspectorSelection: Equatable, Sendable {
                 gitIndex = index
                 refreshingGit = false
                 if let selection, selection.source == .git {
-                    if index.positions[selection.path] != nil { loadPreview(selection) }
+                    if index.positions[selection.path] != nil { loadPreview(selection, refreshing: true) }
                     else { closePreview() }
                 }
             }
@@ -204,7 +204,7 @@ struct InspectorSelection: Equatable, Sendable {
             else { tree.activate(reader, showHidden: hidden) }
             if let selection, selection.source == .files,
                directories?.contains((selection.path as NSString).deletingLastPathComponent) != false {
-                loadPreview(selection)
+                loadPreview(selection, refreshing: true)
             }
         default: break
         }
@@ -275,16 +275,21 @@ struct InspectorSelection: Equatable, Sendable {
         session = SessionInspectorSnapshot()
     }
 
-    private func loadPreview(_ item: InspectorSelection) {
+    private func loadPreview(_ item: InspectorSelection, refreshing: Bool = false) {
         previewTask?.cancel()
-        preview = nil
-        previewID = UUID()
+        let previous = refreshing ? preview : nil
+        if previous == nil {
+            preview = nil
+            previewID = UUID()
+        }
         let change = selectedChange
         let gitFile = gitChange(item)
         previewTask = Task { [weak self, root, byEdit] in
             let result = await Self.load(item, root: root, change: change, gitFile: gitFile, byEdit: byEdit)
-            guard !Task.isCancelled, self?.selection == item else { return }
-            self?.preview = result
+            if let previous, await result.matches(previous) { return }
+            guard !Task.isCancelled, let self, selection == item else { return }
+            if previous != nil { previewID = UUID() }
+            preview = result
         }
     }
 

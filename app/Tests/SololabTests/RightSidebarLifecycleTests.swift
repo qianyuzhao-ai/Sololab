@@ -211,3 +211,49 @@ extension RightSidebarLifecycleTests {
         #expect(!controller.watcher.running)
     }
 }
+
+extension RightSidebarLifecycleTests {
+    @Test func unrelatedWritesDoNotResetTheReaderButRealEditsReloadIt() async throws {
+        let fixture = try InspectorFixture()
+        defer { fixture.remove() }
+        try fixture.repository()
+        let controller = RightSidebarController()
+        defer { controller.close() }
+        controller.bind(.init(chatID: UUID(), path: fixture.root.path, missing: false),
+                        tab: .files, hidden: false, active: true)
+        try await waitUntil { controller.tree.nodes.count == 1 }
+        let source = InspectorSelection(path: "code.txt", source: .files)
+        controller.select(source, wide: true)
+        try await waitUntil { controller.preview != nil }
+        let opened = controller.previewID
+        try fixture.file("unrelated.swift")
+        try await waitUntil { controller.tree.nodes.count == 2 }
+        #expect(controller.previewID == opened)
+        #expect(controller.showingReader)
+        try fixture.file("code.txt", "updated\n")
+        try await waitUntil { controller.previewID != opened && controller.preview != nil }
+        guard case let .source(lines) = controller.preview else {
+            Issue.record("文件发生改动后应重载源码")
+            return
+        }
+        #expect(lines == ["updated"])
+        controller.setScope(.git)
+        controller.selectTab(.changes)
+        try await waitUntil { controller.git.files.count == 2 }
+        controller.select(.init(path: "code.txt", source: .git), wide: true)
+        try await waitUntil { controller.preview != nil }
+        let diff = controller.previewID
+        try fixture.file("another.swift")
+        try await waitUntil { controller.git.files.count == 3 }
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(controller.previewID == diff)
+        #expect(controller.showingReader)
+        try fixture.file("code.txt", "new text\n")
+        try await waitUntil { controller.previewID != diff && controller.preview != nil }
+        guard case let .diff(sections) = controller.preview else {
+            Issue.record("Git 文件内容变化后应重载差异")
+            return
+        }
+        #expect(sections.first?.lines.last?.text == "new text")
+    }
+}

@@ -3,7 +3,7 @@ import ImageIO
 import SololabCore
 import UniformTypeIdentifiers
 
-struct WorkspaceDiffSection: Identifiable, Sendable {
+struct WorkspaceDiffSection: Identifiable, Equatable, Sendable {
     typealias Line = UnifiedDiffBuilder.DiffLine
     let id: Int
     var title: String?
@@ -36,7 +36,7 @@ struct WorkspaceDiffSection: Identifiable, Sendable {
     }
 }
 
-struct WorkspaceFileInfo: Sendable {
+struct WorkspaceFileInfo: Equatable, Sendable {
     let type: String
     let size: Int
     let modified: Date?
@@ -49,6 +49,20 @@ enum WorkspacePreview: Sendable {
     case image(CGImage, width: Int, height: Int, info: WorkspaceFileInfo)
     case metadata(WorkspaceFileInfo)
     case unavailable(String)
+
+    // Folder-level events often concern a different file. Compare the bounded result away
+    // from the main actor before deciding whether to reset a reader's scroll and selection.
+    func matches(_ other: WorkspacePreview) async -> Bool {
+        switch (self, other) {
+        case let (.source(a), .source(b)): a == b
+        case let (.diff(a), .diff(b)): a == b
+        case let (.metadata(a), .metadata(b)): a == b
+        case let (.unavailable(a), .unavailable(b)): a == b
+        case let (.image(_, w, h, a), .image(_, otherWidth, otherHeight, b)):
+            w == otherWidth && h == otherHeight && a == b
+        default: false
+        }
+    }
 
     var startLine: Int? {
         guard case let .diff(sections) = self else { return nil }
