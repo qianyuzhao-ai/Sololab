@@ -24,14 +24,14 @@ struct RightSidebarTests {
         settings.isEmbeddedTreePresented = false
         settings.showHiddenWorkspaceFiles = true
         settings.conversationSplitWidth = 100
-        #expect(settings.conversationSplitWidth == 320)
-        settings.conversationSplitWidth = 900
-        #expect(settings.conversationSplitWidth == 580)
+        #expect(settings.conversationSplitWidth == 280)
+        settings.conversationSplitWidth = 980
+        #expect(settings.conversationSplitWidth == 980)
         settings.conversationSplitWidth = 432
         settings.embeddedTreeWidth = 80
-        #expect(settings.embeddedTreeWidth == 200)
+        #expect(settings.embeddedTreeWidth == 168)
         settings.embeddedTreeWidth = 600
-        #expect(settings.embeddedTreeWidth == 340)
+        #expect(settings.embeddedTreeWidth == 480)
         settings.embeddedTreeWidth = 264
 
         let loaded = AppSettings(defaults: defaults)
@@ -63,14 +63,21 @@ struct RightSidebarTests {
         #expect(layout.leftVisible(rightPresented: true))
         #expect(!layout.embeddedTreeVisible(preferred: true, rightPresented: true, userMaximized: false, detailWidth: 1040))
 
-        // Compact split (720..<960) folds both left sidebar and embedded tree, keeping Chat + Active Tab Stage
+        // Compact split (600..<960) folds both left sidebar and embedded tree by default, keeping Chat + Active Tab Stage
         layout.resize(to: 840)
         #expect(layout.tier == .compactSplit)
         #expect(!layout.leftVisible(rightPresented: true))
         #expect(!layout.embeddedTreeVisible(preferred: true, rightPresented: true, userMaximized: false, detailWidth: 840))
-        #expect(layout.conversationWidth(preferred: 560, detailWidth: 840, treeVisible: false) == 440)
+        #expect(layout.conversationWidth(preferred: 700, detailWidth: 840) == 574)
 
-        // Ultra-narrow (< 720, including 480x460) enters inline maximized panel mode without floating scrims
+        // On wide desktops (e.g. 1512pt), conversation pane can expand freely up to detailWidth - 266pt while shrinking right panel to 260pt (auto-folding tree below 434pt)
+        layout.resize(to: 1512)
+        #expect(layout.conversationWidth(preferred: 1200, detailWidth: 1512) == 1200)
+        #expect(layout.conversationWidth(preferred: 1400, detailWidth: 1512) == 1246)
+        #expect(!layout.embeddedTreeVisible(preferred: true, rightPresented: true, userMaximized: false, detailWidth: 1512, panelWidth: 260))
+        #expect(layout.embeddedTreeVisible(preferred: true, rightPresented: true, userMaximized: false, detailWidth: 1512, panelWidth: 434))
+
+        // Ultra-narrow (< 600, including 480x460) enters inline maximized panel mode without floating scrims
         layout.resize(to: 480)
         #expect(layout.tier == .maximizedPanel)
         #expect(layout.isPanelMaximized(rightPresented: true, userMaximized: false))

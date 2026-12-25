@@ -22,9 +22,17 @@ struct RightSidebarLayout: Equatable {
         return .maximizedPanel
     }
 
+    static var minPanelWidthForEmbeddedTree: CGFloat {
+        DS.Size.rightPanelMinWidth + DS.Size.embeddedTreeMinWidth + DS.Size.resizeHandleWidth
+    }
+
+    static var idealPanelWidthForEmbeddedTree: CGFloat {
+        DS.Size.rightPanelMinWidth + DS.Size.embeddedTreeWidth + DS.Size.resizeHandleWidth
+    }
+
     static func clampedConversationWidth(_ value: CGFloat) -> CGFloat {
         guard value.isFinite else { return DS.Size.conversationSplitDefaultWidth }
-        return min(max(value, DS.Size.conversationSplitMinWidth), DS.Size.conversationSplitMaxWidth)
+        return max(value, DS.Size.conversationSplitMinWidth)
     }
 
     static func clampedEmbeddedTreeWidth(_ value: CGFloat) -> CGFloat {
@@ -100,28 +108,50 @@ struct RightSidebarLayout: Equatable {
         return max(DS.Size.sidebarMinWidth, min(DS.Size.sidebarMaxWidth, windowWidth - reserved))
     }
 
-    func embeddedTreeVisible(preferred: Bool, rightPresented: Bool, userMaximized: Bool, detailWidth: CGFloat) -> Bool {
-        guard rightPresented, preferred else { return false }
-        let minPanelWithTree = DS.Size.rightPanelMinWidth + DS.Size.embeddedTreeMinWidth + DS.Size.resizeHandleWidth
+    func canPresentEmbeddedTree(rightPresented: Bool, userMaximized: Bool, detailWidth: CGFloat) -> Bool {
+        guard rightPresented else { return false }
         if isPanelMaximized(rightPresented: true, userMaximized: userMaximized) {
-            return detailWidth >= minPanelWithTree
+            return detailWidth >= Self.minPanelWidthForEmbeddedTree
         }
-        if tier == .compactSplit || (tier == .goldenWorkbench && manualLeftInWorkbench) {
-            return false
-        }
-        return detailWidth - DS.Size.conversationSplitMinWidth - DS.Size.resizeHandleWidth >= minPanelWithTree
+        return detailWidth - DS.Size.conversationSplitMinWidth - DS.Size.resizeHandleWidth >= Self.minPanelWidthForEmbeddedTree
     }
 
-    func conversationMaxWidth(detailWidth: CGFloat, treeVisible: Bool) -> CGFloat {
-        let treeReserve = treeVisible ? (DS.Size.embeddedTreeMinWidth + DS.Size.resizeHandleWidth) : 0
-        let available = detailWidth - DS.Size.rightPanelMinWidth - DS.Size.resizeHandleWidth - treeReserve
-        return max(DS.Size.conversationSplitMinWidth, min(DS.Size.conversationSplitMaxWidth, available))
+    func embeddedTreeVisible(
+        preferred: Bool,
+        rightPresented: Bool,
+        userMaximized: Bool,
+        detailWidth: CGFloat,
+        panelWidth: CGFloat? = nil
+    ) -> Bool {
+        guard rightPresented, preferred else { return false }
+        let maximized = isPanelMaximized(rightPresented: true, userMaximized: userMaximized)
+        let resolvedPanelWidth: CGFloat = {
+            if let panelWidth, panelWidth > 0 { return panelWidth }
+            if maximized { return detailWidth }
+            let chat = conversationWidth(preferred: DS.Size.conversationSplitDefaultWidth, detailWidth: detailWidth)
+            return detailWidth - chat - DS.Size.resizeHandleWidth
+        }()
+        if !maximized {
+            if tier == .goldenWorkbench && manualLeftInWorkbench && panelWidth == nil {
+                return false
+            }
+            let requiredWidth = tier == .compactSplit
+                ? Self.idealPanelWidthForEmbeddedTree
+                : Self.minPanelWidthForEmbeddedTree
+            return resolvedPanelWidth >= requiredWidth
+        }
+        return resolvedPanelWidth >= Self.minPanelWidthForEmbeddedTree
+    }
+
+    func conversationMaxWidth(detailWidth: CGFloat) -> CGFloat {
+        let available = detailWidth - DS.Size.rightPanelMinWidth - DS.Size.resizeHandleWidth
+        return max(DS.Size.conversationSplitMinWidth, available)
     }
 
     /// Clamps only the rendered conversation width so transient narrow windows never overwrite user preferences.
-    func conversationWidth(preferred: CGFloat, detailWidth: CGFloat, treeVisible: Bool) -> CGFloat {
+    func conversationWidth(preferred: CGFloat, detailWidth: CGFloat) -> CGFloat {
         let clamped = Self.clampedConversationWidth(preferred)
-        return min(clamped, conversationMaxWidth(detailWidth: detailWidth, treeVisible: treeVisible))
+        return min(clamped, conversationMaxWidth(detailWidth: detailWidth))
     }
 
     func embeddedTreeMaxWidth(panelWidth: CGFloat) -> CGFloat {

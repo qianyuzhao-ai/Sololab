@@ -48,79 +48,138 @@ struct RightSidebarChangesTabView: View {
     }
 
     private var subheader: some View {
-        HStack(spacing: DS.Space.sm) {
-            HStack(spacing: DS.Space.xs) {
-                Text(controller.workspaceName)
-                    .font(DS.Typography.caption)
-                    .foregroundStyle(DS.Color.contentSecondary)
-                    .lineLimit(1)
-                Text("›")
-                    .font(DS.Typography.caption)
-                    .foregroundStyle(DS.Color.contentTertiary)
-                Text("变更对比")
-                    .font(DS.Typography.captionMedium)
-                    .foregroundStyle(DS.Color.contentPrimary)
-                    .lineLimit(1)
-            }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: DS.Space.sm) {
+                HStack(spacing: DS.Space.xs) {
+                    Text(controller.workspaceName)
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(DS.Color.contentSecondary)
+                        .lineLimit(1)
+                    Text("›")
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(DS.Color.contentTertiary)
+                    Text("变更对比")
+                        .font(DS.Typography.captionMedium)
+                        .foregroundStyle(DS.Color.contentPrimary)
+                        .lineLimit(1)
+                }
 
-            Picker("变更范围", selection: Binding(
-                get: { controller.scope },
-                set: { controller.setScope($0) }
-            )) {
+                scopePicker(segmented: true)
+                refreshButton
+
+                Spacer(minLength: DS.Space.xs)
+
+                if selectedPath != nil {
+                    adjacentButton(-1)
+                    adjacentButton(1)
+                    diffLayoutControl(segmented: true)
+                    changeDetailActions
+                }
+
+                treeToggleButton
+            }
+            .padding(.horizontal, DS.Space.lg)
+
+            HStack(spacing: DS.Space.xs) {
+                scopePicker(segmented: false)
+                refreshButton
+
+                Spacer(minLength: DS.Space.xxs)
+
+                if selectedPath != nil {
+                    adjacentButton(-1)
+                    adjacentButton(1)
+                    diffLayoutControl(segmented: false)
+                    changeDetailActions
+                }
+
+                treeToggleButton
+            }
+            .padding(.horizontal, DS.Space.md)
+        }
+        .frame(height: DS.Size.workbenchSubheaderHeight)
+    }
+
+    @ViewBuilder private func scopePicker(segmented: Bool) -> some View {
+        let binding = Binding(
+            get: { controller.scope },
+            set: { controller.setScope($0) }
+        )
+        if segmented {
+            Picker("变更范围", selection: binding) {
                 Text("本会话改动").tag(InspectorScope.session)
                 Text("Git 未提交").tag(InspectorScope.git)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
-
-            if controller.scope == .git {
-                IconButton("arrow.clockwise", label: "刷新变更", size: .mini) {
-                    controller.refresh()
-                }
-                .disabled(controller.root == nil || controller.refreshingGit)
+        } else {
+            Picker("变更范围", selection: binding) {
+                Text("本会话改动").tag(InspectorScope.session)
+                Text("Git 未提交").tag(InspectorScope.git)
             }
+            .pickerStyle(.menu)
+            .controlSize(.small)
+            .labelsHidden()
+            .fixedSize()
+        }
+    }
 
-            Spacer(minLength: DS.Space.xs)
-
-            if selectedPath != nil {
-                adjacentButton(-1)
-                adjacentButton(1)
-
-                Picker("对比排版", selection: Binding(
-                    get: { tab.splitDiff },
-                    set: { controller.setActiveTabSplitDiff($0) }
-                )) {
-                    Text("Unified").tag(false)
-                    Text("Split").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-
-                if let change = controller.selectedSessionChange,
-                   change.netDiff != nil, change.edits.count > 1 {
-                    IconButton(controller.changesByEdit ? "arrow.triangle.merge" : "clock.arrow.circlepath",
-                               label: controller.changesByEdit ? "查看净改动" : "按轮次查看", size: .mini) {
-                        controller.toggleChangesByEdit()
-                    }
-                }
-
-                if let path = selectedPath {
-                    IconButton("doc.text", label: "打开完整源文件标签", size: .mini) {
-                        controller.openFile(path, pin: true, mode: .raw)
-                    }
-                }
+    @ViewBuilder private var refreshButton: some View {
+        if controller.scope == .git {
+            IconButton("arrow.clockwise", label: "刷新变更", size: .mini) {
+                controller.refresh()
             }
+            .disabled(controller.root == nil || controller.refreshingGit)
+        }
+    }
 
-            if showTreeToggle {
-                IconButton("sidebar.trailing", label: isTreePresented ? "收起工作区目录树" : "展开工作区目录树", size: .mini) {
-                    toggleTree()
-                }
+    @ViewBuilder private func diffLayoutControl(segmented: Bool) -> some View {
+        if segmented {
+            Picker("对比排版", selection: Binding(
+                get: { tab.splitDiff },
+                set: { controller.setActiveTabSplitDiff($0) }
+            )) {
+                Text("Unified").tag(false)
+                Text("Split").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+        } else {
+            IconButton(
+                tab.splitDiff ? "rectangle.grid.1x2" : "rectangle.split.2x1",
+                label: tab.splitDiff ? "切换单栏对比" : "切换双栏对比",
+                size: .mini,
+                isActive: tab.splitDiff
+            ) {
+                controller.setActiveTabSplitDiff(!tab.splitDiff)
             }
         }
-        .padding(.horizontal, DS.Space.lg)
-        .frame(height: DS.Size.workbenchSubheaderHeight)
+    }
+
+    @ViewBuilder private var changeDetailActions: some View {
+        if let change = controller.selectedSessionChange,
+           change.netDiff != nil, change.edits.count > 1 {
+            IconButton(controller.changesByEdit ? "arrow.triangle.merge" : "clock.arrow.circlepath",
+                       label: controller.changesByEdit ? "查看净改动" : "按轮次查看", size: .mini) {
+                controller.toggleChangesByEdit()
+            }
+        }
+
+        if let path = selectedPath {
+            IconButton("doc.text", label: "打开完整源文件标签", size: .mini) {
+                controller.openFile(path, pin: true, mode: .raw)
+            }
+        }
+    }
+
+    @ViewBuilder private var treeToggleButton: some View {
+        if showTreeToggle {
+            IconButton("sidebar.trailing", label: isTreePresented ? "收起工作区目录树" : "展开工作区目录树", size: .mini, isActive: isTreePresented) {
+                toggleTree()
+            }
+        }
     }
 
     private func adjacentButton(_ delta: Int) -> some View {

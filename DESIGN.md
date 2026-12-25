@@ -341,14 +341,14 @@ roles:
     resize-handle-width: 6
     four-column-min-width: 1440
     embedded-tree-auto-collapse-width: 960
-    right-panel-maximize-threshold: 720
+    right-panel-maximize-threshold: 600
     conversation-split-default-width: 404
-    conversation-split-min-width: 320
-    conversation-split-max-width: 580
-    right-panel-min-width: 394
+    conversation-split-min-width: 280
+    right-panel-min-width: 260
     embedded-tree-width: 248
-    embedded-tree-min-width: 200
-    embedded-tree-max-width: 340
+    embedded-tree-min-width: 168
+    embedded-tree-max-width: 480
+    launchpad-compact-threshold: 380
     workbench-tabbar-height: 52
     workbench-subheader-height: 38
     collapsed-sidebar-title-inset: 136
@@ -595,9 +595,9 @@ Screen capture freezes all displays behind **capture-scrim** outside the active 
 
 ## Workspace Inspector
 
-The docked multi-tab right workbench splits beside the conversation column, sizing the left conversation pane at **conversation-split-default-width** between **conversation-split-min-width** and **conversation-split-max-width** while preserving at least **right-panel-min-width** for the right workbench (and **inspector-reading-min-width** when the right workbench is closed). At **four-column-min-width** the left session sidebar, conversation pane, active tab stage, and embedded workspace tree can coexist; below **embedded-tree-auto-collapse-width** the embedded tree folds first, and below **right-panel-maximize-threshold** an open right workbench expands inline without floating scrims.
+The docked multi-tab right workbench splits beside the conversation column, sizing the left conversation pane at **conversation-split-default-width** (with a floor of **conversation-split-min-width** and no artificial upper cap) while preserving at least **right-panel-min-width** for the right workbench (and **inspector-reading-min-width** when the right workbench is closed). At **four-column-min-width** the left session sidebar, conversation pane, active tab stage, and embedded workspace tree can coexist; below **embedded-tree-auto-collapse-width** (or whenever the right panel itself is dragged narrower than `right-panel-min-width + embedded-tree-min-width + resize-handle-width`) the embedded tree folds automatically, and below **right-panel-maximize-threshold** an open right workbench expands inline without floating scrims.
 
-Size the split conversation header and right workbench tab bar with **workbench-tabbar-height** (reserving **collapsed-sidebar-title-inset**, or **fullscreen-collapsed-title-inset** in fullscreen, when the left sidebar is collapsed so controls clear the native window buttons and sidebar toggle) and secondary breadcrumb/mode bars with **workbench-subheader-height**, centering the browser-style new-tab launchpad within **launchpad-max-width** and sizing the collapsible file tree at **embedded-tree-width** (**embedded-tree-min-width** to **embedded-tree-max-width**). Frame semantic file badges with **file-icon-width**, use **right-sidebar-indicator** for quiet activity and Git status dots, **status-permission** for pending approvals, **workspace-preview-line-height** and **workspace-preview-gutter-width** for aligned source and diff rows, and **workspace-preview-find-width** for the inline source search field.
+Size the split conversation header and right workbench tab bar with **workbench-tabbar-height** (reserving **collapsed-sidebar-title-inset**, or **fullscreen-collapsed-title-inset** in fullscreen, when the left sidebar is collapsed so controls clear the native window buttons and sidebar toggle) and secondary breadcrumb/mode bars with **workbench-subheader-height**, centering the browser-style new-tab launchpad within **launchpad-max-width** (stacking feature cards vertically below **launchpad-compact-threshold**) and sizing the collapsible file tree at **embedded-tree-width** (**embedded-tree-min-width** to **embedded-tree-max-width**). Frame semantic file badges with **file-icon-width**, use **right-sidebar-indicator** for quiet activity and Git status dots, **status-permission** for pending approvals, **workspace-preview-line-height** and **workspace-preview-gutter-width** for aligned source and diff rows, and **workspace-preview-find-width** for the inline source search field.
 
 ## Session Summary Popover
 

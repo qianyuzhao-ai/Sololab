@@ -35,8 +35,8 @@ struct RightSidebarView: View {
         let key = SessionInspectorCache.Key(chat: chat, root: context.path)
         GeometryReader { proxy in
             let effectiveDetailWidth = detailWidth ?? layout.windowWidth
-            let canShowTree = layout.embeddedTreeVisible(
-                preferred: true,
+            let panelWidth = proxy.size.width
+            let canShowTree = layout.canPresentEmbeddedTree(
                 rightPresented: true,
                 userMaximized: controller.isPanelMaximized,
                 detailWidth: effectiveDetailWidth
@@ -45,27 +45,34 @@ struct RightSidebarView: View {
                 preferred: settings.isEmbeddedTreePresented,
                 rightPresented: true,
                 userMaximized: controller.isPanelMaximized,
-                detailWidth: effectiveDetailWidth
+                detailWidth: effectiveDetailWidth,
+                panelWidth: panelWidth
             )
-            let maxTreeWidth = layout.embeddedTreeMaxWidth(panelWidth: proxy.size.width)
+            let maxTreeWidth = layout.embeddedTreeMaxWidth(panelWidth: panelWidth)
             let renderedTreeWidth = layout.embeddedTreeWidth(
                 preferred: settings.embeddedTreeWidth,
-                panelWidth: proxy.size.width
+                panelWidth: panelWidth
             )
 
             VStack(spacing: 0) {
                 tabBar
                 Divider()
                 HStack(spacing: 0) {
-                    activeStage(showTreeToggle: canShowTree, isTreePresented: treeVisible)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .clipped()
+                    activeStage(
+                        showTreeToggle: canShowTree,
+                        isTreePresented: treeVisible,
+                        detailWidth: effectiveDetailWidth,
+                        panelWidth: panelWidth
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .clipped()
 
                     if treeVisible {
                         InspectorResizeHandle(
                             axis: .horizontal,
                             value: renderedTreeWidth,
-                            limits: DS.Size.embeddedTreeMinWidth...maxTreeWidth
+                            limits: DS.Size.embeddedTreeMinWidth...maxTreeWidth,
+                            defaultValue: DS.Size.embeddedTreeWidth
                         ) {
                             settings.embeddedTreeWidth = $0
                         }
@@ -278,10 +285,32 @@ struct RightSidebarView: View {
         }
     }
 
-    @ViewBuilder private func activeStage(showTreeToggle: Bool, isTreePresented: Bool) -> some View {
+    @ViewBuilder private func activeStage(
+        showTreeToggle: Bool,
+        isTreePresented: Bool,
+        detailWidth: CGFloat,
+        panelWidth: CGFloat
+    ) -> some View {
         let toggleAction = {
             withAnimation(DS.Motion.resolved(DS.Motion.panel, reduceMotion: reduced)) {
-                settings.isEmbeddedTreePresented.toggle()
+                if isTreePresented {
+                    settings.isEmbeddedTreePresented = false
+                } else {
+                    settings.isEmbeddedTreePresented = true
+                    let requiredPanelWidth = layout.tier == .compactSplit
+                        ? RightSidebarLayout.idealPanelWidthForEmbeddedTree
+                        : max(
+                            RightSidebarLayout.minPanelWidthForEmbeddedTree,
+                            DS.Size.rightPanelMinWidth + settings.embeddedTreeWidth + DS.Size.resizeHandleWidth
+                        )
+                    if !isMaximized && panelWidth < requiredPanelWidth {
+                        let expandedChatWidth = max(
+                            DS.Size.conversationSplitMinWidth,
+                            detailWidth - requiredPanelWidth - DS.Size.resizeHandleWidth
+                        )
+                        settings.conversationSplitWidth = expandedChatWidth
+                    }
+                }
             }
         }
         if let activeTab = controller.tabs.activeTab {

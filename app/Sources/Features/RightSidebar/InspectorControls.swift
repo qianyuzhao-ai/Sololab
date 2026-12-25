@@ -86,6 +86,7 @@ struct InspectorResizeHandle: View {
     let axis: Axis
     let value: CGFloat
     let limits: ClosedRange<CGFloat>
+    var defaultValue: CGFloat? = nil
     var invertDelta = false
     let resize: (CGFloat) -> Void
     @State private var dragging = false
@@ -93,6 +94,7 @@ struct InspectorResizeHandle: View {
 
     var body: some View {
         let horizontal = axis == .horizontal
+        let hitSpan = DS.Size.resizeHandleWidth + DS.Space.xs
         Rectangle()
             .fill(hovering || dragging ? DS.Color.surfaceSelected : Color.clear)
             .frame(width: horizontal ? DS.Size.resizeHandleWidth : nil,
@@ -100,14 +102,23 @@ struct InspectorResizeHandle: View {
             .overlay {
                 Rectangle()
                     .fill(hovering || dragging ? DS.Color.accent : DS.Color.borderSubtle)
-                    .frame(width: horizontal ? 0.5 : nil, height: horizontal ? nil : 0.5)
+                    .frame(width: horizontal ? (hovering || dragging ? 1.5 : 0.5) : nil,
+                           height: horizontal ? nil : (hovering || dragging ? 1.5 : 0.5))
             }
-            .contentShape(Rectangle())
             .overlay {
-                InspectorResizeTarget(axis: axis, value: value, limits: limits,
-                                      invertDelta: invertDelta, dragging: $dragging, resize: resize)
+                InspectorResizeTarget(
+                    axis: axis,
+                    value: value,
+                    limits: limits,
+                    defaultValue: defaultValue,
+                    invertDelta: invertDelta,
+                    dragging: $dragging,
+                    hovering: $hovering,
+                    resize: resize
+                )
+                .frame(width: horizontal ? hitSpan : nil, height: horizontal ? nil : hitSpan)
             }
-            .onHover { hovering = $0 }
+            .zIndex(1)
             .accessibilityLabel(horizontal ? "调整分栏宽度" : "调整分栏高度")
             .accessibilityValue("\(Int(value)) 点")
             .accessibilityAdjustableAction { direction in
@@ -122,23 +133,74 @@ struct InspectorResizeTarget: NSViewRepresentable {
     let axis: Axis
     let value: CGFloat
     let limits: ClosedRange<CGFloat>
+    let defaultValue: CGFloat?
     let invertDelta: Bool
     @Binding var dragging: Bool
+    @Binding var hovering: Bool
     let resize: (CGFloat) -> Void
 
     final class Grip: NSView {
-        var target: InspectorResizeTarget?
+        var target: InspectorResizeTarget? {
+            didSet {
+                if oldValue?.axis != target?.axis {
+                    window?.invalidateCursorRects(for: self)
+                }
+            }
+        }
         private var origin: (point: NSPoint, value: CGFloat)?
+        private var tracking: NSTrackingArea?
+
+        private var resizeCursor: NSCursor {
+            target?.axis == .horizontal ? .resizeLeftRight : .resizeUpDown
+        }
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        override func resetCursorRects() {
-            addCursorRect(bounds, cursor: target?.axis == .horizontal ? .resizeLeftRight : .resizeUpDown)
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let tracking { removeTrackingArea(tracking) }
+            let area = NSTrackingArea(
+                rect: .zero,
+                options: [.mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
+                owner: self,
+                userInfo: nil
+            )
+            addTrackingArea(area)
+            tracking = area
         }
+
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: resizeCursor)
+        }
+
+        override func cursorUpdate(with event: NSEvent) {
+            resizeCursor.set()
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            target?.hovering = true
+            resizeCursor.set()
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            if origin == nil {
+                target?.hovering = false
+            }
+        }
+
         override func mouseDown(with event: NSEvent) {
             guard let target else { return }
+            if event.clickCount == 2, let defaultValue = target.defaultValue {
+                let clamped = min(target.limits.upperBound, max(target.limits.lowerBound, defaultValue))
+                target.resize(clamped)
+                return
+            }
             origin = (event.locationInWindow, target.value)
             target.dragging = true
+            target.hovering = true
+            resizeCursor.push()
         }
+
         override func mouseDragged(with event: NSEvent) {
             guard let origin, let target else { return }
             let point = event.locationInWindow
@@ -147,15 +209,26 @@ struct InspectorResizeTarget: NSViewRepresentable {
             let next = min(target.limits.upperBound, max(target.limits.lowerBound, origin.value + delta))
             if next != target.value { target.resize(next) }
         }
+
         override func mouseUp(with event: NSEvent) {
-            mouseDragged(with: event)
-            origin = nil
+            if origin != nil {
+                mouseDragged(with: event)
+                origin = nil
+                NSCursor.pop()
+            }
             target?.dragging = false
         }
     }
 
-    func makeNSView(context: Context) -> Grip { Grip() }
-    func updateNSView(_ view: Grip, context: Context) { view.target = self }
+    func makeNSView(context: Context) -> Grip {
+        let grip = Grip()
+        grip.target = self
+        return grip
+    }
+
+    func updateNSView(_ view: Grip, context: Context) {
+        view.target = self
+    }
 }
 
 struct InspectorFileMenu: View {
@@ -291,26 +364,41 @@ struct WorkspaceSelectionBar: View {
         let reference = "\(item.path):\(absolute.suffix)"
         let title = "引用 \(reference) 到对话"
         let locked = controller.root == nil || chat.isComposerLocked || (chat.syncing && chat.blocks.isEmpty)
-        Group {
-            Text(reference)
-                .font(DS.Typography.code)
-                .monospacedDigit()
-                .foregroundStyle(DS.Color.contentPrimary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .help(reference)
-            Spacer(minLength: 0)
-            ActionButton("在外部编辑器打开", systemImage: "arrow.up.forward.app", variant: .secondary, size: .compact) {
-                controller.open(item, line: lines.lowerBound)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: DS.Space.md) {
+                Text(reference)
+                    .font(DS.Typography.code)
+                    .monospacedDigit()
+                    .foregroundStyle(DS.Color.contentPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(reference)
+                Spacer(minLength: 0)
+                ActionButton("在外部编辑器打开", systemImage: "arrow.up.forward.app", variant: .secondary, size: .compact) {
+                    controller.open(item, line: lines.lowerBound)
+                }
+                .disabled(controller.root == nil)
             }
-            .disabled(controller.root == nil)
-            ActionButton(title.count <= 20 ? title : "引用选区到对话", systemImage: "at", variant: .primary, size: .compact) {
-                controller.reference(item, in: chat, lines: lines)
+            HStack(spacing: DS.Space.xs) {
+                Text(absolute.suffix)
+                    .font(DS.Typography.code)
+                    .monospacedDigit()
+                    .foregroundStyle(DS.Color.contentPrimary)
+                    .lineLimit(1)
+                    .help(reference)
+                Spacer(minLength: 0)
+                IconButton("arrow.up.forward.app", label: "在外部编辑器打开", size: .mini) {
+                    controller.open(item, line: lines.lowerBound)
+                }
+                .disabled(controller.root == nil)
             }
-            .disabled(locked)
-            .help(locked ? "工作目录不可用或会话暂时只读" : title)
-            .accessibilityLabel(title)
         }
+        ActionButton(title.count <= 20 ? title : "引用选区", systemImage: "at", variant: .primary, size: .compact) {
+            controller.reference(item, in: chat, lines: lines)
+        }
+        .disabled(locked)
+        .help(locked ? "工作目录不可用或会话暂时只读" : title)
+        .accessibilityLabel(title)
     }
 }
 

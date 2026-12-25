@@ -16,7 +16,7 @@
 - **固定内嵌停靠，零浮动遮罩抽屉**：右侧面板展开期间**始终作为内嵌固定分栏停靠**；关闭全部已打开标签（`×` 或 `⌘W`）**绝不自动收起面板**，而是平稳退回面板内的「浏览器式起始页」，杜绝对话区因开关文件反复跳动。
 - **浏览器式起始页统一 `+` 与空面板体验**：点击标签栏 **`+`** 直接新建并激活一个 `新标签页` Tab，与「关空全部标签」共用同一套全幅起始引导页（内置文件即时检索框、`± 变更对比` 卡片、`☰ 会话大纲` 卡片与常用/最近改动文件列表）；点选任一条目即原地将当前 `新标签页` 替换为目标标签，零额外下拉浮层干扰。
 - **面板内部「主舞台 + 内嵌可折叠目录树」**：右侧面板内部顶置多标签栏，下方由左侧宽幅 `ActiveTabStage`（承载文件预览、变更对比、会话大纲或起始页）与右侧 `EmbeddedWorkspaceTree`（默认宽 `248pt`，可独立折叠与拖拽调宽）组成。
-- **校准尺寸基准**：常规窗口参考宽 `1380pt`，并列态左侧对话区默认宽 `404pt`（可拖拽范围 `320–580pt`），面板内嵌目录树默认宽 `248pt`（可拖拽范围 `200–340pt`），`< 1440pt` 打开右侧面板时自动收起最左侧「历史会话栏」。
+- **校准尺寸基准**：常规窗口参考宽 `1380pt`，并列态左侧对话区默认宽 `404pt`（最小 `280pt`，无硬性上限，右侧面板可一路缩窄至 `260pt` 紧凑侧栏，双击分隔条一键还原默认宽度），面板内嵌目录树默认宽 `248pt`（可拖拽范围 `168–480pt`，当右侧面板整体被拖窄至 `< 434pt` 时内嵌目录树自动无感让位收起、拉宽后自动恢复），`< 1440pt` 打开右侧面板时自动收起最左侧「历史会话栏」。
 
 ### 2. 明确淘汰的方向及原因（Rejected Options）
 
@@ -92,8 +92,8 @@
 
 - **全局偏好记忆（[`AppSettings.swift`](../../app/Sources/Store/AppSettings.swift)）**：
   - `isRightSidebarPresented: Bool`：右侧多标签工作台整体开关（首次安装默认 `false` 收起）；
-  - `conversationSplitWidth: Double`：右侧工作台展开时左侧对话分栏宽度（默认 `404pt`，可拖拽范围 `320pt – 580pt`）；
-  - `embeddedTreeWidth: Double`：面板内嵌工作区目录树宽度（默认 `248pt`，可拖拽范围 `200pt – 340pt`）；
+  - `conversationSplitWidth: Double`：右侧工作台展开时左侧对话分栏宽度（默认 `404pt`，最小 `280pt`，移除人为上限，仅保留右侧面板最小 `260pt` 边界）；
+  - `embeddedTreeWidth: Double`：面板内嵌工作区目录树宽度（默认 `248pt`，可拖拽范围 `168pt – 480pt`）；
   - `isEmbeddedTreePresented: Bool`：内嵌工作区目录树显隐偏好（首次默认 `true` 展开）；
   - `showHiddenWorkspaceFiles: Bool`：显示隐藏点文件与 `.gitignore` 忽略项开关（默认 `false`）。
 - **跨会话平滑切换契约**：
@@ -115,17 +115,17 @@ stateDiagram-v2
     超宽全展态 --> 常规黄金工作台: 缩窄 < 1440pt（自动收起最左历史会话栏）
     常规黄金工作台 --> 超宽全展态: 拉宽 ≥ 1440pt 或收起右侧面板（恢复左历史会话栏偏好）
     常规黄金工作台 --> 紧凑双栏并列态: 缩窄 < 960pt（自动折叠面板内嵌目录树，保留对话+标签舞台）
-    紧凑双栏并列态 --> 极窄单舱最大化态: 缩窄 < 720pt（右侧面板自动内嵌最大化，一键切回对话）
+    紧凑双栏并列态 --> 极窄单舱最大化态: 缩窄 < 600pt（右侧面板自动内嵌最大化，一键切回对话）
 ```
 
 1. **超宽屏全展态（`windowWidth >= 1440pt`）**
-   - `左历史会话栏 (240pt)` + `对话区 (≥ 360pt)` + `右侧工作台［标签主舞台 (≥ 460pt) + 内嵌目录树 (248pt)］` 同时内嵌并存；用户仍可随时按 `⌃⌘S` 手动收起左历史会话栏。
+   - `左历史会话栏 (240pt)` + `对话区 (≥ 280pt)` + `右侧工作台［标签主舞台 (≥ 260pt) + 内嵌目录树 (248pt)］` 同时内嵌并存；用户仍可随时按 `⌃⌘S` 手动收起左历史会话栏，或自由拖拽主分隔条将右侧工作台缩窄至 `260pt`。
 2. **常规桌面黄金工作台态（`960pt <= windowWidth < 1440pt`）**
-   - 打开右侧面板时**自动临时收起最左侧「历史会话栏」**（待按 `⌥⌘I` 关闭右侧面板或窗口拉宽至 `≥ 1440pt` 时自动恢复用户原本的左栏偏好），呈现 **`[对话区 (320–580pt)] + [标签主舞台 (≥ 380pt)] + [内嵌目录树 (200–340pt)]`** 的标准编码工作台比例；
-   - 若用户在此宽度手动按 `⌃⌘S` 展开左历史会话栏切换会话，面板内部的 `内嵌目录树` 自动临时让位折叠，确保三处可见列均不被压扁。
-3. **紧凑双栏并列态（`720pt <= windowWidth < 960pt`）**
-   - 左历史会话栏与面板内部的 `内嵌目录树` 均自动收起，主窗口保持干净的 **`[左：对话区 (≥ 320pt)] + [右：多标签主舞台 (≥ 394pt)]`** 左右固定分栏；用户可通过标签栏 `+` 起始页的即时文件搜索框打开任意文件，无需目录树常驻占宽。
-4. **极窄单舱内嵌最大化态（`480pt <= windowWidth < 720pt`，兼容 `480×460` 分屏）**
+   - 打开右侧面板时**自动临时收起最左侧「历史会话栏」**（待按 `⌥⌘I` 关闭右侧面板或窗口拉宽至 `≥ 1440pt` 时自动恢复用户原本的左栏偏好），呈现 **`[对话区 (≥ 280pt)] + [标签主舞台 (≥ 260pt)] + [内嵌目录树 (168–480pt)]`** 的自由伸缩编码工作台；
+   - 当用户向右拖拽主分屏线使右侧面板实际宽度 `< 434pt`（`260 + 168 + 6`）时，面板内部的 `内嵌目录树` 自动无感折叠让位（不覆盖用户的目录树开启偏好），让右侧面板可顺滑缩至 `260pt`；拉宽回 `≥ 434pt` 或点击次级栏目录树按钮即自动展开恢复。
+3. **紧凑双栏并列态（`600pt <= windowWidth < 960pt`）**
+   - 左历史会话栏与面板内部的 `内嵌目录树` 默认自动收起，主窗口保持干净的 **`[左：对话区 (≥ 280pt)] + [右：多标签主舞台 (≥ 260pt)]`** 左右固定分栏；若用户在 `≥ 800pt` 窗口主动将右侧面板拉宽至 `≥ 514pt` 或点击次级栏目录树开关，仍可按需唤出内嵌目录树。
+4. **极窄单舱内嵌最大化态（`480pt <= windowWidth < 600pt`，兼容 `480×460` 分屏）**
    - 窗口总宽不足以左右并排容纳对话区与代码阅读器；此时若右侧面板处于开启态，自动进入**内嵌最大化态**（占满 `detail` 区域，无半透明黑底遮罩、无浮动抽屉），标签栏显著展示「切回对话（`⌥⌘I`）」动作按钮，确保 `480×460` 极限窗口下阅读代码与返回对话输入均完整顺畅、零溢出裁切。
 
 ---
@@ -312,15 +312,15 @@ flowchart TB
 | **移除** | `workspace-preview-sheet-height` | `workspacePreviewSheetHeight` | — | 已废弃的模态宽幅 `.sheet` 高度 |
 | **移除** | `right-sidebar-overlay-threshold` / `right-sidebar-overlay-inset` | `rightSidebarOverlayThreshold` / `rightSidebarOverlayInset` | — | 已废弃的浮动遮罩抽屉断点与留白 |
 | **新增** | `four-column-min-width` | `fourColumnMinWidth` | `1440` | 允许左历史会话栏 + 对话区 + 右侧工作台（含目录树）全展的最小窗口宽度 |
-| **新增** | `embedded-tree-auto-collapse-width` | `embeddedTreeAutoCollapseWidth` | `960` | 窗口低于该宽度时自动折叠右侧工作台内部的内嵌目录树 |
-| **新增** | `right-panel-maximize-threshold` | `rightPanelMaximizeThreshold` | `720` | 窗口低于该宽度（如 `480×460` 分屏）且右侧面板开启时自动进入内嵌最大化态 |
-| **新增** | `conversation-split-default-width` | `conversationSplitDefaultWidth` | `404` | 右侧工作台展开时，左侧对话分栏的默认理想宽度 |
-| **新增** | `conversation-split-min-width` | `conversationSplitMinWidth` | `320` | 右侧工作台展开时，左侧对话分栏（含悬浮 Composer）的最小拖拽宽度 |
-| **新增** | `conversation-split-max-width` | `conversationSplitMaxWidth` | `580` | 右侧工作台展开时，左侧对话分栏的最大拖拽宽度 |
-| **新增** | `right-panel-min-width` | `rightPanelMinWidth` | `394` | 右侧多标签工作台内嵌并列时的最小整体宽度 |
-| **新增** | `embedded-tree-width` | `embeddedTreeWidth` | `248` | 工作台内嵌目录树默认宽度 |
-| **新增** | `embedded-tree-min-width` | `embeddedTreeMinWidth` | `200` | 工作台内嵌目录树最小拖拽宽度 |
-| **新增** | `embedded-tree-max-width` | `embeddedTreeMaxWidth` | `340` | 工作台内嵌目录树最大拖拽宽度 |
+| **新增** | `embedded-tree-auto-collapse-width` | `embeddedTreeAutoCollapseWidth` | `960` | 窗口低于该宽度时默认自动折叠右侧工作台内部的内嵌目录树 |
+| **新增** | `right-panel-maximize-threshold` | `rightPanelMaximizeThreshold` | `600` | 窗口低于该宽度（如 `480×460` 分屏）且右侧面板开启时自动进入内嵌最大化态 |
+| **新增** | `conversation-split-default-width` | `conversationSplitDefaultWidth` | `404` | 右侧工作台展开时，左侧对话分栏的默认理想宽度（双击主分隔条恢复） |
+| **新增** | `conversation-split-min-width` | `conversationSplitMinWidth` | `280` | 右侧工作台展开时，左侧对话分栏（含悬浮 Composer）的最小拖拽宽度（无硬上限） |
+| **新增** | `right-panel-min-width` | `rightPanelMinWidth` | `260` | 右侧多标签工作台（及主舞台）内嵌并列时的最小紧凑宽度 |
+| **新增** | `embedded-tree-width` | `embeddedTreeWidth` | `248` | 工作台内嵌目录树默认宽度（双击目录树分隔条恢复） |
+| **新增** | `embedded-tree-min-width` | `embeddedTreeMinWidth` | `168` | 工作台内嵌目录树最小拖拽宽度 |
+| **新增** | `embedded-tree-max-width` | `embeddedTreeMaxWidth` | `480` | 工作台内嵌目录树最大拖拽宽度 |
+| **新增** | `launchpad-compact-threshold` | `launchpadCompactThreshold` | `380` | 起始页在此舞台宽度以下自动将双功能卡片切换为纵向堆叠排版 |
 | **新增** | `workbench-tabbar-height` | `workbenchTabbarHeight` | `52` | 左右分屏顶栏（对话舱顶栏与工作台多标签顶栏）统一高度，对齐原生红绿灯与侧栏圆钮中轴 |
 | **新增** | `workbench-subheader-height` | `workbenchSubheaderHeight` | `38` | 标签页次级面包屑与模式切换栏高度 |
 | **新增** | `collapsed-sidebar-title-inset` | `collapsedSidebarTitleInset` | `136` | 左历史会话栏折叠时避让原生红绿灯与侧栏切换圆钮的左侧安全留白 |

@@ -89,7 +89,7 @@ import Testing
         #expect(inspector.tabs.tabs.count == 3)
 
         let titlebar = window.frame.height - window.contentLayoutRect.height
-        for width in [1440, 1439, 1180, 960, 959, 720, 719, 480, 1280] {
+        for width in [1440, 1439, 1180, 960, 959, 720, 600, 599, 480, 1280] {
             let size = NSSize(width: CGFloat(width), height: width == 480 ? DS.Size.windowMinHeight + titlebar : 720)
             window.setContentSize(size)
             try await settle()
@@ -102,13 +102,13 @@ import Testing
             #expect(settings.isRightSidebarPresented)
             #expect(split.isSubviewCollapsed(sidebar) == (width < 1440), "宽度 \(width) 左历史会话栏折叠状态错误")
 
-            if width >= 720 {
+            if width >= Int(DS.Size.rightPanelMaximizeThreshold) {
                 let editor = try #require(all.compactMap { $0 as? Editor.ComposerTextView }.first?.enclosingScrollView)
                 let frame = editor.convert(editor.bounds, to: host)
                 #expect(host.bounds.contains(frame), "宽度 \(width) 输入框越界 \(frame)")
                 #expect(frame.maxX <= size.width - DS.Size.rightPanelMinWidth + 1, "宽度 \(width) 右侧面板与对话区冲突")
             } else {
-                // Below 720pt, right workbench maximizes inline without crushing the composer off-bounds
+                // Below 600pt, right workbench maximizes inline without crushing the composer off-bounds
                 let editors = all.compactMap { $0 as? Editor.ComposerTextView }
                 #expect(editors.isEmpty, "宽度 \(width) 下右侧面板应内嵌最大化展示")
             }
@@ -179,8 +179,18 @@ import Testing
         #expect(primaryDividerRect.height >= host.bounds.height - 2, "主分屏分隔线应直通窗口顶边，实际 \(primaryDividerRect)")
         try snapshot("split-workbench-1280")
 
-        // Drag primary Conversation <-> RightWorkbench divider rightward by +46pt
-        try await dragGrip(grips[0], dx: 46)
+        // Drag primary Conversation <-> RightWorkbench divider all the way rightward (+650pt -> clamped to 1280 - 260 - 6 = 1014pt),
+        // shrinking RightWorkbench down to 260pt and verifying the embedded directory tree auto-collapses out of the way!
+        try await dragGrip(grips[0], dx: 650)
+        #expect(abs(settings.conversationSplitWidth - 1014) < 2, "主分屏应能一路拖至右侧最小 260pt，实际 chatWidth=\(settings.conversationSplitWidth)")
+        let collapsedGrips = views(host)
+            .compactMap { $0 as? InspectorResizeTarget.Grip }
+            .sorted { $0.convert($0.bounds, to: host).minX < $1.convert($1.bounds, to: host).minX }
+        #expect(collapsedGrips.count == 1, "右侧面板缩至 260pt 时内嵌目录树应自动折叠，实际分隔条数 \(collapsedGrips.count)")
+        #expect(host.bounds.width <= 1281, "缩至 260pt 紧凑宽度时不应撑大宿主视图最小宽度")
+
+        // Drag primary divider back leftward (-564pt -> 450pt), verifying the embedded directory tree automatically restores!
+        try await dragGrip(collapsedGrips[0], dx: -564)
         #expect(abs(settings.conversationSplitWidth - 450) < 2)
         #expect(AppSettings(defaults: defaults).conversationSplitWidth == settings.conversationSplitWidth)
 
@@ -188,6 +198,7 @@ import Testing
         let refreshedGrips = views(host)
             .compactMap { $0 as? InspectorResizeTarget.Grip }
             .sorted { $0.convert($0.bounds, to: host).minX < $1.convert($1.bounds, to: host).minX }
+        #expect(refreshedGrips.count == 2, "右侧面板拉宽回 >= 434pt 后内嵌目录树应自动恢复")
         try await dragGrip(try #require(refreshedGrips.last), dx: -32)
         #expect(abs(settings.embeddedTreeWidth - 280) < 2)
         #expect(AppSettings(defaults: defaults).embeddedTreeWidth == settings.embeddedTreeWidth)

@@ -209,17 +209,10 @@ struct Workbench: View {
             let presented = settings.isRightSidebarPresented
             let leftOpen = isLeftSidebarVisible
             let maximized = layout.isPanelMaximized(rightPresented: presented, userMaximized: inspector.isPanelMaximized)
-            let treeVisible = layout.embeddedTreeVisible(
-                preferred: settings.isEmbeddedTreePresented,
-                rightPresented: presented,
-                userMaximized: inspector.isPanelMaximized,
-                detailWidth: geometry.size.width
-            )
-            let maxChatWidth = layout.conversationMaxWidth(detailWidth: geometry.size.width, treeVisible: treeVisible)
+            let maxChatWidth = layout.conversationMaxWidth(detailWidth: geometry.size.width)
             let chatWidth = layout.conversationWidth(
                 preferred: settings.conversationSplitWidth,
-                detailWidth: geometry.size.width,
-                treeVisible: treeVisible
+                detailWidth: geometry.size.width
             )
 
             HStack(spacing: 0) {
@@ -233,6 +226,7 @@ struct Workbench: View {
                         axis: .horizontal,
                         value: chatWidth,
                         limits: DS.Size.conversationSplitMinWidth...maxChatWidth,
+                        defaultValue: DS.Size.conversationSplitDefaultWidth,
                         invertDelta: true
                     ) {
                         settings.conversationSplitWidth = $0

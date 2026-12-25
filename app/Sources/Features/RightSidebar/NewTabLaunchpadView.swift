@@ -10,6 +10,7 @@ struct NewTabLaunchpadView: View {
     let toggleTree: () -> Void
     @FocusState private var searchFocused: Bool
     @State private var hoveredPath: String?
+    @State private var isCompactStage = false
 
     private var hasWorkspace: Bool {
         controller.workspace?.path != nil && !controller.missing
@@ -69,12 +70,15 @@ struct NewTabLaunchpadView: View {
                         workspaceFilesSection
                     }
                 }
-                .padding(.horizontal, DS.Space.xxl)
-                .padding(.vertical, DS.Space.xxxl)
+                .padding(.horizontal, isCompactStage ? DS.Space.lg : DS.Space.xxl)
+                .padding(.vertical, isCompactStage ? DS.Space.xl : DS.Space.xxxl)
                 .frame(maxWidth: DS.Size.launchpadMaxWidth, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
             .scrollEdgeEffectStyle(.soft, for: .all)
+        }
+        .onGeometryChange(for: Bool.self, of: { $0.size.width < DS.Size.launchpadCompactThreshold }) { compact in
+            isCompactStage = compact
         }
         .background(DS.Color.surfaceCanvas)
         .onAppear {
@@ -100,7 +104,7 @@ struct NewTabLaunchpadView: View {
                 .lineLimit(1)
             Spacer(minLength: 0)
             if showTreeToggle {
-                IconButton("sidebar.trailing", label: isTreePresented ? "收起工作区目录树" : "展开工作区目录树", size: .mini) {
+                IconButton("sidebar.trailing", label: isTreePresented ? "收起工作区目录树" : "展开工作区目录树", size: .mini, isActive: isTreePresented) {
                     toggleTree()
                 }
                 .help(isTreePresented ? "收起工作区目录树" : "展开工作区目录树")
@@ -123,7 +127,10 @@ struct NewTabLaunchpadView: View {
     }
 
     private var featureCardsSection: some View {
-        HStack(alignment: .top, spacing: DS.Space.md) {
+        let layout = isCompactStage
+            ? AnyLayout(VStackLayout(spacing: DS.Space.sm))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.md))
+        return layout {
             LaunchpadFeatureCard(
                 title: "变更对比",
                 systemImage: "plus.forwardslash.minus",

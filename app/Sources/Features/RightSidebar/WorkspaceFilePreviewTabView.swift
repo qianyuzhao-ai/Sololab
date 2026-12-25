@@ -89,91 +89,154 @@ struct WorkspaceFilePreviewTabView: View {
     private func subheader(item: InspectorSelection) -> some View {
         let segments = breadcrumbSegments
         let fileName = (path as NSString).lastPathComponent
-        return HStack(spacing: DS.Space.sm) {
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: DS.Space.sm) {
+                HStack(spacing: DS.Space.xs) {
+                    ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+                        Text(segment)
+                            .font(DS.Typography.caption)
+                            .foregroundStyle(DS.Color.contentSecondary)
+                            .lineLimit(1)
+                        Text("›")
+                            .font(DS.Typography.caption)
+                            .foregroundStyle(DS.Color.contentTertiary)
+                    }
+                    fileTitleLabel(fileName: fileName)
+                }
+                .help(path)
+                .contextMenu { InspectorFileMenu(item: item, controller: controller, chat: chat) }
+
+                Spacer(minLength: DS.Space.sm)
+
+                if availableModes.count > 1 {
+                    modePicker(segmented: true)
+                }
+
+                if tab.fileViewMode == .diff {
+                    diffControls(segmented: true)
+                }
+
+                trailingActions(item: item)
+            }
+            .padding(.horizontal, DS.Space.lg)
+
             HStack(spacing: DS.Space.xs) {
-                ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
-                    Text(segment)
-                        .font(DS.Typography.caption)
-                        .foregroundStyle(DS.Color.contentSecondary)
-                        .lineLimit(1)
-                    Text("›")
-                        .font(DS.Typography.caption)
-                        .foregroundStyle(DS.Color.contentTertiary)
-                }
-                WorkspaceFileIcon(name: fileName, isDirectory: false, isExpanded: false, isSymbolic: false)
-                Text(fileName)
-                    .font(DS.Typography.captionMedium)
-                    .foregroundStyle(DS.Color.contentPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-            .help(path)
-            .contextMenu { InspectorFileMenu(item: item, controller: controller, chat: chat) }
+                fileTitleLabel(fileName: fileName)
+                    .help(path)
+                    .contextMenu { InspectorFileMenu(item: item, controller: controller, chat: chat) }
 
-            Spacer(minLength: DS.Space.sm)
+                Spacer(minLength: DS.Space.xxs)
 
-            if availableModes.count > 1 {
-                Picker("阅读模式", selection: Binding(
-                    get: { tab.fileViewMode },
-                    set: { controller.setActiveFileViewMode($0) }
-                )) {
-                    ForEach(availableModes, id: \.self) { mode in
-                        Text(modeTitle(mode)).tag(mode)
-                    }
+                if availableModes.count > 1 {
+                    modePicker(segmented: false)
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .fixedSize()
-            }
 
-            if tab.fileViewMode == .diff {
-                Picker("对比排版", selection: Binding(
-                    get: { tab.splitDiff },
-                    set: { controller.setActiveTabSplitDiff($0) }
-                )) {
-                    Text("Unified").tag(false)
-                    Text("Split").tag(true)
+                if tab.fileViewMode == .diff {
+                    diffControls(segmented: false)
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .fixedSize()
 
-                if controller.gitChange(for: path) == nil,
-                   let sChange = controller.sessionChange(for: path),
-                   sChange.netDiff != nil, sChange.edits.count > 1 {
-                    IconButton(tab.byEdit ? "arrow.triangle.merge" : "clock.arrow.circlepath",
-                               label: tab.byEdit ? "查看净改动" : "按轮次查看", size: .mini) {
-                        controller.toggleActiveFileByEdit()
-                    }
-                }
+                trailingActions(item: item)
             }
+            .padding(.horizontal, DS.Space.md)
+        }
+        .frame(height: DS.Size.workbenchSubheaderHeight)
+    }
 
-            InspectorReferenceButton(item: item, controller: controller, chat: chat)
-            IconButton("arrow.up.forward.app", label: "在外部编辑器打开", size: .mini) {
-                controller.open(item)
-            }
-            .disabled(controller.root == nil)
-            IconButton("arrow.clockwise", label: "重新加载文件", size: .mini) {
-                controller.reloadFileTab(path)
-            }
-            if !markdownHeadings.isEmpty {
-                HStack(spacing: 0) {
-                    IconButton("list.bullet", label: "章节目录", size: .mini) {
-                        showingTOC.toggle()
-                    }
+    private func fileTitleLabel(fileName: String) -> some View {
+        HStack(spacing: DS.Space.xs) {
+            WorkspaceFileIcon(name: fileName, isDirectory: false, isExpanded: false, isSymbolic: false)
+            Text(fileName)
+                .font(DS.Typography.captionMedium)
+                .foregroundStyle(DS.Color.contentPrimary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+    }
+
+    @ViewBuilder private func modePicker(segmented: Bool) -> some View {
+        let binding = Binding(
+            get: { tab.fileViewMode },
+            set: { controller.setActiveFileViewMode($0) }
+        )
+        if segmented {
+            Picker("阅读模式", selection: binding) {
+                ForEach(availableModes, id: \.self) { mode in
+                    Text(modeTitle(mode)).tag(mode)
                 }
-                .popover(isPresented: $showingTOC, arrowEdge: .bottom) {
-                    tocPopoverContent
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .fixedSize()
+        } else {
+            Picker("阅读模式", selection: binding) {
+                ForEach(availableModes, id: \.self) { mode in
+                    Text(modeTitle(mode)).tag(mode)
                 }
             }
-            if showTreeToggle {
-                IconButton("sidebar.trailing", label: isTreePresented ? "收起工作区目录树" : "展开工作区目录树", size: .mini) {
-                    toggleTree()
-                }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .controlSize(.small)
+            .fixedSize()
+        }
+    }
+
+    @ViewBuilder private func diffControls(segmented: Bool) -> some View {
+        if segmented {
+            Picker("对比排版", selection: Binding(
+                get: { tab.splitDiff },
+                set: { controller.setActiveTabSplitDiff($0) }
+            )) {
+                Text("Unified").tag(false)
+                Text("Split").tag(true)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .fixedSize()
+        } else {
+            IconButton(
+                tab.splitDiff ? "rectangle.grid.1x2" : "rectangle.split.2x1",
+                label: tab.splitDiff ? "切换单栏对比" : "切换双栏对比",
+                size: .mini,
+                isActive: tab.splitDiff
+            ) {
+                controller.setActiveTabSplitDiff(!tab.splitDiff)
             }
         }
-        .padding(.horizontal, DS.Space.lg)
-        .frame(height: DS.Size.workbenchSubheaderHeight)
+
+        if controller.gitChange(for: path) == nil,
+           let sChange = controller.sessionChange(for: path),
+           sChange.netDiff != nil, sChange.edits.count > 1 {
+            IconButton(tab.byEdit ? "arrow.triangle.merge" : "clock.arrow.circlepath",
+                       label: tab.byEdit ? "查看净改动" : "按轮次查看", size: .mini) {
+                controller.toggleActiveFileByEdit()
+            }
+        }
+    }
+
+    @ViewBuilder private func trailingActions(item: InspectorSelection) -> some View {
+        InspectorReferenceButton(item: item, controller: controller, chat: chat)
+        IconButton("arrow.up.forward.app", label: "在外部编辑器打开", size: .mini) {
+            controller.open(item)
+        }
+        .disabled(controller.root == nil)
+        IconButton("arrow.clockwise", label: "重新加载文件", size: .mini) {
+            controller.reloadFileTab(path)
+        }
+        if !markdownHeadings.isEmpty {
+            HStack(spacing: 0) {
+                IconButton("list.bullet", label: "章节目录", size: .mini) {
+                    showingTOC.toggle()
+                }
+            }
+            .popover(isPresented: $showingTOC, arrowEdge: .bottom) {
+                tocPopoverContent
+            }
+        }
+        if showTreeToggle {
+            IconButton("sidebar.trailing", label: isTreePresented ? "收起工作区目录树" : "展开工作区目录树", size: .mini, isActive: isTreePresented) {
+                toggleTree()
+            }
+        }
     }
 
     private var breadcrumbSegments: [String] {

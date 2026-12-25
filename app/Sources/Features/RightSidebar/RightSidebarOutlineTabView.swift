@@ -88,7 +88,7 @@ struct RightSidebarOutlineTabView: View {
                 .foregroundStyle(DS.Color.contentPrimary)
             Spacer(minLength: 0)
             if showTreeToggle {
-                IconButton("sidebar.trailing", label: isTreePresented ? "收起工作区目录树" : "展开工作区目录树", size: .mini) {
+                IconButton("sidebar.trailing", label: isTreePresented ? "收起工作区目录树" : "展开工作区目录树", size: .mini, isActive: isTreePresented) {
                     toggleTree()
                 }
             }
