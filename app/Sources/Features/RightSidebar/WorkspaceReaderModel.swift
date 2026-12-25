@@ -9,29 +9,26 @@ struct WorkspaceSplitRow: Equatable, Sendable {
     /// lines, hunk boundaries or unrelated snapshot fragments.
     static func align(_ lines: [Line]) -> [Self] {
         var rows: [Self] = []
-        var removed: [Line] = []
-        var added: [Line] = []
-        func flush() {
-            for index in 0..<max(removed.count, added.count) {
-                rows.append(Self(before: index < removed.count ? removed[index] : nil,
-                                 after: index < added.count ? added[index] : nil))
-            }
-            removed.removeAll(keepingCapacity: true)
-            added.removeAll(keepingCapacity: true)
-        }
-        for line in lines {
-            switch line.kind {
-            case .context:
-                flush()
+        rows.reserveCapacity(lines.count)
+        var cursor = 0
+        while cursor < lines.count {
+            let line = lines[cursor]
+            if line.kind == .context {
                 let onlyNew = line.oldLineNumber == nil && line.newLineNumber != nil
                 rows.append(Self(before: onlyNew ? nil : line, after: line))
-            case .removed:
-                if !added.isEmpty { flush() }
-                removed.append(line)
-            case .added: added.append(line)
+                cursor += 1
+                continue
+            }
+            // Use ranges into the original buffer instead of copying a full added file.
+            let removed = cursor
+            while cursor < lines.count && lines[cursor].kind == .removed { cursor += 1 }
+            let added = cursor
+            while cursor < lines.count && lines[cursor].kind == .added { cursor += 1 }
+            for i in 0..<max(added - removed, cursor - added) {
+                rows.append(Self(before: removed + i < added ? lines[removed + i] : nil,
+                                 after: added + i < cursor ? lines[added + i] : nil))
             }
         }
-        flush()
         return rows
     }
 }
@@ -114,6 +111,7 @@ struct WorkspaceFindHit: Equatable, Sendable {
             let text = line as NSString
             var start = 0
             while start < text.length {
+                try Task.checkCancellation()
                 let match = text.range(of: needle, options: [.caseInsensitive],
                                        range: NSRange(location: start, length: text.length - start))
                 guard match.location != NSNotFound, match.length > 0 else { break }

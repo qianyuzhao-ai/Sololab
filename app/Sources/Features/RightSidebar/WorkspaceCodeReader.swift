@@ -206,6 +206,39 @@ struct WorkspaceSourceReader: View {
     }
 }
 
+/// An inner horizontal ScrollView gives LazyVStack an unbounded vertical viewport.
+/// Keep one page on either side of the visible rows and reserve the rest at the exact
+/// line height. The full-height AppKit gutter remains stable during scrolling and drags.
+struct WorkspaceWindowedRows<Content: View>: View {
+    let count: Int
+    let viewport: CGSize
+    @ViewBuilder let row: (Int) -> Content
+    @State private var page = 0
+    @State private var widest: CGFloat = 0
+
+    var body: some View {
+        let height = DS.Size.workspacePreviewLineHeight
+        let perPage = max(1, Int(ceil(viewport.height / height)))
+        let first = min(count, max(0, page - 1) * perPage)
+        let end = min(count, (page + 2) * perPage)
+        VStack(alignment: .leading, spacing: 0) {
+            if first > 0 { Spacer(minLength: 0).frame(height: CGFloat(first) * height) }
+            ForEach(first..<end, id: \.self) { index in
+                row(index).frame(height: height)
+            }
+            if end < count { Spacer(minLength: 0).frame(height: CGFloat(count - end) * height) }
+        }
+        .frame(minWidth: max(viewport.width, widest), alignment: .leading)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
+            if width > widest { widest = width }
+        }
+        .onGeometryChange(for: Int.self) { geometry in
+            let top = geometry.frame(in: .scrollView(axis: .vertical)).minY
+            return Int(max(0, -top) / (CGFloat(perPage) * height))
+        } action: { page = $0 }
+    }
+}
+
 struct WorkspaceDiffReader: View {
     let sections: [WorkspaceDiffSection]
     let split: Bool
@@ -225,16 +258,17 @@ struct WorkspaceDiffReader: View {
                             InspectorMessage("无行级差异")
                         } else if split {
                             if let rows = aligned[section.id] {
-                                let width = (geometry.size.width - DS.Space.xs) / 2
+                                let viewport = CGSize(width: max(0, geometry.size.width - DS.Space.xs) / 2,
+                                                      height: geometry.size.height)
                                 HStack(alignment: .top, spacing: DS.Space.xs) {
-                                    pane(rows, section: section.id, after: false, width: width)
-                                    pane(rows, section: section.id, after: true, width: width)
+                                    pane(rows, section: section.id, after: false, viewport: viewport)
+                                    pane(rows, section: section.id, after: true, viewport: viewport)
                                 }
                             } else {
                                 ProgressView().controlSize(.small)
                             }
                         } else {
-                            unified(section, width: geometry.size.width)
+                            unified(section, viewport: geometry.size)
                         }
                     }
                 }
@@ -273,25 +307,22 @@ struct WorkspaceDiffReader: View {
         .padding(.vertical, DS.Space.xs)
     }
 
-    private func unified(_ section: WorkspaceDiffSection, width: CGFloat) -> some View {
+    private func unified(_ section: WorkspaceDiffSection, viewport: CGSize) -> some View {
         ScrollView(.horizontal) {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(section.lines.indices, id: \.self) { index in
-                    let line = section.lines[index]
-                    let selected = selection?.contains(line.newLineNumber, section: section.id) == true
-                    HStack(spacing: DS.Space.xs) {
-                        LineNumberGutter(number: line.oldLineNumber, select: nil)
-                        LineNumberGutter(number: line.newLineNumber) {
-                            selection = .dragging(section: section.id, start: index, end: index,
-                                                  count: section.lines.count) { section.lines[$0].newLineNumber }
-                        }
-                        code(line)
+            WorkspaceWindowedRows(count: section.lines.count, viewport: viewport) { index in
+                let line = section.lines[index]
+                let selected = selection?.contains(line.newLineNumber, section: section.id) == true
+                HStack(spacing: DS.Space.xs) {
+                    LineNumberGutter(number: line.oldLineNumber, select: nil)
+                    LineNumberGutter(number: line.newLineNumber) {
+                        selection = .dragging(section: section.id, start: index, end: index,
+                                              count: section.lines.count) { section.lines[$0].newLineNumber }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background { wash(line.kind, selected: selected) }
+                    code(line)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background { wash(line.kind, selected: selected) }
             }
-            .frame(minWidth: width, alignment: .leading)
             .overlay(alignment: .topLeading) {
                 WorkspaceGutterTracker { first, last in
                     selection = .dragging(section: section.id, start: first, end: last,
@@ -301,38 +332,35 @@ struct WorkspaceDiffReader: View {
                 .padding(.leading, DS.Size.workspacePreviewGutterWidth + DS.Space.xs)
             }
         }
-        .frame(width: width)
+        .frame(width: viewport.width)
     }
 
     // Both columns share their vertical scroll view and fixed row metrics. Horizontal
     // scrolling is independent, so a long line cannot push the opposite pane offscreen.
-    private func pane(_ rows: [WorkspaceSplitRow], section: Int, after: Bool, width: CGFloat) -> some View {
+    private func pane(_ rows: [WorkspaceSplitRow], section: Int, after: Bool, viewport: CGSize) -> some View {
         VStack(alignment: .leading, spacing: DS.Space.xs) {
             Text(after ? "改动后" : "改动前")
                 .font(DS.Typography.captionMedium)
                 .foregroundStyle(DS.Color.contentSecondary)
                 .padding(.horizontal, DS.Space.md)
             ScrollView(.horizontal) {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(rows.indices, id: \.self) { index in
-                        let line = after ? rows[index].after : rows[index].before
-                        let selected = after && selection?.contains(line?.newLineNumber, section: section) == true
-                        HStack(spacing: DS.Space.xs) {
-                            if after {
-                                LineNumberGutter(number: line?.newLineNumber) {
-                                    selection = .dragging(section: section, start: index, end: index,
-                                                         count: rows.count) { rows[$0].after?.newLineNumber }
-                                }
-                            } else {
-                                LineNumberGutter(number: line?.oldLineNumber, select: nil)
+                WorkspaceWindowedRows(count: rows.count, viewport: viewport) { index in
+                    let line = after ? rows[index].after : rows[index].before
+                    let selected = after && selection?.contains(line?.newLineNumber, section: section) == true
+                    HStack(spacing: DS.Space.xs) {
+                        if after {
+                            LineNumberGutter(number: line?.newLineNumber) {
+                                selection = .dragging(section: section, start: index, end: index,
+                                                     count: rows.count) { rows[$0].after?.newLineNumber }
                             }
-                            if let line { code(line) }
+                        } else {
+                            LineNumberGutter(number: line?.oldLineNumber, select: nil)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background { wash(line?.kind, selected: selected) }
+                        if let line { code(line) }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background { wash(line?.kind, selected: selected) }
                 }
-                .frame(minWidth: width, alignment: .leading)
                 .overlay(alignment: .topLeading) {
                     if after {
                         WorkspaceGutterTracker { first, last in
@@ -344,7 +372,7 @@ struct WorkspaceDiffReader: View {
                 }
             }
         }
-        .frame(width: width)
+        .frame(width: viewport.width)
     }
 
     private func code(_ line: UnifiedDiffBuilder.DiffLine) -> some View {

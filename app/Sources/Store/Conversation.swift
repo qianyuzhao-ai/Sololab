@@ -472,6 +472,18 @@ enum UnifiedDiffBuilder {
         if oldLines == newLines {
             return []
         }
+        // Large untracked files and full deletions need neither a comparison table
+        // nor a second copy of the rows for context filtering.
+        if oldLines.isEmpty {
+            return newLines.enumerated().map { index, text in
+                DiffLine(id: index, kind: .added, oldLineNumber: nil, newLineNumber: index + 1, text: text)
+            }
+        }
+        if newLines.isEmpty {
+            return oldLines.enumerated().map { index, text in
+                DiffLine(id: index, kind: .removed, oldLineNumber: index + 1, newLineNumber: nil, text: text)
+            }
+        }
 
         // Guard LCS table memory on large files (> 600 lines) with prefix/suffix anchor trimming.
         var prefix = 0

@@ -253,3 +253,92 @@ extension WorkspaceReaderTests {
         #expect(unique.resolve(1...2) == 2...3)
     }
 }
+
+extension WorkspaceReaderTests {
+    @MainActor @Test func longDiffRetainsFullHeightForBothGutters() async throws {
+        _ = NSApplication.shared
+        let stress = ProcessInfo.processInfo.environment["SOLOLAB_TEST_READER_ROWS"].flatMap(Int.init)
+        let count = stress ?? 256
+        let lines = (0..<count).map { index in
+            UnifiedDiffBuilder.DiffLine(id: index, kind: .added, oldLineNumber: nil, newLineNumber: index + 1,
+                                        text: "    let value\(index) = \(index) // 代码审阅")
+        }
+        let bounds = NSRect(x: 0, y: 0, width: DS.Size.workspacePreviewSheetWidth, height: DS.Size.workspacePreviewSheetHeight)
+        let window = NSWindow(contentRect: bounds, styleMask: [.titled], backing: .buffered, defer: false)
+        let sections = [WorkspaceDiffSection(id: 0, lines: lines)]
+        func gutter(_ view: NSView) -> WorkspaceGutterTracker.Area? {
+            if let area = view as? WorkspaceGutterTracker.Area { return area }
+            for child in view.subviews {
+                if let found = gutter(child) { return found }
+            }
+            return nil
+        }
+        for split in [false, true] {
+            let start = ContinuousClock.now
+            let reader = WorkspaceDiffReader(sections: sections, split: split, selection: .constant(nil), jump: { _ in })
+            let host = NSHostingView(rootView: reader.frame(width: bounds.width, height: bounds.height))
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            for _ in 0..<120 where gutter(host) == nil {
+                try await Task.sleep(for: .milliseconds(20))
+                host.layoutSubtreeIfNeeded()
+            }
+            let area = try #require(gutter(host))
+            #expect(abs(area.bounds.height - CGFloat(count) * DS.Size.workspacePreviewLineHeight) < 1)
+            if stress != nil { print("长差异 \(count) 行，Split \(split)，布局耗时 \(ContinuousClock.now - start)") }
+            window.contentView = nil
+        }
+        let source = WorkspaceSourceReader(lines: lines.map(\.text), selection: .constant(nil))
+        let start = ContinuousClock.now
+        let host = NSHostingView(rootView: source.frame(width: bounds.width, height: bounds.height))
+        window.contentView = host
+        defer { window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        let area = try #require(gutter(host))
+        #expect(abs(area.bounds.height - CGFloat(count) * DS.Size.workspacePreviewLineHeight) < 1)
+        if stress != nil { print("长源码 \(count) 行，布局耗时 \(ContinuousClock.now - start)") }
+    }
+}
+
+extension WorkspaceReaderTests {
+    @MainActor @Test func pagingAcrossAHorizontallyScrollablePaneRendersTheLastRows() async throws {
+        _ = NSApplication.shared
+        let bounds = NSRect(x: 0, y: 0, width: DS.Size.workspacePreviewSheetWidth, height: DS.Size.workspacePreviewSheetHeight)
+        let count = 20_000
+        var appeared: Set<Int> = []
+        var scroll: ScrollViewProxy?
+        let view = ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 0) {
+                    ScrollView(.horizontal) {
+                        WorkspaceWindowedRows(count: count, viewport: bounds.size) { index in
+                            Text(verbatim: "row \(index)")
+                                .font(DS.Typography.code)
+                                .onAppear { appeared.insert(index) }
+                        }
+                    }
+                    .frame(width: bounds.width)
+                    Text("End").id("bottom")
+                }
+            }
+            .onAppear { scroll = proxy }
+        }
+        let host = NSHostingView(rootView: view.frame(width: bounds.width, height: bounds.height))
+        let window = NSWindow(contentRect: bounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+        func settle() async throws {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(300))
+            host.layoutSubtreeIfNeeded()
+        }
+        try await settle()
+        #expect(appeared.contains(0))
+        #expect(appeared.count < 100)
+        let proxy = try #require(scroll)
+        proxy.scrollTo("bottom", anchor: .bottom)
+        try await settle()
+        #expect(appeared.contains(count - 1))
+        #expect(appeared.count < 200)
+    }
+}
