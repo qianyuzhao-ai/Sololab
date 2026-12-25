@@ -64,8 +64,10 @@ final class GitReadProcess: @unchecked Sendable {
     private func stop(_ error: any Error) {
         lock.withLock {
             guard !finished, stopped == nil else { return }
+            let running = process.isRunning
+            if case Failure.timeout = error, !running { return }
             stopped = error
-            if process.isRunning { process.terminate() }
+            if running { process.terminate() }
         }
     }
 
@@ -78,6 +80,16 @@ final class GitReadProcess: @unchecked Sendable {
             guard fcntl(end.fileDescriptor, F_SETFD, FD_CLOEXEC) == 0 else { throw Failure.unavailable }
         }
         return pipe
+    }
+
+    private func writeInput(_ data: Data, to writer: FileHandle) {
+        defer { try? writer.close() }
+        guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else {
+            stop(Failure.unavailable)
+            return
+        }
+        do { try writer.write(contentsOf: data) }
+        catch { stop(Failure.unavailable) }
     }
 
     private func execute(_ request: Request, directory: String, timeout: TimeInterval) throws -> Output {
@@ -115,10 +127,14 @@ final class GitReadProcess: @unchecked Sendable {
         }
         if case let .ignored(paths) = request, let input {
             let writer = input.fileHandleForWriting
-            DispatchQueue.global(qos: .utility).async {
-                defer { try? writer.close() }
-                _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
-                try? writer.write(contentsOf: Data((paths.joined(separator: "\0") + "\0").utf8))
+            let bytes = Data((paths.joined(separator: "\0") + "\0").utf8)
+            // A small write fits atomically in an empty pipe. Deliver its EOF immediately,
+            // even when other jobs are saturating the utility queue. For larger requests
+            // drain stdout concurrently so that neither pipe can block the other.
+            if bytes.count <= Int(PIPE_BUF) {
+                writeInput(bytes, to: writer)
+            } else {
+                DispatchQueue.global(qos: .utility).async { self.writeInput(bytes, to: writer) }
             }
         }
 

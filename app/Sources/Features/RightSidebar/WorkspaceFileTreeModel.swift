@@ -24,6 +24,15 @@ import Observation
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var loads: [String: Task<Void, Never>] = [:]
 
+    private static func message(for error: Error) -> String {
+        switch error {
+        case GitReadProcess.Failure.timeout: "读取 Git 忽略规则超时，请重试"
+        case GitReadProcess.Failure.oversized: "Git 忽略规则返回的路径过多，请缩小目录范围"
+        case GitReadProcess.Failure.unavailable: "无法读取 Git 忽略规则，请检查仓库后重试"
+        default: "无法读取目录，请检查访问权限后重试"
+        }
+    }
+
     func activate(_ reader: WorkspaceDirectoryReader, showHidden: Bool) {
         if self.reader?.root != reader.root { reset() }
         self.reader = reader
@@ -73,7 +82,7 @@ import Observation
                     self.rebuild()
                 } catch {
                     guard !Task.isCancelled else { return }
-                    self?.error = "无法读取目录或 Git 忽略规则，请检查权限后重试"
+                    self?.error = Self.message(for: error)
                 }
                 self?.loading.subtract(paths)
             }
@@ -119,7 +128,7 @@ import Observation
                 self.rebuild()
             } catch {
                 guard !Task.isCancelled else { return }
-                self?.error = "无法读取目录或 Git 忽略规则，请检查权限后重试"
+                self?.error = Self.message(for: error)
                 self?.expanded.remove(path)
             }
             self?.loading.remove(path)
@@ -176,7 +185,7 @@ import Observation
                 self.publish(results)
             } catch {
                 guard !Task.isCancelled else { return }
-                self?.error = "无法检索工作区，请检查目录权限或 Git 忽略规则"
+                self?.error = Self.message(for: error)
             }
             self?.searching = false
         }
