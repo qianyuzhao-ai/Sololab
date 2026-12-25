@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-@MainActor private func chooseProjectDirectory() -> URL? {
+@MainActor func chooseProjectDirectory() -> URL? {
     let panel = NSOpenPanel()
     panel.canChooseFiles = false
     panel.canChooseDirectories = true

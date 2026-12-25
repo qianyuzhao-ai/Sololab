@@ -35,6 +35,32 @@ import SwiftUI
         onUserComposerActivity?()
     }
 
+    @discardableResult
+    func insertReference(_ reference: String, into chat: Conversation) -> Bool {
+        guard !reference.isEmpty, !chat.isComposerLocked, !(chat.syncing && chat.blocks.isEmpty) else { return false }
+        if let view = activeTextView, activeChatID == chat.id, view.isEditable, view.string == chat.draft {
+            guard !view.hasMarkedText() else { return false }
+            let text = view.string as NSString
+            let range = view.selectedRange()
+            guard range.location <= text.length, range.length <= text.length - range.location else { return false }
+            let prefix = text.substring(to: range.location)
+            let suffix = text.substring(from: NSMaxRange(range))
+            let leading = prefix.last.map { !$0.isWhitespace } == true ? " " : ""
+            let trailing = suffix.first.map { !$0.isWhitespace } == true ? " " : ""
+            guard insertText(leading + reference + trailing, into: chat) else { return false }
+        } else {
+            if chat.draft.last.map({ !$0.isWhitespace }) == true { chat.draft += " " }
+            chat.draft += reference
+        }
+        focus(chat)
+        return true
+    }
+
+    func focus(_ chat: Conversation) {
+        guard let view = activeTextView, activeChatID == chat.id, view.isEditable else { return }
+        view.window?.makeFirstResponder(view)
+    }
+
     /// Inserts `text` at the current cursor/selection range in the active chat's Composer editor.
     /// Never overwrites existing draft outside the selection and never clears attachments.
     @discardableResult

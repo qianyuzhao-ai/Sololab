@@ -92,6 +92,51 @@ struct WorkspaceFileLink: Equatable, Sendable, Identifiable {
         return Int(position[0])
     }
 
+    static func canonicalWorkspaceRoot(_ path: String?) -> URL? {
+        guard let path, !path.isEmpty, !path.utf8.contains(0) else { return nil }
+        let expanded = (path as NSString).expandingTildeInPath
+        guard expanded.hasPrefix("/") else { return nil }
+        let url = URL(fileURLWithPath: expanded, isDirectory: true).resolvingSymlinksInPath().standardizedFileURL
+        var directory: ObjCBool = false
+        guard url.path != "/", FileManager.default.fileExists(atPath: url.path, isDirectory: &directory),
+              directory.boolValue, FileManager.default.isReadableFile(atPath: url.path) else { return nil }
+        return url
+    }
+
+    static func allowsRelativePath(_ path: String) -> Bool {
+        guard !path.isEmpty, !path.hasPrefix("/"), !path.utf8.contains(0) else { return false }
+        return path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { part in
+            let name = String(part)
+            return !name.isEmpty && name != "." && name != ".." && name.lowercased() != ".git"
+                && name != ".DS_Store" && !blockedBundleExtensions.contains((name as NSString).pathExtension.lowercased())
+        }
+    }
+
+    /// File-tree and Git paths are literal. A filename ending in :12 or #L3 is not a link fragment.
+    static func resolveFile(_ path: String, root: String?, lines: ClosedRange<Int>? = nil) -> WorkspaceFileLink? {
+        guard allowsRelativePath(path), let directory = canonicalWorkspaceRoot(root) else { return nil }
+        let file = directory.appendingPathComponent(path, isDirectory: false)
+        guard var parts = URLComponents(url: file, resolvingAgainstBaseURL: false) else { return nil }
+        if let lines {
+            parts.fragment = "L\(lines.lowerBound)-L\(lines.upperBound)"
+        }
+        guard let url = parts.url else { return nil }
+        return resolve(url: url, workspaceRoot: directory.path)
+    }
+
+    static func resolveDirectory(_ path: String, root: URL) -> URL? {
+        guard let canonical = canonicalWorkspaceRoot(root.path), canonical.path == root.path else { return nil }
+        if path.isEmpty { return canonical }
+        guard allowsRelativePath(path) else { return nil }
+        let target = canonical.appendingPathComponent(path, isDirectory: true)
+            .resolvingSymlinksInPath().standardizedFileURL
+        let prefix = canonical.path + "/"
+        guard target.path.hasPrefix(prefix),
+              allowsRelativePath(String(target.path.dropFirst(prefix.count))),
+              (try? target.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true else { return nil }
+        return target
+    }
+
     /// Validates that `url` is a `file://` URL strictly inside `workspaceRoot` pointing to an existing regular source/document file.
     static func resolve(url: URL, workspaceRoot: String?) -> WorkspaceFileLink? {
         guard url.scheme?.lowercased() == "file",
@@ -103,18 +148,7 @@ struct WorkspaceFileLink: Equatable, Sendable, Identifiable {
         }
 
         let fm = FileManager.default
-        let expandedRoot = (workspaceRoot as NSString).expandingTildeInPath
-        guard expandedRoot.hasPrefix("/") else { return nil }
-        let canonicalRoot = URL(fileURLWithPath: expandedRoot)
-            .resolvingSymlinksInPath()
-            .standardizedFileURL
-            .path
-        var rootIsDir: ObjCBool = false
-        guard canonicalRoot != "/",
-              fm.fileExists(atPath: canonicalRoot, isDirectory: &rootIsDir),
-              rootIsDir.boolValue else {
-            return nil
-        }
+        guard let canonicalRoot = canonicalWorkspaceRoot(workspaceRoot)?.path else { return nil }
 
         let rawPath = url.path
         guard !rawPath.isEmpty, rawPath.hasPrefix("/") else { return nil }
@@ -130,7 +164,7 @@ struct WorkspaceFileLink: Equatable, Sendable, Identifiable {
 
         // Reject bundle/package/executable-archive path components anywhere under the target path.
         let relative = String(canonicalTarget.dropFirst(rootPrefix.count))
-        guard !relative.isEmpty else { return nil }
+        guard allowsRelativePath(relative) else { return nil }
         for component in targetURL.pathComponents {
             let ext = (component as NSString).pathExtension.lowercased()
             if !ext.isEmpty && blockedBundleExtensions.contains(ext) {
@@ -238,6 +272,7 @@ struct WorkspaceFileLink: Equatable, Sendable, Identifiable {
         case insiders = "com.microsoft.VSCodeInsiders"
         case cursor = "com.todesktop.230313mzl4w4u92"
         case zed = "dev.zed.Zed"
+        case xcode = "com.apple.dt.Xcode"
 
         var scheme: String {
             switch self {
@@ -245,6 +280,7 @@ struct WorkspaceFileLink: Equatable, Sendable, Identifiable {
             case .insiders: "vscode-insiders"
             case .cursor: "cursor"
             case .zed: "zed"
+            case .xcode: "xcode"
             }
         }
     }
@@ -253,6 +289,14 @@ struct WorkspaceFileLink: Equatable, Sendable, Identifiable {
         guard let startLine, startLine > 0, isStillInWorkspace else { return nil }
         var components = URLComponents()
         components.scheme = editor.scheme
+        if editor == .xcode {
+            components.host = "open"
+            components.queryItems = [
+                URLQueryItem(name: "url", value: URL(fileURLWithPath: canonicalPath).absoluteString),
+                URLQueryItem(name: "line", value: String(startLine))
+            ]
+            return components.url
+        }
         components.host = "file"
         components.path = canonicalPath + ":\(startLine):1"
         return components.url
@@ -261,7 +305,14 @@ struct WorkspaceFileLink: Equatable, Sendable, Identifiable {
     @MainActor func openAtLine(in editor: LineEditor, application: URL) {
         guard Bundle(url: application)?.bundleIdentifier == editor.rawValue,
               let url = lineURL(for: editor) else { return }
-        NSWorkspace.shared.open([url], withApplicationAt: application, configuration: NSWorkspace.OpenConfiguration())
+        NSWorkspace.shared.open([url], withApplicationAt: application, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+            guard error != nil else { return }
+            Task { @MainActor in
+                guard isStillInWorkspace else { return }
+                NSWorkspace.shared.open([URL(fileURLWithPath: canonicalPath)], withApplicationAt: application,
+                                        configuration: NSWorkspace.OpenConfiguration())
+            }
+        }
     }
 
     @MainActor func revealInFinder() {

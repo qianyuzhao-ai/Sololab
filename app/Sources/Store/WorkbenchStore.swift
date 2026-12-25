@@ -869,6 +869,25 @@ import SololabCore
         saveSidebarLayout()
     }
 
+    func bindWorkspace(_ directory: URL, to chat: Conversation) {
+        guard let root = WorkspaceFileLink.canonicalWorkspaceRoot(directory.path) else {
+            storageError = "请选择可读取的项目文件夹，不能绑定磁盘根目录。"
+            return
+        }
+        if let name = chat.project, workspaceProjects.contains(where: { $0.name == name }) {
+            relocateProject(name, to: root)
+        } else {
+            let existing = workspaceProjects.first { canonicalPath($0.path) == root.path }
+            addProject(existing.map { URL(fileURLWithPath: $0.path) } ?? root)
+            guard let match = workspaceProjects.first(where: { canonicalPath($0.path) == root.path }) else { return }
+            if match.directoryMissing { relocateProject(match.name, to: root) }
+            chat.project = match.name
+            sidebarOrder.removeAll { $0 == .chat(chat.id) }
+            saveSidebarLayout()
+            persist(chat)
+        }
+    }
+
     func relocateProject(_ name: String, to directory: URL) {
         guard let idx = workspaceProjects.firstIndex(where: { $0.name == name }) else { return }
         workspaceProjects[idx].path = directory.standardizedFileURL.path
