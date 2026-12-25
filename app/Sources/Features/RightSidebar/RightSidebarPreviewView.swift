@@ -6,30 +6,20 @@ struct InspectorResizeHandle: View {
     let value: CGFloat
     let limits: ClosedRange<CGFloat>
     let resize: (CGFloat) -> Void
-    @State private var initial: CGFloat?
+    @State private var dragging = false
     @State private var hovering = false
 
     var body: some View {
         let horizontal = axis == .horizontal
         Rectangle()
-            .fill(hovering || initial != nil ? DS.Color.surfaceSelected : DS.Color.surfaceHover)
+            .fill(hovering || dragging ? DS.Color.surfaceSelected : DS.Color.surfaceHover)
             .frame(width: horizontal ? DS.Size.resizeHandleWidth : nil,
                    height: horizontal ? nil : DS.Size.resizeHandleWidth)
             .contentShape(Rectangle())
-            .onHover { inside in
-                hovering = inside
-                if inside { (horizontal ? NSCursor.resizeLeftRight : NSCursor.resizeUpDown).push() }
-                else { NSCursor.pop() }
+            .overlay {
+                InspectorResizeTarget(axis: axis, value: value, limits: limits, dragging: $dragging, resize: resize)
             }
-            .onDisappear { if hovering { NSCursor.pop() } }
-            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                .onChanged { drag in
-                    let origin = initial ?? value
-                    initial = origin
-                    let delta = horizontal ? drag.translation.width : drag.translation.height
-                    resize(min(limits.upperBound, max(limits.lowerBound, origin - delta)))
-                }
-                .onEnded { _ in initial = nil })
+            .onHover { hovering = $0 }
             .accessibilityLabel(horizontal ? "调整右侧栏宽度" : "调整预览高度")
             .accessibilityValue("\(Int(value)) 点")
             .accessibilityAdjustableAction { direction in
@@ -37,6 +27,47 @@ struct InspectorResizeHandle: View {
                 resize(min(limits.upperBound, max(limits.lowerBound, value + delta)))
             }
     }
+}
+
+/// Track in window coordinates because the handle moves under the pointer while sizing.
+/// Cursor rectangles let AppKit restore the previous cursor when a panel is removed.
+struct InspectorResizeTarget: NSViewRepresentable {
+    let axis: Axis
+    let value: CGFloat
+    let limits: ClosedRange<CGFloat>
+    @Binding var dragging: Bool
+    let resize: (CGFloat) -> Void
+
+    final class Grip: NSView {
+        var target: InspectorResizeTarget?
+        private var origin: (point: NSPoint, value: CGFloat)?
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: target?.axis == .horizontal ? .resizeLeftRight : .resizeUpDown)
+        }
+        override func mouseDown(with event: NSEvent) {
+            guard let target else { return }
+            origin = (event.locationInWindow, target.value)
+            target.dragging = true
+        }
+        override func mouseDragged(with event: NSEvent) {
+            guard let origin, let target else { return }
+            let point = event.locationInWindow
+            let delta = target.axis == .horizontal ? origin.point.x - point.x : point.y - origin.point.y
+            let next = min(target.limits.upperBound, max(target.limits.lowerBound, origin.value + delta))
+            // A click on a temporarily constrained handle must not overwrite the preferred width.
+            if next != target.value { target.resize(next) }
+        }
+        override func mouseUp(with event: NSEvent) {
+            mouseDragged(with: event)
+            origin = nil
+            target?.dragging = false
+        }
+    }
+
+    func makeNSView(context: Context) -> Grip { Grip() }
+    func updateNSView(_ view: Grip, context: Context) { view.target = self }
 }
 
 struct InspectorFileMenu: View {

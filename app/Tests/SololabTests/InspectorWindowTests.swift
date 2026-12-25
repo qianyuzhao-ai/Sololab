@@ -114,18 +114,34 @@ import Testing
                 #expect(frame.maxX < size.width - DS.Size.rightSidebarMinWidth, "内嵌侧栏不能遮挡输入框")
             }
         }
-        func click(_ view: NSView, at point: NSPoint) throws {
+        func mouse(_ type: NSEvent.EventType, on view: NSView, at point: NSPoint) throws {
             let hostWindow = try #require(view.window)
+            let event = try #require(NSEvent.mouseEvent(
+                with: type, location: view.convert(point, to: nil), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: hostWindow.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+            ))
+            hostWindow.sendEvent(event)
+        }
+        func click(_ view: NSView, at point: NSPoint) throws {
             try #require(view.hitTest(view.convert(point, to: view.superview)) != nil)
-            let location = view.convert(point, to: nil)
-            func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
-                try #require(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
-                                                timestamp: ProcessInfo.processInfo.systemUptime,
-                                                windowNumber: hostWindow.windowNumber, context: nil,
-                                                eventNumber: 1, clickCount: 1, pressure: 1))
+            try mouse(.leftMouseDown, on: view, at: point)
+            try mouse(.leftMouseUp, on: view, at: point)
+        }
+        func drag(_ start: NSPoint, dx: CGFloat = 0, dy: CGFloat = 0) async throws {
+            let location = host.convert(start, to: host.superview)
+            let target = host.hitTest(location)
+            let grips = views(host).compactMap { $0 as? InspectorResizeTarget.Grip }
+            let frames = grips.map { $0.convert($0.bounds, to: host) }
+            try #require(target is InspectorResizeTarget.Grip, "未命中分隔条 \(start) 实际位置 \(frames)")
+            try mouse(.leftMouseDown, on: host, at: start)
+            for progress: CGFloat in [0.25, 0.5, 1] {
+                try await Task.sleep(for: .milliseconds(30))
+                let point = NSPoint(x: start.x + dx * progress, y: start.y + dy * progress)
+                try mouse(.leftMouseDragged, on: host, at: point)
             }
-            hostWindow.sendEvent(try mouse(.leftMouseDown))
-            hostWindow.sendEvent(try mouse(.leftMouseUp))
+            try mouse(.leftMouseUp, on: host, at: NSPoint(x: start.x + dx, y: start.y + dy))
+            try await settle()
         }
         // SwiftUI gesture recognizers need an ordered window to dispatch mouse events.
         // Keep it transparent and offscreen, and never activate the test application.
@@ -137,6 +153,27 @@ import Testing
         prepare(window)
         defer { window.orderOut(nil) }
         try await settle()
+        let handle = DS.Size.resizeHandleWidth / 2
+        let start = NSPoint(x: host.bounds.width - settings.rightSidebarWidth + handle, y: host.bounds.midY)
+        try await drag(start, dx: -60)
+        #expect(abs(settings.rightSidebarWidth - 340) < 1)
+        #expect(AppSettings(defaults: defaults).rightSidebarWidth == settings.rightSidebarWidth)
+        settings.rightSidebarTab = .changes
+        inspector.setScope(.session)
+        try await settle()
+        inspector.select(.init(path: "code.txt", source: .session))
+        try await settle()
+        let vertical = NSPoint(x: host.bounds.width - settings.rightSidebarWidth / 2,
+                               y: host.bounds.height - inspector.previewHeight + handle)
+        try await drag(vertical, dy: -32)
+        #expect(abs(inspector.previewHeight - (DS.Size.rightSidebarInlinePreviewHeight + 32)) < 1)
+        settings.rightSidebarTab = .files
+        window.setContentSize(NSSize(width: 800, height: 680))
+        try await settle()
+        try click(host, at: NSPoint(x: host.bounds.width - DS.Size.rightSidebarMinWidth + handle, y: host.bounds.midY))
+        try await settle()
+        #expect(abs(settings.rightSidebarWidth - 340) < 1)
+        settings.rightSidebarWidth = DS.Size.rightSidebarWidth
         let toolbar = try #require(window.toolbar)
         #expect(toolbar.items.contains { $0.toolTip == "隐藏右侧栏  ⌥⌘I" })
         let toggle = try shortcut("i", keyCode: 34, modifiers: [.option, .command])
