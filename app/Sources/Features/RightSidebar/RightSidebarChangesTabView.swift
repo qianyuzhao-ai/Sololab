@@ -176,7 +176,10 @@ struct InspectorWorkspaceContent<Content: View>: View {
                     .font(DS.Typography.control)
                     .foregroundStyle(DS.Color.contentSecondary)
                 ActionButton(missing ? "重新定位目录" : "绑定项目目录", systemImage: "folder.badge.plus") {
-                    if let url = chooseProjectDirectory() { store.bindWorkspace(url, to: chat) }
+                    guard let url = chooseProjectDirectory() else { return }
+                    store.bindWorkspace(url, to: chat)
+                    // Relocating back to the same path may leave the store's path unchanged.
+                    if controller.missing { controller.refresh() }
                 }
             }
             .padding(DS.Space.lg)

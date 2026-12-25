@@ -17,6 +17,7 @@ import Observation
 
     @ObservationIgnored private var children: [String: [WorkspaceNode]] = [:]
     @ObservationIgnored private var reader: WorkspaceDirectoryReader?
+    @ObservationIgnored private var active = false
     @ObservationIgnored private var showHidden = false
     @ObservationIgnored private var index: WorkspaceDirectoryReader.Index?
     @ObservationIgnored private var searchTask: Task<Void, Never>?
@@ -26,6 +27,7 @@ import Observation
     func activate(_ reader: WorkspaceDirectoryReader, showHidden: Bool) {
         if self.reader?.root != reader.root { reset() }
         self.reader = reader
+        active = true
         self.showHidden = showHidden
         refresh()
     }
@@ -39,7 +41,7 @@ import Observation
     }
 
     func toggle(_ node: WorkspaceNode) {
-        guard node.isDirectory else { return }
+        guard active, node.isDirectory else { return }
         if expanded.remove(node.path) != nil {
             expanded = expanded.filter { !$0.hasPrefix(node.path + "/") }
             rebuild()
@@ -50,6 +52,7 @@ import Observation
     }
 
     func refresh(directories: Set<String>? = nil) {
+        guard active else { return }
         error = nil
         index = nil
         var paths = expanded.union([""])
@@ -79,6 +82,7 @@ import Observation
     }
 
     func suspend() {
+        active = false
         refreshTask?.cancel()
         refreshTask = nil
         for task in loads.values { task.cancel() }
@@ -150,7 +154,7 @@ import Observation
         searchTask?.cancel()
         matches = []
         truncated = false
-        guard let reader, filtering else { searching = false; return }
+        guard active, let reader, filtering else { searching = false; return }
         searching = true
         searchTask = Task { [weak self, term, index, showHidden] in
             do {

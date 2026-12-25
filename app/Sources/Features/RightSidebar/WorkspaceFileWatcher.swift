@@ -76,6 +76,10 @@ import Darwin
                         break
                     }
                     let path = String(cString: paths[index])
+                    if path == sink.root {
+                        folders.insert("*")
+                        break
+                    }
                     guard path.hasPrefix(sink.root + "/") else { continue }
                     let relative = String(path.dropFirst(sink.root.count + 1))
                     if let parent = WorkspaceFileWatcher.affectedDirectory(relative) { folders.insert(parent) }

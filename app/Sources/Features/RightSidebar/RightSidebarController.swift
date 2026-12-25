@@ -58,8 +58,13 @@ struct InspectorSelection: Equatable, Sendable {
 
     func bind(_ context: InspectorWorkspace, tab: RightSidebarTab, hidden: Bool, active: Bool) {
         if workspace != context {
-            close()
-            navigation.reset()
+            if owner == context.chatID, workspace?.path == context.path {
+                // Losing access to a directory does not invalidate the ACP snapshot or its anchors.
+                clearLocalWorkspace()
+            } else {
+                close()
+                navigation.reset()
+            }
             workspace = context
             missing = context.missing
         }
@@ -78,15 +83,21 @@ struct InspectorSelection: Equatable, Sendable {
         folderTask = Task { [weak self] in
             let next = await Self.directory(path)
             guard !Task.isCancelled, let self, self.workspace == workspace else { return }
+            guard let next else {
+                clearLocalWorkspace()
+                missing = true
+                return
+            }
+            if let root, root != next.root.path { clearLocalWorkspace() }
             reader = next
-            root = next?.root.path
-            missing = next == nil
-            guard let next else { return }
+            root = next.root.path
+            missing = false
             let started = watcher.start(root: next.root) { [weak self] folders in
-                self?.refresh(directories: folders)
+                if let folders { self?.refreshTab(directories: folders) }
+                else { self?.refresh() }
             }
             if !started { showNotice("无法监听目录，请手动刷新") }
-            refresh()
+            refreshTab()
         }
     }
 
@@ -100,7 +111,7 @@ struct InspectorSelection: Equatable, Sendable {
         closePreview()
         tab = next
         navigation.tracksViewport = tab == .outline
-        refresh()
+        refreshTab()
     }
 
     func setScope(_ next: InspectorScope) {
@@ -109,7 +120,7 @@ struct InspectorSelection: Equatable, Sendable {
         guard tab == .changes else { return }
         stopScans()
         closePreview()
-        refresh()
+        refreshTab()
     }
 
     func setHidden(_ value: Bool) {
@@ -125,7 +136,22 @@ struct InspectorSelection: Equatable, Sendable {
         if selection?.source != .session { previewTask?.cancel() }
     }
 
-    func refresh(directories: Set<String>? = nil) {
+    private func clearLocalWorkspace() {
+        stopScans()
+        if selection?.source != .session && selection != nil { closePreview() }
+        reader = nil
+        root = nil
+        git = .idle
+        tree.reset()
+    }
+
+    // Revalidate both the root and repository membership after a move, a Git metadata
+    // change, a completed turn or a manual retry. Ordinary writes refresh just their parent.
+    func refresh() {
+        if active { setActive(true) }
+    }
+
+    private func refreshTab(directories: Set<String>? = nil) {
         guard active, let reader, let root else { return }
         switch tab {
         case .changes where scope == .git:
@@ -211,11 +237,8 @@ struct InspectorSelection: Equatable, Sendable {
         navigation.tracksViewport = false
         setActive(false)
         workspace = nil
-        git = .idle
-        tree.reset()
-        reader = nil
+        clearLocalWorkspace()
         missing = false
-        root = nil
         cache = SessionInspectorCache()
         session = SessionInspectorSnapshot()
     }

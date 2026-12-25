@@ -84,3 +84,65 @@ import Testing
         controller.close()
     }
 }
+
+extension RightSidebarLifecycleTests {
+    @Test func missingWorkspacePreservesHistoryAndCanRebindAtSamePath() async throws {
+        let fixture = try InspectorFixture()
+        defer { fixture.remove() }
+        try fixture.file("before.swift")
+        let chat = Conversation("历史", .pi, [
+            .prompt("修改", []),
+            .tool(ToolItem(title: "编辑", diffs: [.init(path: "before.swift", newText: "内容")]))
+        ])
+        let context = InspectorWorkspace(chatID: chat.id, path: fixture.root.path, missing: false)
+        let controller = RightSidebarController()
+        defer { controller.close() }
+        controller.bind(context, tab: .files, hidden: false, active: true)
+        await controller.updateSession(chat, key: .init(chat: chat, root: context.path))
+        try await waitUntil { controller.tree.nodes.count == 1 }
+        let history = controller.session.id
+        controller.select(.init(path: "before.swift", source: .files))
+        try await waitUntil { controller.preview != nil }
+        fixture.remove()
+        try await waitUntil { controller.missing }
+        #expect(!controller.watcher.running)
+        #expect(controller.selection == nil)
+        #expect(controller.tree.nodes.isEmpty)
+        #expect(controller.session.id == history)
+        try fixture.file("after.swift")
+        controller.refresh()
+        try await waitUntil { controller.tree.nodes.first?.path == "after.swift" }
+        #expect(!controller.missing)
+        #expect(controller.watcher.running)
+        controller.bind(.init(chatID: chat.id, path: context.path, missing: true), tab: .files,
+                        hidden: false, active: true)
+        #expect(controller.root == nil)
+        #expect(controller.missing)
+        #expect(controller.session.id == history)
+        controller.bind(context, tab: .files, hidden: false, active: true)
+        try await waitUntil { controller.tree.nodes.first?.path == "after.swift" }
+        #expect(controller.session.outline.turns.count == 1)
+        #expect(controller.session.changes.first?.path == "before.swift")
+    }
+
+    @Test func changesToGitMembershipRefreshTheIgnoreRules() async throws {
+        let fixture = try InspectorFixture()
+        defer { fixture.remove() }
+        try fixture.file(".gitignore", "generated/\n")
+        try fixture.file("generated/test.txt")
+        let controller = RightSidebarController()
+        defer { controller.close() }
+        controller.bind(.init(chatID: UUID(), path: fixture.root.path, missing: false),
+                        tab: .files, hidden: false, active: true)
+        try await waitUntil { controller.tree.nodes.contains { $0.name == "generated" } }
+        try fixture.repository()
+        try await waitUntil { controller.tree.nodes.map(\.name) == [".gitignore", "code.txt"] }
+        controller.setActive(false)
+        controller.tree.query = "code"
+        controller.refresh()
+        #expect(!controller.tree.searching)
+        #expect(!controller.watcher.running)
+        controller.setActive(true)
+        try await waitUntil { controller.tree.matches.first?.name == "code.txt" }
+    }
+}
