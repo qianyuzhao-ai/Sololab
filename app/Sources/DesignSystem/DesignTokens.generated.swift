@@ -44,6 +44,7 @@ enum DS {
         static let borderElevated = dynamic(light: { NSColor(srgbRed: 0.0000, green: 0.0000, blue: 0.0000, alpha: 0.0706) }, dark: { NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.1020) })
         static let accent = SwiftUI.Color.accentColor
         static let statusWarning = SwiftUI.Color(nsColor: NSColor.systemOrange)
+        static let statusPermission = SwiftUI.Color(nsColor: NSColor.systemOrange)
         static let statusDanger = SwiftUI.Color(nsColor: NSColor.systemRed)
         static let statusSuccess = SwiftUI.Color(nsColor: NSColor.systemGreen)
         static let diffAddedBg = dynamic(light: { NSColor(srgbRed: 0.1176, green: 0.6196, blue: 0.3529, alpha: 0.1020) }, dark: { NSColor(srgbRed: 0.1647, green: 0.7804, blue: 0.4392, alpha: 0.1333) })
@@ -186,6 +187,20 @@ enum DS {
         static let sidebarMinWidth: CGFloat = 200
         static let sidebarMaxWidth: CGFloat = 360
         static let resizeHandleWidth: CGFloat = 6
+        static let rightSidebarWidth: CGFloat = 280
+        static let rightSidebarMinWidth: CGFloat = 240
+        static let rightSidebarMaxWidth: CGFloat = 420
+        static let rightSidebarOverlayThreshold: CGFloat = 760
+        static let dualSidebarMinWidth: CGFloat = 1040
+        static let inspectorReadingMinWidth: CGFloat = 520
+        static let rightSidebarOverlayInset: CGFloat = 64
+        static let rightSidebarInlinePreviewHeight: CGFloat = 220
+        static let rightSidebarPreviewMinHeight: CGFloat = 112
+        static let rightSidebarIndicator: CGFloat = 6
+        static let workspacePreviewSheetWidth: CGFloat = 860
+        static let workspacePreviewSheetHeight: CGFloat = 600
+        static let workspacePreviewLineHeight: CGFloat = 20
+        static let workspacePreviewGutterWidth: CGFloat = 56
         static let readingMaxWidth: CGFloat = 720
         static let conversationBottomBuffer: CGFloat = 140
         static let trafficLightInset: CGFloat = 76
@@ -250,6 +265,11 @@ enum DS {
             lightOpacity1: 0.06, lightRadius1: 4, lightY1: 1,
             lightOpacity2: 0.0, lightRadius2: 0, lightY2: 0,
             darkOpacity1: 0.24, darkRadius1: 6, darkY1: 2
+        )
+        static let popover = ShadowSpec(
+            lightOpacity1: 0.08, lightRadius1: 3, lightY1: 1,
+            lightOpacity2: 0.10, lightRadius2: 16, lightY2: 5,
+            darkOpacity1: 0.36, darkRadius1: 16, darkY1: 6
         )
         static let floating = ShadowSpec(
             lightOpacity1: 0.08, lightRadius1: 2, lightY1: 1,

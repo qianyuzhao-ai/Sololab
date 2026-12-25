@@ -172,6 +172,9 @@ roles:
     status-warning:
       light: appkit.orange
       dark: appkit.orange
+    status-permission:
+      light: appkit.orange
+      dark: appkit.orange
     status-danger:
       light: appkit.red
       dark: appkit.red
@@ -324,6 +327,20 @@ roles:
     sidebar-min-width: 200
     sidebar-max-width: 360
     resize-handle-width: 6
+    right-sidebar-width: 280
+    right-sidebar-min-width: 240
+    right-sidebar-max-width: 420
+    right-sidebar-overlay-threshold: 760
+    dual-sidebar-min-width: 1040
+    inspector-reading-min-width: 520
+    right-sidebar-overlay-inset: 64
+    right-sidebar-inline-preview-height: 220
+    right-sidebar-preview-min-height: 112
+    right-sidebar-indicator: 6
+    workspace-preview-sheet-width: 860
+    workspace-preview-sheet-height: 600
+    workspace-preview-line-height: 20
+    workspace-preview-gutter-width: 56
     reading-max-width: 720
     conversation-bottom-buffer: 140
     traffic-light-inset: 76
@@ -386,6 +403,16 @@ roles:
       darkOpacity1: 0.24
       darkRadius1: 6
       darkY1: 2
+    shadow-popover:
+      lightOpacity1: 0.08
+      lightRadius1: 3
+      lightY1: 1
+      lightOpacity2: 0.10
+      lightRadius2: 16
+      lightY2: 5
+      darkOpacity1: 0.36
+      darkRadius1: 16
+      darkY1: 6
     shadow-floating:
       lightOpacity1: 0.08
       lightRadius1: 2
@@ -545,6 +572,12 @@ The menu bar and camera housing share a dark surface from **notch-top** to **not
 ## Screenshot Overlay & Translation Panels
 
 Screen capture freezes all displays behind **capture-scrim** outside the active selection, framing the crop with **capture-selection-border** and rendering live pixel dimensions and the 8x loupe HUD on **capture-hud-bg** with **capture-hud-ink**. Floating annotation toolbars and DeepSeek Flash translation cards use `DS.Glass.floating` with **screenshot-toolbar-height**, **screenshot-loupe-size**, **screenshot-handle-size**, **screenshot-swatch-dot**, **translation-card-width**, and **translation-card-max-height**.
+
+## Workspace Inspector
+
+The inspector uses **right-sidebar-width** between **right-sidebar-min-width** and **right-sidebar-max-width**. At **dual-sidebar-min-width** the two sidebars can coexist. Preserve **inspector-reading-min-width** for the transcript where possible. Below **right-sidebar-overlay-threshold** float the inspector with **glass-floating**, **shadow-popover** and **right-sidebar-overlay-inset** of exposed canvas.
+
+Use **right-sidebar-indicator** for quiet activity dots and **status-permission** for a pending approval. Size compact previews with **right-sidebar-inline-preview-height** and **right-sidebar-preview-min-height**. The wide reader uses **workspace-preview-sheet-width** and **workspace-preview-sheet-height**, with **workspace-preview-line-height** and **workspace-preview-gutter-width** for aligned source and diff rows.
 
 ## Session Summary Popover
 
