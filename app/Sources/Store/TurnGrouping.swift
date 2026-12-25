@@ -269,6 +269,10 @@ enum TurnGrouping {
         return lines.isEmpty
     }
 
+    static func toolStepID(turn: Int, offset: Int, toolID: String) -> String {
+        toolID.isEmpty ? "turn-\(turn)-b-\(offset)" : "turn-\(turn)-tool-\(toolID)-\(offset)"
+    }
+
     static func render(_ raw: RawTurn, running turnRunning: Bool) -> ConversationTurn {
         let turnID = "turn-\(raw.id)"
         var items: [TurnRenderItem] = []
@@ -298,7 +302,7 @@ enum TurnGrouping {
             case let .thought(text):
                 pendingSteps.append(.thought(id: itemID, text: text))
             case let .tool(tool):
-                pendingSteps.append(.tool(id: tool.id.isEmpty ? itemID : "\(turnID)-tool-\(tool.id)-\(bIdx)", item: tool))
+                pendingSteps.append(.tool(id: toolStepID(turn: raw.id, offset: bIdx, toolID: tool.id), item: tool))
             case let .decisionRecord(receipt):
                 pendingSteps.append(.decisionRecord(id: itemID, receipt: receipt))
             case let .pendingDecision(decision):

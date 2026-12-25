@@ -66,3 +66,81 @@ struct RightSidebarTests {
         #expect(wideRight)
     }
 }
+
+extension RightSidebarTests {
+    @Test func onlyContinuousSnapshotsProduceNetStats() throws {
+        func edit(_ path: String, _ old: String?, _ new: String) -> Block {
+            .tool(ToolItem(id: "repeat", kind: .edit, title: "编辑", diffs: [
+                FileDiff(path: path, oldText: old, newText: new)
+            ]))
+        }
+        let blocks: [Block] = [
+            .prompt("更改文件", []),
+            edit("./undo", "初始", "暂存"), edit("src/../src/a", "第 1 行\n", "第 2 行\n"),
+            edit("b", "func x()", "func x1()"), edit("c", nil, "c1"),
+            .prompt("继续", []), .prose("正在编辑"),
+            edit("file:///tmp/repo/src/a", "第 2 行\n", "第 1 行\n另加一行\n"),
+            edit("/tmp/repo/undo", "暂存", "初始"), edit("b", "func y()", "func y1()"), edit("c", "c1", "c2")
+        ]
+        let source = SessionOutlineBuilder.build(blocks: blocks, running: false, root: "/tmp/repo")
+        let changes = SessionChangesAggregator.aggregate(source.edits)
+        #expect(changes.map(\.path) == ["src/a", "b", "c", "undo"])
+        let net = try #require(changes.first)
+        #expect(net.stats == FileLineStats(added: 1, removed: 0))
+        #expect(net.edits.map(\.turn) == [0, 1])
+        #expect(net.edits.last?.stepID == "turn-1-tool-repeat-1")
+        #expect(net.netDiff?.oldText == "第 1 行\n")
+        for change in changes[1...2] {
+            #expect(change.stats == nil)
+            #expect(change.netDiff == nil)
+            #expect(change.edits.count == 2)
+        }
+        #expect(changes.last?.restored == true)
+        #expect(source.outline.turns.last?.activity == .changed(4))
+    }
+
+    @MainActor @Test func outlineUsesLatestPlanAgentsAndActualToolAnchors() async throws {
+        func agent(_ role: String, _ state: ToolStatus, _ step: String) -> Block {
+            .tool(ToolItem(id: "task", title: "Agent", subagent: SubagentSnapshot(
+                sessionId: "child", title: "Agent", role: role, status: state, recentSteps: [step]
+            )))
+        }
+        let blocks: [Block] = [
+            .note("会话前言"), .prompt("  第一行    描述  \n第二行", []),
+            .plan(PlanSnapshot(markdown: "旧计划")), agent("审阅", .pending, "检查"),
+            .tool(ToolItem(title: "失败", status: .failed)),
+            .prompt("", ["screenshot.png", "a.jpg"]), .plan(PlanSnapshot(entries: [
+                PlanEntry(content: "设计", status: .completed), PlanEntry(content: "实现", status: .inProgress)
+            ])), agent("审阅", .completed, "完成"),
+            .question("允许？", ["是"]), .prose("部分响应")
+        ]
+        let chat = Conversation("大纲", .codex, blocks)
+        chat.running = true
+        let cache = SessionInspectorCache()
+        let snapshot = await cache.read(chat.blocks, key: .init(chat: chat, root: nil))
+        let outline = snapshot.outline
+        #expect(outline.plan?.completedCount == 1)
+        #expect(outline.hasActivity)
+        #expect(outline.agents.count == 1)
+        #expect(outline.agents.first?.detail == "完成")
+        #expect(outline.agents.first?.active == false)
+        #expect(outline.turns.map(\.title) == ["第一行 描述", "screenshot.png 等 2 个附件"])
+        #expect(outline.turns.map(\.id) == [1, 2])
+        #expect(outline.turns.map(\.activity) == [.failure, .permission])
+        let items = try #require(TurnGrouping.build(blocks: blocks, isSessionRunning: true).last?.items)
+        let stepIDs = items.flatMap { item -> [String] in
+            if case let .processGroup(group) = item { return group.steps.map(\.id) }
+            return []
+        }
+        let stepID = try #require(outline.agents.first?.stepID)
+        #expect(stepIDs.contains(stepID))
+        chat.blocks[chat.blocks.count - 1] = .prose("部分响应，流式更新")
+        chat.bumpRevision()
+        let same = await cache.read(chat.blocks, key: .init(chat: chat, root: nil))
+        #expect(same.id == snapshot.id)
+        chat.blocks.append(.plan(PlanSnapshot(markdown: "  \n ")))
+        let cleared = await cache.read(chat.blocks, key: .init(chat: chat, root: nil))
+        #expect(cleared.outline.plan == nil)
+        #expect(!cleared.outline.hasActivity)
+    }
+}
