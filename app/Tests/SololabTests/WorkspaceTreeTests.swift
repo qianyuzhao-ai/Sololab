@@ -98,3 +98,61 @@ struct WorkspaceTreeTests {
         #expect(received == 1)
     }
 }
+
+extension WorkspaceTreeTests {
+    private actor PageCounts {
+        private(set) var values: [Int] = []
+        func append(_ count: Int) { values.append(count) }
+    }
+
+    @Test func singleLargeDirectoryStreamsBeforeLimitAndCancelsBetweenBatches() async throws {
+        let fixture = try InspectorFixture()
+        defer { fixture.remove() }
+        let limit = ProcessInfo.processInfo.environment["SOLOLAB_TEST_LARGE_TREE"] == "1"
+            ? WorkspaceDirectoryReader.indexLimit : 2_050
+        #expect(WorkspaceDirectoryReader.indexLimit == 20_000)
+        for n in 0...limit {
+            try Data().write(to: fixture.root.appendingPathComponent("sample-\(n).swift"))
+        }
+        let reader = try #require(WorkspaceDirectoryReader(path: fixture.root.path))
+        let pages = PageCounts()
+        let clock = ContinuousClock.now
+        let index = try await reader.index(showHidden: false, limit: limit) { partial in
+            await pages.append(partial.files.count)
+        }
+        let counts = await pages.values
+        #expect(counts.first.map { $0 < limit } == true)
+        #expect(index.truncated)
+        #expect(index.files.count == limit)
+        #expect(Set(index.files.map(\.path)).count == limit)
+        if limit == WorkspaceDirectoryReader.indexLimit {
+            print("工作区流式索引 \(limit) 条，首批 \(counts.first ?? 0) 条，耗时 \(ContinuousClock.now - clock)")
+        }
+        let task = Task {
+            try await reader.index(showHidden: false) { _ in
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+        }
+        do {
+            _ = try await task.value
+            Issue.record("取消后仍然完成了目录索引")
+        } catch is CancellationError {}
+    }
+
+    @Test func gitIgnoreChecksCanonicalDescendantsOfInternalDirectoryAlias() async throws {
+        let fixture = try InspectorFixture()
+        defer { fixture.remove() }
+        try fixture.repository()
+        try fixture.file(".gitignore", "src/ignored.txt\n")
+        try fixture.file("src/visible.txt")
+        try fixture.file("src/ignored.txt")
+        try FileManager.default.createSymbolicLink(at: fixture.root.appendingPathComponent("alias"),
+                                                   withDestinationURL: fixture.root.appendingPathComponent("src"))
+        let reader = try #require(WorkspaceDirectoryReader(path: fixture.root.path))
+        let loaded = try await reader.children(of: ["", "alias"])
+        #expect(loaded["alias"]?.filter { !$0.ignored }.map(\.path) == ["alias/visible.txt"])
+        let index = try await reader.index(showHidden: false)
+        #expect(index.files.contains { $0.path == "src/visible.txt" })
+        #expect(!index.files.contains { $0.path.hasPrefix("alias/") || $0.name == "ignored.txt" })
+    }
+}

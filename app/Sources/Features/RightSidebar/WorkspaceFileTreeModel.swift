@@ -130,18 +130,20 @@ import Observation
     // Cache visibility and ignore results only for expanded levels, including the root.
     private func rebuild() {
         var flat: [WorkspaceNode] = []
+        flat.reserveCapacity(nodes.count)
+        let open = expanded
         var kept: Set<String> = []
         func visit(_ path: String) {
             for node in children[path] ?? [] where node.visible(showHidden: showHidden) {
                 flat.append(node)
-                if node.isDirectory && expanded.contains(node.path) {
+                if node.isDirectory && open.contains(node.path) {
                     kept.insert(node.path)
                     visit(node.path)
                 }
             }
         }
         visit("")
-        for dir in expanded.union(children.keys).union(loading) where !dir.isEmpty && !kept.contains(dir) {
+        for dir in open.union(children.keys).union(loading) where !dir.isEmpty && !kept.contains(dir) {
             children.removeValue(forKey: dir)
             loads.removeValue(forKey: dir)?.cancel()
             loading.remove(dir)
