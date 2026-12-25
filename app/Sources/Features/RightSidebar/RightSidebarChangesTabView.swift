@@ -1,183 +1,294 @@
 import SwiftUI
 
 struct RightSidebarChangesTabView: View {
+    let tab: RightWorkbenchTab
     let controller: RightSidebarController
     let chat: Conversation
     let store: WorkbenchStore
+    let showTreeToggle: Bool
+    let isTreePresented: Bool
+    let toggleTree: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var selection: WorkspaceLineSelection?
+
+    private var selectedPath: String? {
+        controller.resolvedSelectedChangePath
+    }
 
     var body: some View {
-        VStack(spacing: DS.Space.sm) {
+        VStack(spacing: 0) {
+            subheader
+            Divider()
+            if controller.scope == .session {
+                sessionContent
+            } else {
+                InspectorWorkspaceContent(controller: controller, chat: chat, store: store) {
+                    gitContent
+                }
+            }
+            if let path = selectedPath, let selection {
+                let source: InspectorSource = controller.scope == .session ? .session : .git
+                let item = InspectorSelection(path: path, source: source)
+                let fragment = controller.scope == .session
+                    ? controller.selectedSessionChange?.fragment(at: selection.section, byEdit: controller.changesByEdit)
+                    : nil
+                WorkspaceSelectionBar(item: item, selection: selection, fragment: fragment,
+                                      controller: controller, chat: chat) {
+                    self.selection = nil
+                }
+                .padding(.horizontal, DS.Space.lg)
+                .padding(.vertical, DS.Space.sm)
+                .transition(.opacity)
+            }
+        }
+        .background(DS.Color.surfaceCanvas)
+        .onChange(of: controller.changesPreviewID) { selection = nil }
+        .onChange(of: controller.scope) { selection = nil }
+        .animation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduced), value: selection == nil)
+    }
+
+    private var subheader: some View {
+        HStack(spacing: DS.Space.sm) {
             HStack(spacing: DS.Space.xs) {
-                Picker("变更范围", selection: Binding(get: { controller.scope }, set: controller.setScope)) {
-                    Text("本会话改动").tag(InspectorScope.session)
-                    Text("Git 未提交").tag(InspectorScope.git)
+                Text(controller.workspaceName)
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Color.contentSecondary)
+                    .lineLimit(1)
+                Text("›")
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Color.contentTertiary)
+                Text("变更对比")
+                    .font(DS.Typography.captionMedium)
+                    .foregroundStyle(DS.Color.contentPrimary)
+                    .lineLimit(1)
+            }
+
+            Picker("变更范围", selection: Binding(
+                get: { controller.scope },
+                set: { controller.setScope($0) }
+            )) {
+                Text("本会话改动").tag(InspectorScope.session)
+                Text("Git 未提交").tag(InspectorScope.git)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+
+            if controller.scope == .git {
+                IconButton("arrow.clockwise", label: "刷新变更", size: .mini) {
+                    controller.refresh()
+                }
+                .disabled(controller.root == nil || controller.refreshingGit)
+            }
+
+            Spacer(minLength: DS.Space.xs)
+
+            if selectedPath != nil {
+                adjacentButton(-1)
+                adjacentButton(1)
+
+                Picker("对比排版", selection: Binding(
+                    get: { tab.splitDiff },
+                    set: { controller.setActiveTabSplitDiff($0) }
+                )) {
+                    Text("Unified").tag(false)
+                    Text("Split").tag(true)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                if controller.scope == .git {
-                    IconButton("arrow.clockwise", label: "刷新变更", size: .mini) { controller.refresh() }
-                        .disabled(controller.root == nil || controller.refreshingGit)
+                .fixedSize()
+
+                if let change = controller.selectedSessionChange,
+                   change.netDiff != nil, change.edits.count > 1 {
+                    IconButton(controller.changesByEdit ? "arrow.triangle.merge" : "clock.arrow.circlepath",
+                               label: controller.changesByEdit ? "查看净改动" : "按轮次查看", size: .mini) {
+                        controller.toggleChangesByEdit()
+                    }
+                }
+
+                if let path = selectedPath {
+                    IconButton("doc.text", label: "打开完整源文件标签", size: .mini) {
+                        controller.openFile(path, pin: true, mode: .raw)
+                    }
                 }
             }
-            .padding(.horizontal, DS.Space.md)
 
-            if controller.scope == .session {
-                if controller.session.changes.isEmpty {
-                    InspectorMessage("本会话暂无文件改动")
-                } else {
-                    let duplicates = controller.session.index.duplicateNames
-                    ScrollView {
-                        LazyVStack(spacing: DS.Space.xxs) {
-                            ForEach(controller.session.changes) { change in
-                                sessionRow(change, duplicates: duplicates)
-                            }
+            if showTreeToggle {
+                IconButton("sidebar.trailing", label: isTreePresented ? "收起工作区目录树" : "展开工作区目录树", size: .mini) {
+                    toggleTree()
+                }
+            }
+        }
+        .padding(.horizontal, DS.Space.lg)
+        .frame(height: DS.Size.workbenchSubheaderHeight)
+    }
+
+    private func adjacentButton(_ delta: Int) -> some View {
+        let next = controller.adjacentChange(delta)
+        let forward = delta > 0
+        let label = forward ? "下一个改动文件" : "上一个改动文件"
+        return IconButton(forward ? "chevron.right" : "chevron.left", label: label, size: .mini) {
+            if let next { controller.selectChangeFile(next) }
+        }
+        .disabled(next == nil)
+        .help(next.map { "\(label)  \($0)" } ?? label)
+    }
+
+    @ViewBuilder private var sessionContent: some View {
+        if controller.session.changes.isEmpty {
+            InspectorMessage("本会话暂无文件改动")
+        } else {
+            let duplicates = controller.session.index.duplicateNames
+            VStack(spacing: 0) {
+                ScrollView(.horizontal) {
+                    HStack(spacing: DS.Space.xs) {
+                        ForEach(controller.session.changes) { change in
+                            sessionFileChip(change, duplicates: duplicates)
                         }
-                        .padding(.horizontal, DS.Space.sm)
                     }
-                    .scrollEdgeEffectStyle(.soft, for: .all)
+                    .padding(.horizontal, DS.Space.lg)
+                    .padding(.vertical, DS.Space.sm)
                 }
-            } else {
-                InspectorWorkspaceContent(controller: controller, chat: chat, store: store) {
-                    gitList
-                }
+                .background(DS.Color.surfaceShell)
+                Divider()
+                diffStage
             }
         }
     }
 
-    private func sessionRow(_ change: SessionFileChange, duplicates: Set<String>) -> some View {
+    @ViewBuilder private var gitContent: some View {
+        switch controller.git {
+        case .idle:
+            ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .notARepository:
+            InspectorMessage("当前目录未初始化 Git 仓库")
+        case let .unavailable(message):
+            InspectorMessage(message)
+        case let .files(files) where files.isEmpty:
+            InspectorMessage("没有未提交的改动")
+        case let .files(files):
+            let duplicates = controller.gitIndex.duplicateNames
+            let sessionPaths = controller.session.index.positions
+            VStack(spacing: 0) {
+                ScrollView(.horizontal) {
+                    HStack(spacing: DS.Space.xs) {
+                        ForEach(files) { file in
+                            gitFileChip(file, duplicates: duplicates, inSession: sessionPaths[file.path] != nil)
+                        }
+                    }
+                    .padding(.horizontal, DS.Space.lg)
+                    .padding(.vertical, DS.Space.sm)
+                }
+                .background(DS.Color.surfaceShell)
+                Divider()
+                diffStage
+            }
+        }
+    }
+
+    private func sessionFileChip(_ change: SessionFileChange, duplicates: Set<String>) -> some View {
+        let active = selectedPath == change.path
         let item = InspectorSelection(path: change.path, source: .session)
         let step = change.edits.last?.stepID
-        return SidebarRow(
-            InspectorLabel.file(change.path, duplicates: duplicates), selected: controller.selection == item,
-            muted: change.restored, density: .compact, truncation: .middle, action: { controller.select(item) }
-        ) {
-            Image(systemName: change.restored ? "arrow.uturn.backward" : "doc.text")
-                .font(DS.Typography.caption)
-                .foregroundStyle(DS.Color.contentSecondary)
-        } trailing: {
-            HStack(spacing: DS.Space.xxs) {
+        return Button {
+            controller.selectChangeFile(change.path)
+        } label: {
+            HStack(spacing: DS.Space.xs) {
+                WorkspaceFileIcon(name: (change.path as NSString).lastPathComponent,
+                                  isDirectory: false, isExpanded: false, isSymbolic: false, muted: change.restored)
+                Text(InspectorLabel.file(change.path, duplicates: duplicates))
+                    .font(active ? DS.Typography.controlMedium : DS.Typography.control)
+                    .foregroundStyle(change.restored ? DS.Color.contentTertiary : (active ? DS.Color.contentPrimary : DS.Color.contentSecondary))
+                    .lineLimit(1)
                 if change.restored {
-                    Text("已还原").font(DS.Typography.caption).foregroundStyle(DS.Color.contentTertiary)
+                    Text("已还原")
+                        .font(DS.Typography.caption)
+                        .foregroundStyle(DS.Color.contentTertiary)
                 } else if let stats = change.stats {
                     DiffStatLabel(added: stats.added, removed: stats.removed)
                 } else {
-                    Text("\(change.edits.count) 处改动")
-                        .monospacedDigit()
+                    Text("\(change.edits.count) 处")
                         .font(DS.Typography.caption)
+                        .monospacedDigit()
                         .foregroundStyle(DS.Color.contentSecondary)
                 }
-                if let step {
-                    IconButton("scope", label: "定位最近一次编辑", size: .mini) {
-                        controller.navigation.go(to: .tool(step))
-                    }
-                }
-                InspectorReferenceButton(item: item, controller: controller, chat: chat)
             }
+            .padding(.horizontal, DS.Space.md)
+            .frame(height: DS.Size.controlSm)
+            .background(
+                active ? DS.Color.surfaceRaised : DS.Color.surfaceSunken,
+                in: .rect(cornerRadius: DS.Radius.sm)
+            )
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .help(change.path)
         .contextMenu { InspectorFileMenu(item: item, controller: controller, chat: chat, stepID: step) }
     }
 
-    @ViewBuilder private var gitList: some View {
-        switch controller.git {
-        case .idle: ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .notARepository: InspectorMessage("当前目录未初始化 Git 仓库")
-        case let .unavailable(message): InspectorMessage(message)
-        case let .files(files) where files.isEmpty: InspectorMessage("没有未提交的改动")
-        case let .files(files):
-            let duplicates = controller.gitIndex.duplicateNames
-            let sessionPaths = controller.session.index.positions
-            ScrollView {
-                LazyVStack(spacing: DS.Space.xxs) {
-                    ForEach(files) { file in
-                        gitRow(file, duplicates: duplicates, inSession: sessionPaths[file.path] != nil)
-                    }
-                }
-                .padding(.horizontal, DS.Space.sm)
-            }
-            .scrollEdgeEffectStyle(.soft, for: .all)
-        }
-    }
-
-    private func gitRow(_ file: GitFileChange, duplicates: Set<String>, inSession: Bool) -> some View {
+    private func gitFileChip(_ file: GitFileChange, duplicates: Set<String>, inSession: Bool) -> some View {
+        let active = selectedPath == file.path
         let item = InspectorSelection(path: file.path, source: .git)
         let tooltip = [file.status.title, file.originalPath, file.path, inSession ? "本对话" : nil]
             .compactMap { $0 }.joined(separator: " · ")
-        return SidebarRow(
-            InspectorLabel.file(file.path, duplicates: duplicates), selected: controller.selection == item, density: .compact,
-            truncation: .middle, action: { controller.select(item) }
-        ) {
-            Text(file.status.rawValue)
-                .font(DS.Typography.code)
-                .foregroundStyle(file.status == .conflicted ? DS.Color.statusDanger : DS.Color.contentSecondary)
-                .accessibilityLabel(file.status.title)
-            if inSession { InspectorDot(color: DS.Color.contentTertiary, label: "本对话") }
-        } trailing: {
-            HStack(spacing: DS.Space.xxs) {
-                if let stats = file.stats { DiffStatLabel(added: stats.added, removed: stats.removed) }
-                InspectorReferenceButton(item: item, controller: controller, chat: chat)
-                    .disabled(file.status == .deleted)
+        return Button {
+            controller.selectChangeFile(file.path)
+        } label: {
+            HStack(spacing: DS.Space.xs) {
+                WorkspaceFileIcon(name: (file.path as NSString).lastPathComponent,
+                                  isDirectory: false, isExpanded: false, isSymbolic: false)
+                Text(InspectorLabel.file(file.path, duplicates: duplicates))
+                    .font(active ? DS.Typography.controlMedium : DS.Typography.control)
+                    .foregroundStyle(active ? DS.Color.contentPrimary : DS.Color.contentSecondary)
+                    .lineLimit(1)
+                if inSession {
+                    InspectorDot(color: DS.Color.accent, label: "本对话")
+                }
+                if let stats = file.stats {
+                    DiffStatLabel(added: stats.added, removed: stats.removed)
+                } else {
+                    Text(file.status.rawValue)
+                        .font(DS.Typography.code)
+                        .foregroundStyle(file.status == .conflicted ? DS.Color.statusDanger : DS.Color.contentSecondary)
+                }
             }
+            .padding(.horizontal, DS.Space.md)
+            .frame(height: DS.Size.controlSm)
+            .background(
+                active ? DS.Color.surfaceRaised : DS.Color.surfaceSunken,
+                in: .rect(cornerRadius: DS.Radius.sm)
+            )
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .help(tooltip)
         .contextMenu { InspectorFileMenu(item: item, controller: controller, chat: chat) }
     }
-}
 
-enum InspectorLabel {
-    static func file(_ value: String, duplicates: Set<String>) -> String {
-        let name = (value as NSString).lastPathComponent
-        return path(duplicates.contains(name) ? value : name)
-    }
-
-    static func path(_ path: String) -> String {
-        path.count <= 48 ? path : String(path.prefix(16)) + "…" + String(path.suffix(31))
-    }
-}
-
-struct InspectorMessage: View {
-    let message: String
-    init(_ message: String) { self.message = message }
-
-    var body: some View {
-        Text(message)
-            .font(DS.Typography.control)
-            .foregroundStyle(DS.Color.contentSecondary)
-            .multilineTextAlignment(.center)
-            .padding(DS.Space.lg)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-struct InspectorWorkspaceContent<Content: View>: View {
-    let controller: RightSidebarController
-    let chat: Conversation
-    let store: WorkbenchStore
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        let missing = controller.missing
-        if controller.workspace?.path == nil || missing {
-            VStack(spacing: DS.Space.lg) {
-                Image(systemName: missing ? "folder.badge.questionmark" : "folder")
-                    .font(DS.Typography.metric)
-                    .foregroundStyle(missing ? DS.Color.statusWarning : DS.Color.contentTertiary)
-                Text(missing ? "原项目目录不可访问" : "未绑定工作目录")
-                    .font(DS.Typography.control)
-                    .foregroundStyle(DS.Color.contentSecondary)
-                ActionButton(missing ? "重新定位目录" : "绑定项目目录", systemImage: "folder.badge.plus") {
-                    guard let url = chooseProjectDirectory() else { return }
-                    store.bindWorkspace(url, to: chat)
-                    // Relocating back to the same path may leave the store's path unchanged.
-                    if controller.missing { controller.refresh() }
+    @ViewBuilder private var diffStage: some View {
+        if let path = selectedPath {
+            let source: InspectorSource = controller.scope == .session ? .session : .git
+            let item = InspectorSelection(path: path, source: source)
+            if let preview = controller.changesPreview {
+                switch preview {
+                case let .diff(sections):
+                    WorkspaceDiffReader(sections: sections, split: tab.splitDiff, selection: $selection) { step in
+                        controller.jumpToTranscript(.tool(step))
+                    }
+                    .id(controller.changesPreviewID)
+                    .padding(.horizontal, DS.Space.md)
+                    .padding(.top, DS.Space.sm)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                default:
+                    InspectorMediaView(preview: preview) { controller.open(item, reveal: true) }
                 }
+            } else {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .padding(DS.Space.lg)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if controller.root == nil {
-            ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            content()
+            InspectorMessage("选择上方改动文件查看差异")
         }
     }
 }

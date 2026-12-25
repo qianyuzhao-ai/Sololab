@@ -6,10 +6,19 @@ private struct MarkdownWorkspaceRootKey: EnvironmentKey {
     static let defaultValue: String? = nil
 }
 
+private struct OpenWorkspaceFileKey: EnvironmentKey {
+    static let defaultValue: (@MainActor (WorkspaceFileLink) -> Void)? = nil
+}
+
 extension EnvironmentValues {
     var markdownWorkspaceRoot: String? {
         get { self[MarkdownWorkspaceRootKey.self] }
         set { self[MarkdownWorkspaceRootKey.self] = newValue }
+    }
+
+    var openWorkspaceFile: (@MainActor (WorkspaceFileLink) -> Void)? {
+        get { self[OpenWorkspaceFileKey.self] }
+        set { self[OpenWorkspaceFileKey.self] = newValue }
     }
 }
 

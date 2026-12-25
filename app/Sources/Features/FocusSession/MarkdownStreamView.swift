@@ -2,6 +2,7 @@ import SwiftUI
 
 struct MarkdownStreamView: View {
     @Environment(\.markdownWorkspaceRoot) private var workspaceRoot
+    @Environment(\.openWorkspaceFile) private var openWorkspaceFile
     let text: String
     var isStreaming: Bool = false
 
@@ -16,6 +17,7 @@ struct MarkdownStreamView: View {
                     workspaceRoot: workspaceRoot
                 )
                 .equatable()
+                .id("md-block-\(index)")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -24,7 +26,11 @@ struct MarkdownStreamView: View {
                 guard let safe = WorkspaceFileLink.resolve(url: url, workspaceRoot: workspaceRoot) else {
                     return .discarded
                 }
-                safe.openInDefaultEditor()
+                if let openWorkspaceFile {
+                    openWorkspaceFile(safe)
+                } else {
+                    safe.openInDefaultEditor()
+                }
                 return .handled
             }
             return .systemAction

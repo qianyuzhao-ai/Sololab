@@ -6,55 +6,94 @@ struct RightSidebarView: View {
     let chat: Conversation
     let settings: AppSettings
     @Bindable var controller: RightSidebarController
+    let layout: RightSidebarLayout
+    var detailWidth: CGFloat? = nil
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @FocusState private var selectionFocused: Bool
+    @State private var lastTabClick: (id: String, instant: ContinuousClock.Instant)?
 
     private var context: InspectorWorkspace {
         let folder = chat.project.flatMap { name in store.workspaceProjects.first { $0.name == name } }
-        return InspectorWorkspace(chatID: chat.id, path: store.resolvedWorkspacePath(for: chat),
-                                  missing: folder?.directoryMissing == true)
+        return InspectorWorkspace(
+            chatID: chat.id,
+            path: store.resolvedWorkspacePath(for: chat),
+            missing: folder?.directoryMissing == true
+        )
     }
 
     var body: some View {
         let key = SessionInspectorCache.Key(chat: chat, root: context.path)
         GeometryReader { proxy in
+            let effectiveDetailWidth = detailWidth ?? layout.windowWidth
+            let canShowTree = layout.embeddedTreeVisible(
+                preferred: true,
+                rightPresented: true,
+                userMaximized: controller.isPanelMaximized,
+                detailWidth: effectiveDetailWidth
+            )
+            let treeVisible = layout.embeddedTreeVisible(
+                preferred: settings.isEmbeddedTreePresented,
+                rightPresented: true,
+                userMaximized: controller.isPanelMaximized,
+                detailWidth: effectiveDetailWidth
+            )
+            let maxTreeWidth = layout.embeddedTreeMaxWidth(panelWidth: proxy.size.width)
+            let renderedTreeWidth = layout.embeddedTreeWidth(preferred: settings.embeddedTreeWidth,
+                                                             panelWidth: proxy.size.width)
+
             VStack(spacing: 0) {
-                tabs
-                content
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .clipped()
+                tabBar
+                Divider()
+                HStack(spacing: 0) {
+                    activeStage(showTreeToggle: canShowTree, isTreePresented: treeVisible)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .clipped()
+
+                    if treeVisible {
+                        InspectorResizeHandle(
+                            axis: .horizontal,
+                            value: renderedTreeWidth,
+                            limits: DS.Size.embeddedTreeMinWidth...maxTreeWidth
+                        ) {
+                            settings.embeddedTreeWidth = $0
+                        }
+                        RightSidebarFilesTabView(
+                            controller: controller,
+                            chat: chat,
+                            store: store,
+                            settings: settings
+                        )
+                        .frame(width: renderedTreeWidth)
+                        .transition(reduced ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+
                 if let notice = controller.notice {
                     Text(notice)
                         .font(DS.Typography.caption)
                         .foregroundStyle(DS.Color.contentSecondary)
-                        .padding(DS.Space.md)
-                }
-                if let selection = controller.selection {
-                    RightSidebarPreviewView(item: selection, controller: controller, chat: chat,
-                                            maxHeight: proxy.size.height * 0.6)
-                        .transition(reduced ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                        .padding(.horizontal, DS.Space.lg)
+                        .padding(.vertical, DS.Space.xs)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(DS.Color.surfaceShell)
                 }
             }
-            .animation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduced), value: controller.selection == nil)
+            .onChange(of: treeVisible, initial: true) { _, visible in
+                controller.setTreeVisible(visible)
+            }
         }
+        .background(DS.Color.surfaceCanvas)
         .clipped()
-        .focusable()
-        .focusEffectDisabled()
-        .focused($selectionFocused)
-        .onKeyPress(.space) {
-            guard controller.selection != nil, !(NSApp.keyWindow?.firstResponder is NSTextView) else { return .ignored }
-            controller.showingReader = true
-            return .handled
-        }
-        .onChange(of: controller.selection) { _, selected in
-            if selected != nil && !controller.showingReader { selectionFocused = true }
-        }
         .onChange(of: context, initial: true) { _, value in
-            controller.bind(value, tab: settings.rightSidebarTab, hidden: settings.showHiddenWorkspaceFiles,
-                            active: NSApp.isActive)
+            controller.bind(
+                value,
+                hidden: settings.showHiddenWorkspaceFiles,
+                treeVisible: settings.isEmbeddedTreePresented,
+                active: NSApp.isActive
+            )
         }
         .task(id: key) { await controller.updateSession(chat, key: key) }
-        .onChange(of: settings.rightSidebarTab) { _, tab in controller.selectTab(tab) }
         .onChange(of: settings.showHiddenWorkspaceFiles) { _, value in controller.setHidden(value) }
         .onChange(of: chat.running) { running, now in if running && !now { controller.refresh() } }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -64,62 +103,214 @@ struct RightSidebarView: View {
             controller.setActive(false)
         }
         .onDisappear { controller.close() }
-        .sheet(isPresented: $controller.showingReader, onDismiss: { controller.readerDismissed(chat: chat) }) {
-            WorkspacePreviewSheet(controller: controller, chat: chat)
-        }
         .accessibilityIdentifier("workspace-inspector")
     }
 
-    @ViewBuilder private var content: some View {
-        switch settings.rightSidebarTab {
-        case .changes: RightSidebarChangesTabView(controller: controller, chat: chat, store: store)
-        case .files: RightSidebarFilesTabView(controller: controller, chat: chat, store: store, settings: settings)
+    private var tabBar: some View {
+        let duplicates = controller.tabs.duplicateFileNames
+        return HStack(spacing: DS.Space.xs) {
+            ScrollView(.horizontal) {
+                HStack(spacing: DS.Space.xxs) {
+                    ForEach(controller.tabs.tabs) { tab in
+                        tabPill(tab, duplicates: duplicates)
+                    }
+                    IconButton("plus", label: "新建标签页", size: .mini) {
+                        withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduced)) {
+                            controller.openNewTab()
+                        }
+                    }
+                    .help("新建标签页")
+                    .accessibilityIdentifier("workbench-new-tab")
+                }
+                .padding(.horizontal, DS.Space.sm)
+            }
+            .scrollIndicators(.hidden)
+
+            HStack(spacing: DS.Space.xxs) {
+                if layout.tier == .maximizedPanel {
+                    ActionButton("返回对话", systemImage: "bubble.left", variant: .secondary, size: .compact) {
+                        withAnimation(DS.Motion.resolved(DS.Motion.panel, reduceMotion: reduced)) {
+                            settings.isRightSidebarPresented = false
+                        }
+                    }
+                } else {
+                    let maximized = controller.isPanelMaximized
+                    IconButton(
+                        maximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                        label: maximized ? "还原左右分栏" : "最大化右侧工作台",
+                        size: .mini
+                    ) {
+                        withAnimation(DS.Motion.resolved(DS.Motion.panel, reduceMotion: reduced)) {
+                            controller.isPanelMaximized.toggle()
+                        }
+                    }
+                    .help(maximized ? "还原左右分栏" : "最大化右侧工作台")
+                }
+            }
+            .padding(.trailing, DS.Space.sm)
+        }
+        .frame(height: DS.Size.workbenchTabbarHeight)
+        .background(DS.Color.surfaceShell)
+    }
+
+    private func tabPill(_ tab: RightWorkbenchTab, duplicates: Set<String>) -> some View {
+        let selected = controller.tabs.activeID == tab.id
+        let title = tab.displayTitle(duplicates: duplicates)
+        return HStack(spacing: DS.Space.xxs) {
+            Button {
+                handleTabClick(tab)
+            } label: {
+                HStack(spacing: DS.Space.xs) {
+                    tabLeadingIcon(tab)
+                    Text(title)
+                        .font(selected ? DS.Typography.controlMedium : DS.Typography.control)
+                        .italic(!tab.isPinned)
+                        .foregroundStyle(selected ? DS.Color.contentPrimary : DS.Color.contentSecondary)
+                        .lineLimit(1)
+                    tabTrailingBadge(tab)
+                }
+                .padding(.leading, DS.Space.sm)
+                .padding(.trailing, DS.Space.xxs)
+                .frame(height: DS.Size.controlSm)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+
+            IconButton("xmark", label: "关闭 \(title)", size: .mini) {
+                withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduced)) {
+                    controller.closeTab(tab.id)
+                }
+            }
+        }
+        .padding(.trailing, DS.Space.xxs)
+        .background {
+            if selected {
+                RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
+                    .fill(DS.Color.surfaceCanvas)
+                    .dsShadow(DS.Shadow.canvas)
+            }
+        }
+        .help(tab.filePath.map { !$0.isEmpty && !tab.isPinned ? "\($0)（临时预览，双击固定）" : $0 } ?? title)
+        .contextMenu {
+            if !tab.isPinned {
+                Button("固定标签页") { controller.pinTab(tab.id) }
+                Divider()
+            }
+            Button("关闭标签页") { controller.closeTab(tab.id) }
+            if controller.tabs.tabs.count > 1 {
+                Button("关闭其他标签页") { controller.closeOtherTabs(keeping: tab.id) }
+                Button("全部关闭") { controller.closeAllTabs() }
+            }
+        }
+        .accessibilityIdentifier("workbench-tab-\(tab.id)")
+    }
+
+    @ViewBuilder private func tabLeadingIcon(_ tab: RightWorkbenchTab) -> some View {
+        switch tab.kind {
+        case .newTab:
+            Image(systemName: "plus")
+                .font(DS.Typography.caption)
+                .foregroundStyle(DS.Color.accent)
+        case let .file(path):
+            WorkspaceFileIcon(name: (path as NSString).lastPathComponent,
+                              isDirectory: false, isExpanded: false, isSymbolic: false)
+        case .changes:
+            Image(systemName: "plus.forwardslash.minus")
+                .font(DS.Typography.caption)
+                .foregroundStyle(DS.Color.accent)
         case .outline:
-            RightSidebarOutlineTabView(outline: controller.session.outline, navigation: controller.navigation,
-                                       openPlan: controller.showPlan, jump: controller.navigation.go)
+            Image(systemName: "list.bullet.indent")
+                .font(DS.Typography.caption)
+                .foregroundStyle(DS.Color.accent)
         }
     }
 
-    private var tabs: some View {
-        HStack(spacing: DS.Space.xxs) {
-            ForEach(RightSidebarTab.allCases, id: \.self) { tab in
-                let selected = settings.rightSidebarTab == tab
-                Button {
-                    withAnimation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduced)) {
-                        settings.rightSidebarTab = tab
-                    }
-                } label: {
-                    HStack(spacing: DS.Space.xs) {
-                        Text(tab.title)
-                            .font(selected ? DS.Typography.controlSemibold : DS.Typography.control)
-                            .foregroundStyle(selected ? DS.Color.contentPrimary : DS.Color.contentSecondary)
-                        if tab == .changes && controller.count > 0 {
-                            Text("\(controller.count)")
-                                .monospacedDigit()
-                                .font(DS.Typography.caption)
-                                .foregroundStyle(DS.Color.contentSecondary)
-                        } else if tab == .outline && controller.session.outline.hasActivity {
-                            InspectorDot(color: DS.Color.accent, label: "有正在进行的任务")
-                        }
-                    }
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, minHeight: DS.Size.controlSm)
-                    .contentShape(Rectangle())
-                    .background {
-                        if selected {
-                            RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
-                                .fill(DS.Color.surfaceRaised)
-                        }
-                    }
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .accessibilityIdentifier("inspector-tab-" + tab.rawValue)
+    @ViewBuilder private func tabTrailingBadge(_ tab: RightWorkbenchTab) -> some View {
+        switch tab.kind {
+        case .changes where controller.totalChangeCount > 0:
+            Text("\(controller.totalChangeCount)")
+                .font(DS.Typography.caption)
+                .monospacedDigit()
+                .foregroundStyle(DS.Color.contentSecondary)
+        case .outline where controller.session.outline.hasActivity:
+            InspectorDot(color: DS.Color.accent, label: "有正在进行的任务")
+        default:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder private func activeStage(showTreeToggle: Bool, isTreePresented: Bool) -> some View {
+        let toggleAction = {
+            withAnimation(DS.Motion.resolved(DS.Motion.panel, reduceMotion: reduced)) {
+                settings.isEmbeddedTreePresented.toggle()
             }
         }
-        .padding(DS.Space.xxs)
-        .background(DS.Color.surfaceSunken, in: .rect(cornerRadius: DS.Radius.sm))
-        .padding(.horizontal, DS.Space.md)
-        .frame(height: DS.Size.barTop)
+        if let activeTab = controller.tabs.activeTab {
+            switch activeTab.kind {
+            case .newTab:
+                NewTabLaunchpadView(
+                    controller: controller,
+                    chat: chat,
+                    store: store,
+                    isEmptyPanel: false,
+                    showTreeToggle: showTreeToggle,
+                    isTreePresented: isTreePresented,
+                    toggleTree: toggleAction
+                )
+            case let .file(path):
+                WorkspaceFilePreviewTabView(
+                    tab: activeTab,
+                    path: path,
+                    controller: controller,
+                    chat: chat,
+                    showTreeToggle: showTreeToggle,
+                    isTreePresented: isTreePresented,
+                    toggleTree: toggleAction
+                )
+            case .changes:
+                RightSidebarChangesTabView(
+                    tab: activeTab,
+                    controller: controller,
+                    chat: chat,
+                    store: store,
+                    showTreeToggle: showTreeToggle,
+                    isTreePresented: isTreePresented,
+                    toggleTree: toggleAction
+                )
+            case .outline:
+                RightSidebarOutlineTabView(
+                    outline: controller.session.outline,
+                    navigation: controller.navigation,
+                    workspaceRoot: controller.root,
+                    showTreeToggle: showTreeToggle,
+                    isTreePresented: isTreePresented,
+                    toggleTree: toggleAction,
+                    openFile: { path in controller.openFile(path, pin: true) },
+                    jump: controller.jumpToTranscript
+                )
+            }
+        } else {
+            NewTabLaunchpadView(
+                controller: controller,
+                chat: chat,
+                store: store,
+                isEmptyPanel: true,
+                showTreeToggle: showTreeToggle,
+                isTreePresented: isTreePresented,
+                toggleTree: toggleAction
+            )
+        }
+    }
+
+    private func handleTabClick(_ tab: RightWorkbenchTab) {
+        let now = ContinuousClock.now
+        if let lastTabClick, lastTabClick.id == tab.id, now - lastTabClick.instant <= .milliseconds(350) {
+            self.lastTabClick = nil
+            if !tab.isPinned { controller.pinTab(tab.id) }
+        } else {
+            self.lastTabClick = (tab.id, now)
+            controller.activateTab(tab.id)
+        }
     }
 }

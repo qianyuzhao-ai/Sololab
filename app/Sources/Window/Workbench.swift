@@ -46,13 +46,10 @@ struct Workbench: View {
             layout.resize(to: width)
         }
         .onChange(of: settings.isRightSidebarPresented) { _, presented in
-            if !presented { inspector.close() }
-        }
-        .onChange(of: inspector.navigation.request) { _, request in
-            if request != nil && layout.mode == .drawer { presentInspector(false) }
-        }
-        .onChange(of: inspector.insertionID) {
-            if layout.mode == .drawer { presentInspector(false) }
+            if !presented {
+                layout.resetWorkbenchOverrides()
+                inspector.close()
+            }
         }
         .preferredColorScheme(settings.colorScheme)
         .animation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduced), value: store.launchStatus)
@@ -172,9 +169,12 @@ struct Workbench: View {
                                 engine: engine,
                                 showGitChanges: {
                                     withAnimation(DS.Motion.resolved(DS.Motion.panel, reduceMotion: reduced)) {
-                                        inspector.showGitChanges(from: sessionSummary, chat: current,
-                                                                 path: store.resolvedWorkspacePath(for: current),
-                                                                 settings: settings)
+                                        inspector.showGitChanges(
+                                            from: sessionSummary,
+                                            chat: current,
+                                            path: store.resolvedWorkspacePath(for: current),
+                                            settings: settings
+                                        )
                                     }
                                 }
                             )
@@ -200,9 +200,6 @@ struct Workbench: View {
             Group {
                 dynamicShortcutButton(for: .toggleSidebar) { toggleSidebar() }
                 dynamicShortcutButton(for: .toggleRightSidebar) { presentInspector(!settings.isRightSidebarPresented) }
-                if layout.mode == .drawer && settings.isRightSidebarPresented && !inspector.showingReader {
-                    Button("") { presentInspector(false) }.keyboardShortcut(.cancelAction)
-                }
                 dynamicShortcutButton(for: .toggleSessionSummary) {
                     sessionSummary.toggle(
                         for: current,
@@ -280,11 +277,24 @@ struct Workbench: View {
 
     private var leftVisibility: Binding<NavigationSplitViewVisibility> {
         Binding(
-            get: { layout.leftVisible(rightPresented: settings.isRightSidebarPresented) ? .all : .detailOnly },
+            get: {
+                layout.leftVisible(
+                    rightPresented: settings.isRightSidebarPresented,
+                    userMaximized: inspector.isPanelMaximized
+                ) ? .all : .detailOnly
+            },
             set: { value in
                 let visible = value != .detailOnly
-                guard visible != layout.leftVisible(rightPresented: settings.isRightSidebarPresented) else { return }
-                settings.isRightSidebarPresented = layout.setLeft(visible, rightPresented: settings.isRightSidebarPresented)
+                let currentlyVisible = layout.leftVisible(
+                    rightPresented: settings.isRightSidebarPresented,
+                    userMaximized: inspector.isPanelMaximized
+                )
+                guard visible != currentlyVisible else { return }
+                settings.isRightSidebarPresented = layout.setLeft(
+                    visible,
+                    rightPresented: settings.isRightSidebarPresented,
+                    userMaximized: inspector.isPanelMaximized
+                )
             }
         )
     }
@@ -303,52 +313,49 @@ struct Workbench: View {
 
     private var detail: some View {
         GeometryReader { geometry in
-            let drawer = layout.mode == .drawer
-            let width = layout.panelWidth(preferred: settings.rightSidebarWidth, detailWidth: geometry.size.width)
             let presented = settings.isRightSidebarPresented
-            ZStack(alignment: .trailing) {
-                conversation
-                    .padding(.trailing, presented && !drawer ? width : 0)
+            let maximized = layout.isPanelMaximized(rightPresented: presented, userMaximized: inspector.isPanelMaximized)
+            let treeVisible = layout.embeddedTreeVisible(
+                preferred: settings.isEmbeddedTreePresented,
+                rightPresented: presented,
+                userMaximized: inspector.isPanelMaximized,
+                detailWidth: geometry.size.width
+            )
+            let maxChatWidth = layout.conversationMaxWidth(detailWidth: geometry.size.width, treeVisible: treeVisible)
+            let chatWidth = layout.conversationWidth(
+                preferred: settings.conversationSplitWidth,
+                detailWidth: geometry.size.width,
+                treeVisible: treeVisible
+            )
 
-                if drawer && presented {
-                    Button {
-                        presentInspector(false)
-                    } label: {
-                        Rectangle()
-                            .fill(DS.Color.surfaceHover)
-                            .contentShape(Rectangle())
+            HStack(spacing: 0) {
+                if !maximized {
+                    conversation
+                        .frame(width: presented ? chatWidth : nil)
+                }
+
+                if presented && !maximized {
+                    InspectorResizeHandle(
+                        axis: .horizontal,
+                        value: chatWidth,
+                        limits: DS.Size.conversationSplitMinWidth...maxChatWidth,
+                        invertDelta: true
+                    ) {
+                        settings.conversationSplitWidth = $0
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("关闭右侧栏")
-                    .transition(.opacity)
                 }
 
                 if presented {
-                    RightSidebarView(store: store, chat: current, settings: settings, controller: inspector)
-                        .padding(.leading, drawer ? 0 : DS.Size.resizeHandleWidth)
-                        .frame(width: width)
-                        .background {
-                            if drawer {
-                                let surface = RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
-                                Color.clear
-                                    .dsGlass(DS.Glass.floating, in: surface)
-                                    .background(DS.Color.surfaceRaised, in: surface)
-                                    .dsShadow(DS.Shadow.popover)
-                            } else {
-                                DS.Color.surfaceShell
-                            }
-                        }
-                        .overlay(alignment: .leading) {
-                            if !drawer {
-                                let maximum = layout.panelWidth(preferred: DS.Size.rightSidebarMaxWidth,
-                                                                detailWidth: geometry.size.width)
-                                InspectorResizeHandle(axis: .horizontal, value: width,
-                                                      limits: DS.Size.rightSidebarMinWidth...maximum) {
-                                    settings.rightSidebarWidth = $0
-                                }
-                            }
-                        }
-                        .transition(reduced ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+                    RightSidebarView(
+                        store: store,
+                        chat: current,
+                        settings: settings,
+                        controller: inspector,
+                        layout: layout,
+                        detailWidth: geometry.size.width
+                    )
+                    .frame(minWidth: maximized ? 0 : DS.Size.rightPanelMinWidth, maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(reduced ? .opacity : .move(edge: .trailing).combined(with: .opacity))
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
@@ -370,13 +377,18 @@ struct Workbench: View {
             showScreenshotButton: settings.screenshotShowComposerButton,
             onTriggerScreenshot: onTriggerScreenshot
         )
-            .environment(settings)
-            .id(current.id)
-            .transition(.asymmetric(insertion: .opacity, removal: .identity))
-            .animation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduced), value: current.id)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(DS.Color.surfaceCanvas)
-            .environment(inspector.navigation)
+        .environment(settings)
+        .environment(\.openWorkspaceFile, { link in
+            withAnimation(DS.Motion.resolved(DS.Motion.panel, reduceMotion: reduced)) {
+                inspector.openWorkspaceLink(link, settings: settings)
+            }
+        })
+        .id(current.id)
+        .transition(.asymmetric(insertion: .opacity, removal: .identity))
+        .animation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduced), value: current.id)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(DS.Color.surfaceCanvas)
+        .environment(inspector.navigation)
     }
 
     @ViewBuilder
