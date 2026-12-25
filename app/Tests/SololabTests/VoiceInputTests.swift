@@ -394,6 +394,8 @@ struct VoiceInputControllerTests {
         let (settings, defaults, suite) = makeIsolatedSettings()
         defer { defaults.removePersistentDomain(forName: suite) }
 
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
         let store = WorkbenchStore(chats: [])
         store.current.draft = "保留原草稿"
         store.current.syncError = "同步失败"
@@ -407,7 +409,8 @@ struct VoiceInputControllerTests {
             secretStore: secrets,
             audioEngine: audio,
             sessionFactory: { session },
-            insertionCenter: ComposerInsertionCenter()
+            insertionCenter: ComposerInsertionCenter(),
+            pasteboard: pasteboard
         )
 
         controller.startRecordingSession()
@@ -419,7 +422,7 @@ struct VoiceInputControllerTests {
 
         #expect(controller.phase == .copied)
         #expect(store.current.draft == "保留原草稿")
-        #expect(NSPasteboard.general.string(forType: .string) == "复制到剪贴板兜底")
+        #expect(pasteboard.string(forType: .string) == "复制到剪贴板兜底")
         controller.stop()
     }
 }

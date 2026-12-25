@@ -117,6 +117,7 @@ import SwiftUI
     private let audioEngine: any AudioCaptureService
     private let sessionFactory: @Sendable () -> any GeminiTranscribeSessionProtocol
     private let insertionCenter: ComposerInsertionCenter
+    private let pasteboard: NSPasteboard
     private let finalizationTimeout: Duration
 
     private(set) var phase: VoiceInputPhase = .idle {
@@ -187,6 +188,7 @@ import SwiftUI
         audioEngine: any AudioCaptureService = AudioCaptureEngine(),
         sessionFactory: @escaping @Sendable () -> any GeminiTranscribeSessionProtocol = { GeminiTranscribeClient() },
         insertionCenter: ComposerInsertionCenter = .shared,
+        pasteboard: NSPasteboard = .general,
         finalizationTimeout: Duration = .seconds(4)
     ) {
         self.store = store
@@ -196,6 +198,7 @@ import SwiftUI
         self.audioEngine = audioEngine
         self.sessionFactory = sessionFactory
         self.insertionCenter = insertionCenter
+        self.pasteboard = pasteboard
         self.finalizationTimeout = finalizationTimeout
 
         notchCoordinator.isVoiceActive = { [weak self] in
@@ -330,8 +333,8 @@ import SwiftUI
     func copyTranscript() {
         let text = phase == .completed || phase == .copied ? finalText : VoiceTranscriptPostProcessor.normalizeFinalText(displayText)
         guard !text.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
         finalText = text
         phase = .copied
         announceAccessibility("已复制到剪贴板")
@@ -628,8 +631,8 @@ import SwiftUI
             playSoundFeedback(started: false)
             announceAccessibility("已填入输入框，共 \(normalized.count) 字")
         } else {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(normalized, forType: .string)
+            pasteboard.clearContents()
+            pasteboard.setString(normalized, forType: .string)
             phase = .copied
             playSoundFeedback(started: false)
             announceAccessibility("当前输入框不可编辑，已复制到剪贴板")
