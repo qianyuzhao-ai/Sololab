@@ -15,6 +15,7 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
     let title: String
     let selected: Bool
     let emphasized: Bool
+    let muted: Bool
     let density: Density
     let selectionAppearance: SelectionAppearance
     let fadesOverflow: Bool
@@ -36,6 +37,7 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
         _ title: String,
         selected: Bool = false,
         emphasized: Bool = false,
+        muted: Bool = false,
         density: Density = .regular,
         selectionAppearance: SelectionAppearance = .subtle,
         fadesOverflow: Bool = false,
@@ -53,6 +55,7 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
         self.title = title
         self.selected = selected
         self.emphasized = emphasized
+        self.muted = muted
         self.density = density
         self.selectionAppearance = selectionAppearance
         self.fadesOverflow = fadesOverflow
@@ -72,6 +75,7 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
         _ title: String,
         selected: Bool = false,
         emphasized: Bool = false,
+        muted: Bool = false,
         density: Density = .regular,
         selectionAppearance: SelectionAppearance = .subtle,
         fadesOverflow: Bool = false,
@@ -89,6 +93,7 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
             title,
             selected: selected,
             emphasized: emphasized,
+            muted: muted,
             density: density,
             selectionAppearance: selectionAppearance,
             fadesOverflow: fadesOverflow,
@@ -118,7 +123,7 @@ struct SidebarRow<Leading: View, Trailing: View>: View {
     }
 
     private var titleForeground: Color {
-        guard isEnabled else { return DS.Color.contentTertiary }
+        guard isEnabled, !muted || selected || hovered else { return DS.Color.contentTertiary }
         if selectionAppearance == .elevatedCard {
             return (selected || hovered || emphasized) ? DS.Color.contentPrimary : DS.Color.contentSecondary
         }

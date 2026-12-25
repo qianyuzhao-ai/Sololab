@@ -1,0 +1,260 @@
+import AppKit
+import Observation
+
+enum InspectorScope: Hashable { case session, git }
+
+struct InspectorWorkspace: Equatable {
+    let chatID: UUID
+    let path: String?
+    let missing: Bool
+}
+
+enum InspectorSource: Hashable { case session, git, files }
+
+struct InspectorSelection: Equatable, Sendable {
+    let path: String
+    let source: InspectorSource
+}
+
+@Observable @MainActor final class RightSidebarController {
+    let navigation = TranscriptNavigation()
+    let tree = WorkspaceFileTreeModel()
+    let watcher = WorkspaceFileWatcher()
+    private(set) var workspace: InspectorWorkspace?
+    private(set) var scope = InspectorScope.session
+    private(set) var git = GitChangesState.idle
+    private(set) var refreshingGit = false
+    private(set) var missing = false
+    private(set) var active = false
+    @ObservationIgnored private var reader: WorkspaceDirectoryReader?
+    @ObservationIgnored private var folderTask: Task<Void, Never>?
+    @ObservationIgnored private var gitTask: Task<Void, Never>?
+    @ObservationIgnored private var tab = RightSidebarTab.changes
+    @ObservationIgnored private var hidden = false
+    private(set) var session = SessionInspectorSnapshot()
+    private(set) var selection: InspectorSelection?
+    private(set) var preview: WorkspacePreview?
+    private(set) var byEdit = false
+    private(set) var root: String?
+    private(set) var notice: String?
+    private(set) var insertionID = UUID()
+    var planMarkdown: String?
+    var showingReader = false
+    var previewHeight = DS.Size.rightSidebarInlinePreviewHeight
+
+    @ObservationIgnored private var cache = SessionInspectorCache()
+    @ObservationIgnored private var previewTask: Task<Void, Never>?
+    @ObservationIgnored private var noticeTask: Task<Void, Never>?
+    private var owner: UUID? { workspace?.chatID }
+
+    var selectedChange: SessionFileChange? {
+        guard let selection, selection.source == .session else { return nil }
+        return session.changes.first { $0.path == selection.path }
+    }
+
+    var count: Int { scope == .session ? session.changes.count : git.files.count }
+
+    func bind(_ context: InspectorWorkspace, tab: RightSidebarTab, hidden: Bool, active: Bool) {
+        if workspace != context {
+            close()
+            navigation.reset()
+            workspace = context
+            missing = context.missing
+        }
+        self.tab = tab
+        self.hidden = hidden
+        navigation.tracksViewport = tab == .outline
+        setActive(active)
+    }
+
+    func setActive(_ value: Bool) {
+        active = value
+        watcher.stop()
+        folderTask?.cancel()
+        stopScans()
+        guard value, let workspace, let path = workspace.path, !workspace.missing else { return }
+        folderTask = Task { [weak self] in
+            let next = await Self.directory(path)
+            guard !Task.isCancelled, let self, self.workspace == workspace else { return }
+            reader = next
+            root = next?.root.path
+            missing = next == nil
+            guard let next else { return }
+            let started = watcher.start(root: next.root) { [weak self] folders in
+                self?.refresh(directories: folders)
+            }
+            if !started { showNotice("无法监听目录，请手动刷新") }
+            refresh()
+        }
+    }
+
+    nonisolated private static func directory(_ path: String) async -> WorkspaceDirectoryReader? {
+        WorkspaceDirectoryReader(path: path)
+    }
+
+    func selectTab(_ next: RightSidebarTab) {
+        guard next != tab else { return }
+        stopScans()
+        closePreview()
+        tab = next
+        navigation.tracksViewport = tab == .outline
+        refresh()
+    }
+
+    func setScope(_ next: InspectorScope) {
+        guard scope != next else { return }
+        scope = next
+        guard tab == .changes else { return }
+        stopScans()
+        closePreview()
+        refresh()
+    }
+
+    func setHidden(_ value: Bool) {
+        hidden = value
+        if tab == .files && active { tree.setHidden(value) }
+    }
+
+    private func stopScans() {
+        tree.suspend()
+        gitTask?.cancel()
+        gitTask = nil
+        refreshingGit = false
+        if selection?.source != .session { previewTask?.cancel() }
+    }
+
+    func refresh(directories: Set<String>? = nil) {
+        guard active, let reader, let root else { return }
+        switch tab {
+        case .changes where scope == .git:
+            gitTask?.cancel()
+            refreshingGit = true
+            gitTask = Task { [weak self] in
+                let next = await GitWorkspaceInspector.changes(in: root)
+                guard !Task.isCancelled, let self else { return }
+                git = next
+                refreshingGit = false
+                if let selection, selection.source == .git {
+                    if next.files.contains(where: { $0.path == selection.path }) { loadPreview(selection) }
+                    else { closePreview() }
+                }
+            }
+        case .files:
+            if let directories { tree.refresh(directories: directories) }
+            else { tree.activate(reader, showHidden: hidden) }
+            if let selection, selection.source == .files,
+               directories?.contains((selection.path as NSString).deletingLastPathComponent) != false {
+                loadPreview(selection)
+            }
+        default: break
+        }
+    }
+
+    func updateSession(_ chat: Conversation, key: SessionInspectorCache.Key) async {
+        let next = await cache.read(chat.blocks, key: key)
+        guard !Task.isCancelled, owner == chat.id, next.id != session.id else { return }
+        let previous = selectedChange
+        session = next
+        if previous != selectedChange, let selection {
+            guard selectedChange != nil else { closePreview(); return }
+            loadPreview(selection)
+        }
+    }
+
+    func select(_ item: InspectorSelection, wide: Bool = false) {
+        if selection == item {
+            if wide { showingReader = true } else { closePreview() }
+            return
+        }
+        selection = item
+        byEdit = false
+        planMarkdown = nil
+        loadPreview(item)
+        if wide { showingReader = true }
+    }
+
+    func toggleEdits() {
+        guard let selection, selection.source == .session else { return }
+        byEdit.toggle()
+        loadPreview(selection)
+    }
+
+    func showPlan(_ markdown: String) {
+        closePreview()
+        planMarkdown = markdown
+        showingReader = true
+    }
+
+    func closePreview() {
+        previewTask?.cancel()
+        previewTask = nil
+        selection = nil
+        preview = nil
+        byEdit = false
+        showingReader = false
+        planMarkdown = nil
+        notice = nil
+        noticeTask?.cancel()
+    }
+
+    func close() {
+        closePreview()
+        navigation.tracksViewport = false
+        setActive(false)
+        workspace = nil
+        git = .idle
+        tree.reset()
+        reader = nil
+        missing = false
+        root = nil
+        cache = SessionInspectorCache()
+        session = SessionInspectorSnapshot()
+    }
+
+    private func loadPreview(_ item: InspectorSelection) {
+        previewTask?.cancel()
+        preview = nil
+        let change = selectedChange
+        let gitFile = item.source == .git ? git.files.first { $0.path == item.path } : nil
+        previewTask = Task { [weak self, root, byEdit] in
+            let result = await Self.load(item, root: root, change: change, gitFile: gitFile, byEdit: byEdit)
+            guard !Task.isCancelled, self?.selection == item else { return }
+            self?.preview = result
+        }
+    }
+
+    nonisolated private static func load(_ item: InspectorSelection, root: String?,
+                                         change: SessionFileChange?, gitFile: GitFileChange?, byEdit: Bool) async -> WorkspacePreview {
+        if let change { return .diff(WorkspaceDiffSection.session(change, byEdit: byEdit)) }
+        if let gitFile, let root { return await GitWorkspaceInspector.preview(gitFile, in: root) }
+        guard item.source == .files else { return .unavailable("当前变更已失效") }
+        return WorkspaceFileLoader.read(path: item.path, root: root)
+    }
+
+    func showNotice(_ message: String) {
+        notice = message
+        noticeTask?.cancel()
+        noticeTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            self?.notice = nil
+        }
+    }
+
+    func reference(_ item: InspectorSelection, in chat: Conversation, lines: ClosedRange<Int>? = nil, attach: Bool = false) {
+        guard chat.id == owner, WorkspaceReference.insert(item.path, root: root, into: chat, lines: lines, attach: attach) else {
+            showNotice("无法引用，请检查文件路径和会话状态")
+            return
+        }
+        showingReader = false
+        insertionID = UUID()
+    }
+
+    func open(_ item: InspectorSelection, line: Int? = nil, reveal: Bool = false) {
+        let start = line ?? (selection == item ? preview?.startLine : nil)
+        guard let link = WorkspaceFileLink.resolveFile(item.path, root: root, lines: start.map { $0...$0 }) else {
+            showNotice("文件不存在或不在可访问的工作区内")
+            return
+        }
+        if reveal { link.revealInFinder() } else { link.openInDefaultEditor() }
+    }
+}

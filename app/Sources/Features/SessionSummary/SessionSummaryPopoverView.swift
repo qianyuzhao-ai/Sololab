@@ -8,6 +8,7 @@ struct SessionSummaryPopoverView: View {
     let projectInfo: WorkspaceProject?
     let controller: SessionSummaryController
     var engine: RustCoreEngineClient? = nil
+    let showGitChanges: () -> Void
 
     @State private var copiedPath = false
     @State private var copiedSessionID = false
@@ -178,8 +179,24 @@ struct SessionSummaryPopoverView: View {
                 .font(DS.Typography.caption)
                 .foregroundStyle(DS.Color.contentTertiary)
         case let .repository(status):
-            ContextPill(status.pillLabel, systemImage: "arrow.triangle.branch")
+            let branch = GitRepositoryStatus(
+                branchName: status.branchName, isDetachedHead: status.isDetachedHead,
+                dirtyFileCount: 0, aheadCount: status.aheadCount, behindCount: status.behindCount
+            )
+            ContextPill(branch.pillLabel, systemImage: "arrow.triangle.branch")
                 .help(status.detailTooltip)
+            if status.dirtyFileCount > 0 {
+                Button(action: showGitChanges) {
+                    Text("· \(status.dirtyFileCount) 改动")
+                        .font(DS.Typography.captionMedium)
+                        .monospacedDigit()
+                        .foregroundStyle(DS.Color.accent)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help("在右侧栏查看 Git 未提交改动")
+            }
         case let .unavailable(reason):
             Text("Git 不可用")
                 .font(DS.Typography.caption)

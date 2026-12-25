@@ -11,8 +11,8 @@ struct Workbench: View {
     let quota: QuotaController
     let sessionSummary: SessionSummaryController
     var onTriggerScreenshot: (() -> Void)? = nil
-    @State private var columnVisibility: NavigationSplitViewVisibility = .all
-    @State private var autoCollapsedSidebar = false
+    @State private var layout = RightSidebarLayout()
+    @State var inspector = RightSidebarController()
     @State private var lab = false
     @State private var draftSave: Task<Void, Never>?
     @State private var deselectedReleaseTasks: [UUID: Task<Void, Never>] = [:]
@@ -42,27 +42,17 @@ struct Workbench: View {
             }
         }
         .frame(minWidth: DS.Size.windowMinWidth, minHeight: DS.Size.windowMinHeight)
-        .onGeometryChange(for: Bool.self) { proxy in
-            proxy.size.width > 0 && proxy.size.width < DS.Size.sidebarAutoCollapseWidth
-        } action: { isNarrow in
-            if isNarrow {
-                if columnVisibility != .detailOnly {
-                    autoCollapsedSidebar = true
-                    withAnimation(DS.Motion.resolved(DS.Motion.panel, reduceMotion: reduced)) {
-                        columnVisibility = .detailOnly
-                    }
-                }
-            } else if autoCollapsedSidebar {
-                autoCollapsedSidebar = false
-                withAnimation(DS.Motion.resolved(DS.Motion.panel, reduceMotion: reduced)) {
-                    columnVisibility = .all
-                }
-            }
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
+            layout.resize(to: width)
         }
-        .onChange(of: columnVisibility) { _, newValue in
-            if newValue != .detailOnly {
-                autoCollapsedSidebar = false
-            }
+        .onChange(of: settings.isRightSidebarPresented) { _, presented in
+            if !presented { inspector.close() }
+        }
+        .onChange(of: inspector.navigation.request) { _, request in
+            if request != nil && layout.mode == .drawer { presentInspector(false) }
+        }
+        .onChange(of: inspector.insertionID) {
+            if layout.mode == .drawer { presentInspector(false) }
         }
         .preferredColorScheme(settings.colorScheme)
         .animation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduced), value: store.launchStatus)
@@ -87,7 +77,7 @@ struct Workbench: View {
     }
 
     private var workspace: some View {
-        NavigationSplitView(columnVisibility: $columnVisibility) {
+        NavigationSplitView(columnVisibility: leftVisibility) {
             Sidebar(
                 store: store,
                 theme: themeBinding,
@@ -96,28 +86,10 @@ struct Workbench: View {
             .navigationSplitViewColumnWidth(
                 min: DS.Size.sidebarMinWidth,
                 ideal: DS.Size.sidebarWidth,
-                max: DS.Size.sidebarMaxWidth
+                max: layout.leftMaximum(rightPresented: settings.isRightSidebarPresented)
             )
         } detail: {
-            ConversationView(
-                chat: current,
-                engine: engine,
-                catalog: store.agentCatalogs[current.agent],
-                projectInfo: current.project.flatMap { name in
-                    store.workspaceProjects.first { $0.name == name }
-                },
-                selectAgent: store.selectAgent,
-                autoFollowOutput: settings.autoFollowOutput,
-                sendShortcut: settings.sendShortcut,
-                showScreenshotButton: settings.screenshotShowComposerButton,
-                onTriggerScreenshot: onTriggerScreenshot
-            )
-                .environment(settings)
-                .id(current.id)
-                .transition(.asymmetric(insertion: .opacity, removal: .identity))
-                .animation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduced), value: current.id)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(DS.Color.surfaceCanvas)
+            detail
                 .navigationTitle(current.title)
                 .navigationSubtitle(current.project ?? "")
                 .toolbar {
@@ -197,18 +169,28 @@ struct Workbench: View {
                                     store.workspaceProjects.first { $0.name == name }
                                 },
                                 controller: sessionSummary,
-                                engine: engine
+                                engine: engine,
+                                showGitChanges: {
+                                    sessionSummary.setPresented(false, chat: current, workspacePath: store.resolvedWorkspacePath(for: current))
+                                    settings.rightSidebarTab = .changes
+                                    inspector.setScope(.git)
+                                    presentInspector(true)
+                                }
                             )
                         }
                     }
 
                     ToolbarItem(placement: .primaryAction) {
+                        let presented = settings.isRightSidebarPresented
+                        let title = presented ? "隐藏右侧栏" : "显示右侧栏"
                         Button {
-                            // 右侧栏占位，后续接入右侧栏展开/收起
+                            presentInspector(!presented)
                         } label: {
-                            Label("切换右侧栏", systemImage: "sidebar.right")
+                            Label(title, systemImage: "sidebar.right")
+                                .foregroundStyle(presented ? DS.Color.accent : DS.Color.contentPrimary)
                         }
-                        .help("右侧栏")
+                        .help("\(title)  \(settings.shortcuts.binding(for: .toggleRightSidebar).displayString)")
+                        .accessibilityIdentifier("toggle-right-sidebar")
                     }
                 }
         }
@@ -216,6 +198,10 @@ struct Workbench: View {
         .background(
             Group {
                 dynamicShortcutButton(for: .toggleSidebar) { toggleSidebar() }
+                dynamicShortcutButton(for: .toggleRightSidebar) { presentInspector(!settings.isRightSidebarPresented) }
+                if layout.mode == .drawer && settings.isRightSidebarPresented && !inspector.showingReader {
+                    Button("") { presentInspector(false) }.keyboardShortcut(.cancelAction)
+                }
                 dynamicShortcutButton(for: .toggleSessionSummary) {
                     sessionSummary.toggle(
                         for: current,
@@ -291,11 +277,102 @@ struct Workbench: View {
         }
     }
 
+    private var leftVisibility: Binding<NavigationSplitViewVisibility> {
+        Binding(
+            get: { layout.leftVisible(rightPresented: settings.isRightSidebarPresented) ? .all : .detailOnly },
+            set: { value in
+                let visible = value != .detailOnly
+                guard visible != layout.leftVisible(rightPresented: settings.isRightSidebarPresented) else { return }
+                settings.isRightSidebarPresented = layout.setLeft(visible, rightPresented: settings.isRightSidebarPresented)
+            }
+        )
+    }
+
     private func toggleSidebar() {
-        autoCollapsedSidebar = false
         withAnimation(DS.Motion.resolved(DS.Motion.panel, reduceMotion: reduced)) {
-            columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
+            leftVisibility.wrappedValue = leftVisibility.wrappedValue == .detailOnly ? .all : .detailOnly
         }
+    }
+
+    private func presentInspector(_ presented: Bool) {
+        withAnimation(DS.Motion.resolved(DS.Motion.panel, reduceMotion: reduced)) {
+            settings.isRightSidebarPresented = presented
+        }
+    }
+
+    private var detail: some View {
+        GeometryReader { geometry in
+            let drawer = layout.mode == .drawer
+            let width = layout.panelWidth(preferred: settings.rightSidebarWidth, detailWidth: geometry.size.width)
+            let presented = settings.isRightSidebarPresented
+            ZStack(alignment: .trailing) {
+                conversation
+                    .padding(.trailing, presented && !drawer ? width : 0)
+
+                if drawer && presented {
+                    Rectangle()
+                        .fill(DS.Color.surfaceHover)
+                        .contentShape(Rectangle())
+                        .onTapGesture { presentInspector(false) }
+                        .accessibilityLabel("关闭右侧栏")
+                        .accessibilityAddTraits(.isButton)
+                        .transition(.opacity)
+                }
+
+                if presented {
+                    RightSidebarView(store: store, chat: current, settings: settings, controller: inspector)
+                        .padding(.leading, drawer ? 0 : DS.Size.resizeHandleWidth)
+                        .frame(width: width)
+                        .background {
+                            if drawer {
+                                let surface = RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
+                                Color.clear
+                                    .dsGlass(DS.Glass.floating, in: surface)
+                                    .background(DS.Color.surfaceRaised, in: surface)
+                                    .dsShadow(DS.Shadow.popover)
+                            } else {
+                                DS.Color.surfaceShell
+                            }
+                        }
+                        .overlay(alignment: .leading) {
+                            if !drawer {
+                                let maximum = layout.panelWidth(preferred: DS.Size.rightSidebarMaxWidth,
+                                                                detailWidth: geometry.size.width)
+                                InspectorResizeHandle(axis: .horizontal, value: width,
+                                                      limits: DS.Size.rightSidebarMinWidth...maximum) {
+                                    settings.rightSidebarWidth = $0
+                                }
+                            }
+                        }
+                        .transition(reduced ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+                }
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .clipped()
+        }
+    }
+
+    private var conversation: some View {
+        ConversationView(
+            chat: current,
+            engine: engine,
+            catalog: store.agentCatalogs[current.agent],
+            projectInfo: current.project.flatMap { name in
+                store.workspaceProjects.first { $0.name == name }
+            },
+            selectAgent: store.selectAgent,
+            autoFollowOutput: settings.autoFollowOutput,
+            sendShortcut: settings.sendShortcut,
+            showScreenshotButton: settings.screenshotShowComposerButton,
+            onTriggerScreenshot: onTriggerScreenshot
+        )
+            .environment(settings)
+            .id(current.id)
+            .transition(.asymmetric(insertion: .opacity, removal: .identity))
+            .animation(DS.Motion.resolved(DS.Motion.disclosure, reduceMotion: reduced), value: current.id)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(DS.Color.surfaceCanvas)
+            .environment(inspector.navigation)
     }
 
     @ViewBuilder
